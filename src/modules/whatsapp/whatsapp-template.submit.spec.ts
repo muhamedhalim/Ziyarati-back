@@ -643,4 +643,79 @@ describe('WhatsappTemplateService — drafts, submit, resubmit, mapping rules', 
       );
     });
   });
+
+  describe('submit — only to the selected WABA (never another clinic’s or WABA’s)', () => {
+    it('refuses a copy pinned to another WABA than its account now points at, before calling Meta', async () => {
+      rowIs(draft(undefined, { waba_id: 'waba-OLD' }));
+      await expect(service.submit(TENANT, 'tpl-1', 'u')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { reason: 'SUBMIT_WABA_MISMATCH' },
+      });
+      expect(graph.createTemplate).not.toHaveBeenCalled();
+      expect(createBudget.reserve).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the clinic is viewing a different WABA than the draft’s (SUBMIT_WABA_MISMATCH)', async () => {
+      rowIs(draft());
+      resolver.byId.mockImplementation(async (_t: string, id: string) =>
+        id === 'acc-2'
+          ? { id: 'acc-2', wabaId: 'waba-2', accessToken: 'tok2' }
+          : { id: 'acc-1', wabaId: 'waba-1', accessToken: 'tok' },
+      );
+      await expect(
+        service.submit(TENANT, 'tpl-1', 'u', 'single', 'acc-2'),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: {
+          reason: 'SUBMIT_WABA_MISMATCH',
+          templateWabaId: 'waba-1',
+          selectedWabaId: 'waba-2',
+        },
+      });
+      expect(graph.createTemplate).not.toHaveBeenCalled();
+    });
+
+    it('allows another number of the SAME WABA, submitting with the draft’s own account', async () => {
+      rowIs(draft());
+      resolver.byId.mockImplementation(async (_t: string, id: string) => ({
+        id,
+        wabaId: 'waba-1',
+        accessToken: `tok-${id}`,
+      }));
+      await service.submit(TENANT, 'tpl-1', 'u', 'single', 'acc-2');
+      expect(graph.createTemplate).toHaveBeenCalledTimes(1);
+      expect(graph.createTemplate.mock.calls[0][0]).toBe('waba-1');
+    });
+
+    it('sends a WABA-less legacy draft to the selected account, not the tenant default', async () => {
+      rowIs(draft(undefined, { whatsapp_account: null }));
+      resolver.byId.mockResolvedValue({
+        id: 'acc-2',
+        wabaId: 'waba-2',
+        accessToken: 'tok2',
+      });
+      const row = await (async () => {
+        await service.submit(TENANT, 'tpl-1', 'u', 'single', 'acc-2');
+        return templates.save.mock.calls.at(-1)?.[0];
+      })();
+      expect(resolver.forTenant).not.toHaveBeenCalled();
+      expect(resolver.byId).toHaveBeenCalledWith(TENANT, 'acc-2');
+      expect(graph.createTemplate.mock.calls[0][0]).toBe('waba-2');
+      expect(row.waba_id).toBe('waba-2');
+      expect(row.whatsapp_account).toEqual({ id: 'acc-2' });
+    });
+
+    it('an account outside this tenant is refused by the tenant-scoped resolver; nothing reaches Meta', async () => {
+      rowIs(draft(undefined, { whatsapp_account: null }));
+      resolver.byId.mockRejectedValue(
+        new AppError(ErrorCode.NOT_FOUND, {
+          message: 'WhatsApp account not found',
+        }),
+      );
+      await expect(
+        service.submit(TENANT, 'tpl-1', 'u', 'single', 'acc-of-other-clinic'),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      expect(graph.createTemplate).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -70,6 +70,18 @@ describe('Provider reconciliation over Tap (Phase 5) — real Postgres + Redis',
 
   afterAll(async () => {
     await settle();
+    // B4 / C7 / H4 simulate a refund by writing `payments.refunded_amount` directly, so this
+    // clinic is left with payments whose mirror exceeds their SUCCEEDED refund ledger — an
+    // inconsistent state no real flow produces. The e2e database is shared by every later suite
+    // in the shard, and platform-wide figures (finance KPIs vs drill-downs) read it, so retire
+    // exactly those payments (soft delete: every platform aggregate excludes them).
+    await db().query(
+      `UPDATE payments p SET deleted_at = now()
+        WHERE p."tenantId" = $1 AND p.deleted_at IS NULL
+          AND p.refunded_amount > COALESCE((SELECT SUM(r.amount) FROM refunds r
+                                             WHERE r."paymentId" = p.id AND r.status = 'SUCCEEDED'), 0)`,
+      [clinic.tenantId],
+    );
     await e2e.app.close();
   }, 30_000);
 

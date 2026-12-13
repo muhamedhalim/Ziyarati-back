@@ -405,7 +405,9 @@ describe('guardrails, prompts and abuse controls', () => {
       reactive.setHandler(() => ({ content: 'ok' }));
       await whatsappTurn(rt, full.tenantId, full.patientPhones!.x, 'hello');
       expect(systemOf(reactive.capturedRequests[0])).toContain('THIS IS ONE CLINIC, ON ITS OWN WHATSAPP NUMBER');
-      expect((reactive.capturedRequests[0].tools ?? []).map((t) => t.name)).toContain('list_clinic_branches');
+      const tools = (reactive.capturedRequests[0].tools ?? []).map((t) => t.name);
+      expect(tools).toContain('booking_get_options'); // the WhatsApp booking step machine
+      expect(tools).not.toContain('list_clinic_branches'); // the whole-clinic list is not a WhatsApp tool
     });
 
     it.each(['DASHBOARD', 'WHATSAPP', 'API'])('an anonymous visitor naming %s is refused; only the website widget is theirs', async (channel) => {

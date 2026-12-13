@@ -330,7 +330,7 @@ describe('WhatsappTemplateBulkJobService', () => {
       expect(outcomes()).toEqual(['pending']);
     });
 
-    it('submits through the shared ledger as source "bulk"', async () => {
+    it('submits through the shared ledger as source "bulk", pinned to the run’s own account (WABA)', async () => {
       const { id } = await start(['appointment_confirmation']);
       await service.runSlice(TENANT, id);
       expect(templates.submit).toHaveBeenCalledWith(
@@ -338,6 +338,7 @@ describe('WhatsappTemplateBulkJobService', () => {
         'tpl-appointment_confirmation',
         'user-1',
         'bulk',
+        'acc-a',
       );
     });
 

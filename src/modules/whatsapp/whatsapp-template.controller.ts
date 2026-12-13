@@ -42,6 +42,7 @@ import { AdoptLibraryTemplateDto } from './dto/adopt-library-template.dto';
 import { BulkLibraryTemplatesDto } from './dto/bulk-library-templates.dto';
 import { ApplyLibraryUpdateDto } from './dto/apply-library-update.dto';
 import { ResubmitWhatsappTemplateDto } from './dto/resubmit-whatsapp-template.dto';
+import { SubmitWhatsappTemplateDto } from './dto/submit-whatsapp-template.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ValidateWhatsappTemplateDto } from './dto/validate-whatsapp-template.dto';
 import { UpdateTemplateVariableMappingDto } from './dto/update-template-variable-mapping.dto';
@@ -546,6 +547,9 @@ first, then records **Meta's** id, status and category. The result is normally
 \`pending_review\`; it is never \`approved\` until Meta says so.
 Same failure shapes as create: 409 (already on Meta), 422 with Meta's own words,
 or "outcome unknown — refresh" after a timeout. 409 if it was already submitted.
+Optional body \`accountId\`: the account whose WABA the clinic is viewing. When the
+draft's copy belongs to another WABA the call is refused with 409 \`SUBMIT_WABA_MISMATCH\`
+and nothing is sent to Meta.
     `.trim(),
   })
   @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
@@ -564,8 +568,15 @@ or "outcome unknown — refresh" after a timeout. 409 if it was already submitte
   submit(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
+    @Body() dto: SubmitWhatsappTemplateDto = {},
   ) {
-    return this.templates.submit(this.ctx.requireTenantId(), id, userId);
+    return this.templates.submit(
+      this.ctx.requireTenantId(),
+      id,
+      userId,
+      'single',
+      dto?.accountId,
+    );
   }
 
   @ApiOperation({

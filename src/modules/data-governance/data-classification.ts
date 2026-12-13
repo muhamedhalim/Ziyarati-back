@@ -193,6 +193,9 @@ const ROWS: Row[] = [
   ['whatsapp_accounts', 'D6', C, 'WhatsApp Business account tokens'],
   ['whatsapp_contacts', 'D2', P, 'WhatsApp contacts'],
   ['whatsapp_templates', 'D1', '', 'WhatsApp message templates'],
+  ['whatsapp_template_bulk_jobs', 'D1', '', 'Library bulk-submit run per WABA; counters and status only, no patient data'],
+  ['whatsapp_template_bulk_job_items', 'D1', '', 'One catalog entry of a bulk run: outcome and Meta error code, no patient data'],
+  ['whatsapp_template_create_calls', 'D1', '', 'Ledger of Meta template-create calls per WABA, used for the hourly budget'],
   ['whatsapp_webhooks', 'D2,D8', P, 'Raw inbound WhatsApp webhook events'],
   // ── CRM / patient record ────────────────────────────────────────────────
   ['customers', 'D2,D3,D4', P, 'The patient record: identity, contact, national ID, chronic-disease intake'],

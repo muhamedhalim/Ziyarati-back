@@ -512,12 +512,19 @@ export class WhatsappTemplateService {
     id: string,
     actorUserId?: string,
     source: CreateCallSource = 'single',
+    expectedAccountId?: string,
   ): Promise<WhatsappTemplateView> {
     const key = `${tenantId}|submit|${id}`;
     const running = this.inFlightSubmits.get(key);
     const attempt =
       running ??
-      this.submitOnce(tenantId, id, actorUserId, source).finally(() => {
+      this.submitOnce(
+        tenantId,
+        id,
+        actorUserId,
+        source,
+        expectedAccountId,
+      ).finally(() => {
         this.inFlightSubmits.delete(key);
       });
     if (!running) this.inFlightSubmits.set(key, attempt);
@@ -527,11 +534,46 @@ export class WhatsappTemplateService {
 
   private readonly inFlightSubmits = new Map<string, Promise<void>>();
 
+  /**
+   * Meta approves per WABA: a draft is only ever submitted to the WABA it was
+   * made for, and to the one the clinic is looking at when it names one. Any
+   * mismatch is refused before Meta is called (409 `SUBMIT_WABA_MISMATCH`). The named
+   * account is re-validated against the tenant by the resolver, so another
+   * clinic's account (and its approvals) can never be the target.
+   */
+  private async assertSubmitWaba(
+    tenantId: string,
+    row: WhatsappTemplate,
+    account: { id: string; wabaId?: string },
+    expectedAccountId?: string,
+  ): Promise<void> {
+    const mismatch = (expectedWabaId: string | null | undefined) =>
+      new AppError(ErrorCode.CONFLICT, {
+        message:
+          'This template belongs to a different WhatsApp Business Account than the one selected. Switch to that account, or add the template to this one first.',
+        publicContext: {
+          reason: 'SUBMIT_WABA_MISMATCH',
+          templateWabaId: row.waba_id ?? account.wabaId ?? null,
+          selectedWabaId: expectedWabaId ?? null,
+        },
+      });
+    if (row.waba_id && row.waba_id !== account.wabaId) {
+      throw mismatch(account.wabaId);
+    }
+    if (expectedAccountId && expectedAccountId !== account.id) {
+      const expected = await this.resolver.byId(tenantId, expectedAccountId);
+      if (!expected.wabaId || expected.wabaId !== account.wabaId) {
+        throw mismatch(expected.wabaId);
+      }
+    }
+  }
+
   private async submitOnce(
     tenantId: string,
     id: string,
     actorUserId: string | undefined,
     source: CreateCallSource,
+    expectedAccountId?: string,
   ): Promise<void> {
     const row = await this.templates.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -568,8 +610,11 @@ export class WhatsappTemplateService {
     const components = (
       row.components as { components: MetaTemplateComponentInput[] }
     ).components;
-    const account = row.whatsapp_account?.id
-      ? await this.resolver.byId(tenantId, row.whatsapp_account.id)
+    // The draft's own account wins; a WABA-less legacy draft goes to the
+    // account the clinic is viewing (when named), else the default.
+    const ownAccountId = row.whatsapp_account?.id ?? expectedAccountId;
+    const account = ownAccountId
+      ? await this.resolver.byId(tenantId, ownAccountId)
       : await this.resolver.forTenant(tenantId);
     if (!account.wabaId || !account.accessToken) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
@@ -577,6 +622,7 @@ export class WhatsappTemplateService {
           'This WhatsApp account has no connected WhatsApp Business Account. Connect WhatsApp before submitting a template.',
       });
     }
+    await this.assertSubmitWaba(tenantId, row, account, expectedAccountId);
 
     // The target WABA may already hold this name+language as ANOTHER row of
     // this clinic (a hand-made or synced template, or a copy made for this

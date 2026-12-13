@@ -206,11 +206,19 @@ describe('WhatsApp surface — tools, identity binding and appointment actions',
     await whatsappTurn(rt, full.tenantId, full.patientPhones!.x, 'hello');
     const names = (reactive.capturedRequests[0].tools ?? []).map((t) => t.name).sort();
     observed.wa_toolset = names;
+    // New bookings go only through the server-enforced booking_* step machine; book_appointment
+    // (model-chosen ids) and the whole-clinic list_clinic_* tools are no longer offered on WhatsApp.
     expect(names).toEqual([
-      'book_appointment', 'cancel_appointment', 'check_availability', 'get_branch_info', 'get_customer_insurance_status',
-      'get_doctor_schedule', 'list_clinic_branches', 'list_clinic_doctors', 'list_clinic_services', 'list_my_appointments',
+      'booking_confirm', 'booking_get_options', 'booking_review', 'booking_select_branch', 'booking_select_category',
+      'booking_select_doctor', 'booking_select_service', 'booking_select_slot', 'booking_set_insurance',
+      'booking_set_location', 'booking_start_over',
+      'cancel_appointment', 'check_availability', 'get_branch_info',
+      'get_doctor_schedule', 'list_my_appointments',
       'request_human_handover', 'reschedule_appointment',
     ]);
+    for (const gone of ['book_appointment', 'list_clinic_branches', 'list_clinic_doctors', 'list_clinic_services', 'get_customer_insurance_status']) {
+      expect(names).not.toContain(gone);
+    }
     void randomUUID;
   });
 });

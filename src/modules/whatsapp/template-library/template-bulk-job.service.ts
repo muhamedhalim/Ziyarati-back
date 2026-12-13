@@ -431,6 +431,8 @@ export class WhatsappTemplateBulkJobService {
         template.id,
         job.actor_user_id ?? undefined,
         'bulk',
+        // The run is pinned to one WABA: never submit a copy anywhere else.
+        job.whatsapp_account?.id ?? undefined,
       );
       await this.settle(item, BULK_ITEM_OUTCOME.SUBMITTED, {
         templateId: template.id,
