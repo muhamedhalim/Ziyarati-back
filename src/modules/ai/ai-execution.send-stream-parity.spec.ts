@@ -153,16 +153,26 @@ function build(opts: Options = {}) {
   const stream = () =>
     service.streamMessage(TENANT, CONVERSATION_ID, dto, () => undefined);
 
+  const isReservationSql = (sql: unknown) =>
+    String(sql).includes('ai_quota_reservations');
+  /** The turn's usage-log writes, without the quota reservation's own statements. */
+  const usageLogCalls = () =>
+    managerQuery.mock.calls.filter((c) => !isReservationSql(c[0]));
   /** Everything the turn wrote, reduced to what must be path-independent. */
   const footprint = () => {
     const assistantRow = created.find((r) => r.role === 'assistant');
     const metric = metricsRecord.mock.calls[0]?.[0] ?? {};
     return {
       assistantRow,
-      usageSql: managerQuery.mock.calls.map((c) => ({
+      usageSql: usageLogCalls().map((c) => ({
         sql: String(c[0]).replace(/\s+/g, ' ').trim(),
         params: c[1],
       })),
+      // The durable quota reservation: same statements on both paths (its ids
+      // are random per turn, so only the SQL is compared).
+      reservationSql: managerQuery.mock.calls
+        .filter((c) => isReservationSql(c[0]))
+        .map((c) => String(c[0]).replace(/\s+/g, ' ').trim()),
       increments: usage.increment.mock.calls,
       creditSettlements: usage.settleCreditRemainder.mock.calls,
       released: usage.release.mock.calls,
@@ -181,7 +191,15 @@ function build(opts: Options = {}) {
     };
   };
 
-  return { send, stream, footprint, usage, metricsRecord, managerQuery };
+  return {
+    send,
+    stream,
+    footprint,
+    usage,
+    metricsRecord,
+    managerQuery,
+    usageLogCalls,
+  };
 }
 
 describe('AiExecutionService — send vs stream parity (S-02)', () => {
@@ -213,8 +231,8 @@ describe('AiExecutionService — send vs stream parity (S-02)', () => {
     const f = build({ agent: { id: 'agent-1' } });
     await f.send();
 
-    expect(f.managerQuery).toHaveBeenCalledTimes(1);
-    const [sql, params] = f.managerQuery.mock.calls[0];
+    expect(f.usageLogCalls()).toHaveLength(1);
+    const [sql, params] = f.usageLogCalls()[0];
     expect(String(sql)).toContain('ON CONFLICT ("tenantId", "agentId", period_month)');
     expect(params).toEqual([
       TENANT,

@@ -50,6 +50,12 @@ export interface TurnState {
   /** Units held by the reservation (an up-front estimate, 1 in the tail of the allowance). */
   quotaReservedUnits: number;
   quotaFundedBy: 'plan' | 'credit' | 'none';
+  /**
+   * The durable `ai_quota_reservations` row holding the reservation, so a turn
+   * whose process dies is still settled by the recovery sweep. Null before
+   * admission (and for a reservation this build could not record).
+   */
+  quotaReservationId: string | null;
   routeForMetric: string;
   /** The logical AI_FEATURE for the turn (coarse, policy-facing). */
   featureForMetric: AiFeature;
@@ -86,6 +92,7 @@ export function newTurnState(tenantId: string): TurnState {
     quotaReserved: false,
     quotaReservedUnits: 1,
     quotaFundedBy: 'plan',
+    quotaReservationId: null,
     routeForMetric: 'ai.chat.api',
     featureForMetric: AI_FEATURE.CHAT,
     processing: DEFAULT_PROCESSING_DESCRIPTOR,

@@ -52,6 +52,10 @@ import {
   AiAdminToolName,
 } from './tools/ai-admin-tools.constants';
 import { AiMetricsService } from './ai-metrics.service';
+import {
+  AI_QUOTA_RESERVATION_KIND,
+  AiQuotaReservationService,
+} from './execution/ai-quota-reservation.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import {
   AiToolCall,
@@ -266,6 +270,8 @@ export class AiExecutionService {
   private readonly maxToolCallsPerIteration: number;
   /** Final-row persistence + usage/quota metering shared by both turn paths. */
   private readonly metering: AiUsageMeteringService;
+  /** Durable AI-token reservations, settled by the turn or the recovery sweep. */
+  private readonly reservations: AiQuotaReservationService;
 
   constructor(
     @InjectRepository(AiConversation)
@@ -303,8 +309,13 @@ export class AiExecutionService {
     private readonly directives: AiPromptService,
     /** Fleet-level counters. Optional: a missing counter must never cost a turn. */
     @Optional() private readonly platformMetrics?: MetricsService,
+    /** Durable quota reservations. Optional: built from dataSource + usage when absent. */
+    @Optional() reservations?: AiQuotaReservationService,
   ) {
     this.metering = new AiUsageMeteringService(this.dataSource, this.usage);
+    this.reservations =
+      reservations ??
+      new AiQuotaReservationService(this.dataSource, this.usage);
     // AI-023 (FR-048, R7): read once at construction — same posture as
     // MAX_TOOL_ITERATIONS being a fixed module constant; this bound is
     // config-driven (env-tunable) rather than a hardcoded constant, but is
@@ -659,24 +670,23 @@ export class AiExecutionService {
     // concurrent turns cannot all slip under the cap on a 1-token reservation.
     // In the tail of the allowance (less than the estimate left) fall back to
     // the old 1-token admission, so the last tokens stay usable.
+    //
+    // The reservation is recorded durably (`ai_quota_reservations`) in the same
+    // transaction as the meter increment, so a turn whose process dies before it
+    // settles is still settled later, by the recovery sweep, to what the
+    // provider actually billed (see AiQuotaReservationService).
     const reserve = Math.max(
       1,
       Number(process.env.AI_TOKEN_RESERVE ?? DEFAULT_AI_TOKEN_RESERVE) || 1,
     );
-    let admission = await this.usage.incrementIfWithinLimit(
+    const admission = await this.reservations.reserve({
       tenantId,
-      USAGE_METRIC.AI_TOKENS,
-      reserve,
-    );
-    state.quotaReservedUnits = reserve;
-    if (!admission.applied && reserve > 1) {
-      admission = await this.usage.incrementIfWithinLimit(
-        tenantId,
-        USAGE_METRIC.AI_TOKENS,
-        1,
-      );
-      state.quotaReservedUnits = 1;
-    }
+      operationKey: requestKey,
+      kind: AI_QUOTA_RESERVATION_KIND.CHAT,
+      amounts: reserve > 1 ? [reserve, 1] : [1],
+    });
+    state.quotaReservedUnits = admission.units || 1;
+    state.quotaReservationId = admission.reservationId;
     if (!admission.applied) {
       throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
         message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
@@ -765,6 +775,14 @@ export class AiExecutionService {
     );
     state.meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
     state.costOwner = this.costOwnerForTurn();
+    if (state.meterTenantId !== tenantId) {
+      // Guest turn: its ledger rows go under the chosen clinic (F-20), so the
+      // recovery sweep must look for them there.
+      await this.reservations.setLedgerTenant(
+        state.quotaReservationId,
+        state.meterTenantId,
+      );
+    }
     const chunks = await this.rag.retrieve(
       knowledgeTenantId,
       agent?.id ?? null,
@@ -1136,14 +1154,19 @@ export class AiExecutionService {
       totalTokens,
     });
 
-    // 1 was already reserved atomically by the pre-check — settle only the
-    // remainder (see AiUsageMeteringService.settleTokens).
-    await this.metering.settleTokens(
-      tenantId,
-      totalTokens,
-      state.quotaFundedBy,
-      state.quotaReservedUnits,
-    );
+    // The reservation taken at admission is settled to the real total (see
+    // AiQuotaReservationService.settle; the in-memory settlement is its fallback).
+    await this.reservations.settle({
+      reservationId: state.quotaReservationId,
+      actualTokens: totalTokens,
+      legacy: () =>
+        this.metering.settleTokens(
+          tenantId,
+          totalTokens,
+          state.quotaFundedBy,
+          state.quotaReservedUnits,
+        ),
+    });
 
     // Mirror the bot reply into the unified timeline (after the assistant row is
     // committed, so its timestamp follows the customer turn).
@@ -1160,6 +1183,7 @@ export class AiExecutionService {
 
     await this.metrics.record({
       tenantId: state.meterTenantId,
+      costOwner: state.costOwner,
       aiConversationId,
       channel: plan.channel,
       model: run.lastModel,
@@ -1246,13 +1270,20 @@ export class AiExecutionService {
       // reservation exactly as before. Releasing it all when rounds HAD run left
       // the plan meter below the ledger and the provider's bill. Best-effort: a
       // settlement failure must not mask the real error.
-      await this.metering
-        .settleTokens(
-          tenantId,
-          state.providerTokens,
-          state.quotaFundedBy,
-          state.quotaReservedUnits,
-        )
+      // If even this fails, the durable reservation stays RESERVED and the
+      // recovery sweep settles it to the same ledger figure later.
+      await this.reservations
+        .settle({
+          reservationId: state.quotaReservationId,
+          actualTokens: state.providerTokens,
+          legacy: () =>
+            this.metering.settleTokens(
+              tenantId,
+              state.providerTokens,
+              state.quotaFundedBy,
+              state.quotaReservedUnits,
+            ),
+        })
         .catch(() => undefined);
     }
     if (state.providerStarted) {
@@ -1300,6 +1331,7 @@ export class AiExecutionService {
     }
     await this.metrics.record({
       tenantId: state.meterTenantId,
+      costOwner: state.costOwner,
       aiConversationId,
       channel,
       model: state.modelForMetric,
@@ -2231,6 +2263,7 @@ export class AiExecutionService {
         p.tenantId,
         await this.resolveKnowledgeScope(p.session, p.tenantId),
       ),
+      costOwner: this.costOwnerForTurn(),
       aiConversationId: p.aiConversationId,
       channel: p.channel,
       model: 'scope-guard',

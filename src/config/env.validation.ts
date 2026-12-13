@@ -722,6 +722,17 @@ export const validate = (config: Record<string, unknown>) => {
     // All optional: with no key the AI falls back to the Noop provider and RAG
     // degrades to keyword search, so the app still boots & runs.
     OPENAI_API_KEY: Joi.string().allow('', null),
+    // Read-only Usage API for the super-admin reconciliation (organization
+    // admin key, never used for model calls) and the runtime key's project.
+    OPENAI_ADMIN_KEY: Joi.string().allow('', null),
+    OPENAI_USAGE_PROJECT_ID: Joi.string().allow('', null),
+    // AI-token reservation recovery sweep (AiQuotaReservationService).
+    AI_QUOTA_RESERVATION_STALE_MS: Joi.number().integer().min(60000).optional(),
+    AI_QUOTA_RESERVATION_RETENTION_DAYS: Joi.number()
+      .integer()
+      .min(1)
+      .optional(),
+    AI_QUOTA_RECOVERY_CRON: Joi.string().default('*/5 * * * *'),
     // F-22: renamed from `OPENAI_CHAT_MODEL`, which was named like the
     // platform's effective chat model but never was one — `AiModelRouterService`
     // always supplies `request.model` from `ai.default_model`

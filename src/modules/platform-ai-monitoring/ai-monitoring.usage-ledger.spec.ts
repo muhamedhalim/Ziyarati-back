@@ -11,7 +11,10 @@ import { USAGE_METRICS } from '../platform-usage/usage-metrics.registry';
  * provider dashboard does.
  */
 describe('AiMonitoringService — usage ledger', () => {
-  function build(rows: Record<string, unknown[]> = {}) {
+  function build(
+    rows: Record<string, unknown[]> = {},
+    usageReport?: Record<string, jest.Mock>,
+  ) {
     const query = jest.fn(async (sql: string) => {
       for (const [needle, result] of Object.entries(rows))
         if (sql.includes(needle)) return result;
@@ -25,6 +28,7 @@ describe('AiMonitoringService — usage ledger', () => {
       } as never,
       new ConfigService({}),
       { getTyped: jest.fn() } as never,
+      usageReport as never,
     );
     return { service, query };
   }
@@ -100,6 +104,8 @@ describe('AiMonitoringService — usage ledger', () => {
           name: 'Clinic X',
           meter_tokens: '1700',
           ledger_tokens: '1200',
+          // A turn still in flight holds its reservation on the meter.
+          held_tokens: '200',
         },
       ],
     });
@@ -112,6 +118,10 @@ describe('AiMonitoringService — usage ledger', () => {
       from: '2026-12-01T00:00:00.000Z',
       to: '2026-12-02T00:00:00.000Z',
       timezone: 'UTC',
+      requested: {
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2026-12-02T00:00:00.000Z',
+      },
     });
     expect(out.byModel[0]).toEqual(
       expect.objectContaining({
@@ -126,7 +136,8 @@ describe('AiMonitoringService — usage ledger', () => {
         tenantName: 'Clinic X',
         meterTokens: 1700,
         ledgerTokens: 1200,
-        difference: 500,
+        heldByOpenReservations: 200,
+        difference: 300,
       },
     ]);
     const daySql = (
@@ -140,6 +151,160 @@ describe('AiMonitoringService — usage ledger', () => {
       query.mock.calls as unknown as Array<[string, unknown[]]>
     ).find((c) => c[0].includes('FULL OUTER JOIN'));
     expect(drift?.[1]).toContain('__guest_discovery__');
+  });
+});
+
+describe('AiMonitoringService — reconciliation with the provider report', () => {
+  const ledgerDay = {
+    day: '2026-12-01',
+    model: 'gpt-5.6-luna-2026-10-01',
+    request_kind: 'CHAT',
+    mode: 'STANDARD',
+    input_tokens: '1000',
+    cached_input_tokens: '300',
+    output_tokens: '200',
+    embedding_tokens: '0',
+    provider_reported_rows: 4,
+  };
+  function build(providerLines: unknown[], projectId: string | null) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes("AT TIME ZONE 'UTC'")) return [ledgerDay];
+      if (
+        sql.includes('AS estimated_rows,') &&
+        sql.includes('dedicated_tokens')
+      )
+        return [
+          {
+            estimated_rows: 1,
+            estimated_tokens: '30',
+            dedicated_rows: 0,
+            dedicated_tokens: '0',
+            unknown_outcome_rows: 0,
+            retry_uncertain_rows: 0,
+          },
+        ];
+      if (
+        sql.includes('FROM ai_quota_reservations') &&
+        sql.includes('open_rows')
+      )
+        return [
+          {
+            open_rows: 2,
+            open_units: '3000',
+            stale_open_rows: 0,
+            recovered_rows: 1,
+            recovered_unknown: 1,
+            recovered_released_units: '1150',
+          },
+        ];
+      return [];
+    });
+    const usageReport = {
+      projectId: jest.fn(() => projectId),
+      isConfigured: jest.fn(() => true),
+      usage: jest
+        .fn()
+        .mockResolvedValue({
+          status: 'ok',
+          projectId,
+          lines: providerLines,
+          truncated: false,
+        }),
+    };
+    const service = new AiMonitoringService(
+      { query } as never,
+      {
+        queueCounts: jest.fn().mockResolvedValue({}),
+        queue: () => ({ getJobs: async () => [] }),
+      } as never,
+      new ConfigService({}),
+      { getTyped: jest.fn() } as never,
+      usageReport as never,
+    );
+    return { service, usageReport, query };
+  }
+
+  it('the provider is only asked when the comparison is requested', async () => {
+    const { service, usageReport } = build([], 'proj_abc');
+    const out = await service.reconciliation(
+      '2026-12-01T00:00:00Z',
+      '2026-12-02T00:00:00Z',
+    );
+    expect(usageReport.usage).not.toHaveBeenCalled();
+    expect(out.providerComparison).toBeNull();
+  });
+
+  it('lines the ledger up with the provider by UTC day and model alias, and explains the remaining gap', async () => {
+    const { service, usageReport, query } = build(
+      [
+        {
+          day: '2026-12-01',
+          kind: 'CHAT',
+          model: 'gpt-5.6-luna',
+          mode: 'STANDARD',
+          inputTokens: 1030,
+          cachedInputTokens: 300,
+          outputTokens: 205,
+          requests: 5,
+        },
+      ],
+      'proj_abc',
+    );
+    // A window inside a day is widened to whole UTC days, as the provider reports.
+    const out = await service.reconciliation(
+      '2026-12-01T05:30:00Z',
+      '2026-12-01T20:00:00Z',
+      { compareProvider: true },
+    );
+    expect(out.window).toEqual(
+      expect.objectContaining({
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2026-12-02T00:00:00.000Z',
+        timezone: 'UTC',
+      }),
+    );
+    expect(usageReport.usage).toHaveBeenCalledWith(
+      new Date('2026-12-01T00:00:00Z'),
+      new Date('2026-12-02T00:00:00Z'),
+    );
+    const cmp = out.providerComparison as {
+      status: string;
+      lines: Array<Record<string, unknown>>;
+    };
+    expect(cmp.status).toBe('ok');
+    expect(cmp.lines).toEqual([
+      expect.objectContaining({
+        model: 'gpt-5.6-luna',
+        status: 'differs',
+        difference: { inputTokens: 30, outputTokens: 5, requests: 1 },
+      }),
+    ]);
+    expect(out.explanations.map((e) => e.code)).toEqual([
+      'ESTIMATED_USAGE',
+      'UNKNOWN_OUTCOME',
+    ]);
+    expect(out.reservations).toEqual({
+      open: { rows: 2, units: 3000 },
+      staleOpenRows: 0,
+      recoveredInWindow: { rows: 1, outcomeUnknown: 1, releasedUnits: 1150 },
+    });
+    // The ledger side excludes estimated rows and rows billed to a clinic's own deployment.
+    const daySql = query.mock.calls
+      .map((c) => String(c[0]))
+      .find((s) => s.includes("AT TIME ZONE 'UTC'"));
+    expect(daySql).toContain('NOT usage_estimated AND region IS NULL');
+  });
+
+  it('without a project id the provider figures are organization-wide, and the report says so', async () => {
+    const { service } = build([], null);
+    const out = await service.reconciliation(
+      '2026-12-01T00:00:00Z',
+      '2026-12-02T00:00:00Z',
+      { compareProvider: true },
+    );
+    expect(out.explanations[0]).toEqual(
+      expect.objectContaining({ code: 'PROJECT_SCOPE' }),
+    );
   });
 });
 

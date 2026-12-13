@@ -1,3 +1,5 @@
+import { currentPeriodMonth as planMonthUtc } from '../../subscription-billing/usage-metric';
+
 /**
  * The AI usage ledger's shared vocabulary.
  *
@@ -92,3 +94,26 @@ export const LEDGER_CATEGORY_SQL = `CASE
   WHEN request_kind = 'EMBEDDING' AND (feature IN (${sqlList(INDEXING_FEATURES)}) OR channel = 'BATCH') THEN '${AI_USAGE_CATEGORY.KNOWLEDGE_INDEXING}'
   ELSE '${AI_USAGE_CATEGORY.CLINIC_ASSISTANT}'
 END`;
+
+/**
+ * The plan month the meter enforces, as a UTC window over the ledger.
+ *
+ * `subscription_usage.period_month` is keyed by the UTC calendar month
+ * (`currentPeriodMonth` in `usage-metric.ts`), which is what grants or refuses a
+ * turn. Every figure shown NEXT TO the meter (the clinic's "this month", the
+ * meter-vs-ledger drift check, the platform's "this period") must cut the ledger
+ * the same way, or the two disagree for the 3 hours each month when the Saudi
+ * calendar month has already turned and the UTC one has not.
+ */
+export function planPeriodWindow(periodMonth = planMonthUtc()): {
+  periodMonth: string;
+  start: Date;
+  end: Date;
+} {
+  const [y, m] = periodMonth.split('-').map(Number);
+  return {
+    periodMonth,
+    start: new Date(Date.UTC(y, m - 1, 1)),
+    end: new Date(Date.UTC(y, m, 1)),
+  };
+}

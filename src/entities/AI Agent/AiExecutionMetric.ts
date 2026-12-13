@@ -40,6 +40,14 @@ export class AiExecutionMetric {
   @Column({ length: 60 })
   model!: string;
 
+  /**
+   * Who pays for the turn: CLINIC, or PLATFORM for the public booking assistant
+   * (whose `tenant` is the clinic the visitor chose). Same value as the turn's
+   * `ai_cost_entries.cost_owner` (migration 1730194600000).
+   */
+  @Column({ length: 16, default: 'CLINIC' })
+  cost_owner!: string;
+
   // No standalone index: it was declared here but never created by any migration
   // (D-01 drift); feature is the 2nd key of idx_ai_metrics_attribution.
   @Column({ length: 80, default: 'chat' })

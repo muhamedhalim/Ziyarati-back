@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 
@@ -19,6 +19,7 @@ import { AiBatchService } from '../../modules/ai/batch/ai-batch.service';
 import { AiTrainingFileService } from '../../modules/ai/ai-training-file.service';
 import { AiMemoryService } from '../../modules/ai-memory/ai-memory.service';
 import { AiToolCallRetentionService } from '../../modules/ai/tools/ai-tool-call-retention.service';
+import { AiQuotaReservationService } from '../../modules/ai/execution/ai-quota-reservation.service';
 
 /**
  * Consumes the `ai` queue (`ai.execute`). Reuses AiExecutionService.sendMessage —
@@ -41,6 +42,7 @@ export class AiProcessor extends WorkerHost {
     private readonly trainingFiles: AiTrainingFileService,
     private readonly authz: WorkerAuthorizationService,
     private readonly retention: AiToolCallRetentionService,
+    @Optional() private readonly reservations?: AiQuotaReservationService,
   ) {
     super();
   }
@@ -61,6 +63,16 @@ export class AiProcessor extends WorkerHost {
         `ai.toolCallRetention purged ${deleted} attempt-only rows older than ${cutoff}`,
       );
       return { deleted, cutoff };
+    }
+
+    // AI-token reservation recovery (platform-wide sweep, tenantId null):
+    // settle reservations whose turn died, then drop settled rows past retention.
+    if (job.name === JOB.AI_QUOTA_RESERVATION_RECOVERY) {
+      if (!this.reservations)
+        return { skipped: 'reservation service unavailable' };
+      const result = await this.reservations.recoverStale();
+      const purged = await this.reservations.purgeSettled();
+      return { ...result, purged };
     }
 
     // Batch poll sweep (platform-wide): poll live OpenAI batches and process any

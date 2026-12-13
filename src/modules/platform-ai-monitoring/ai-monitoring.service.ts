@@ -1,11 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { QueueService } from '../../queue/queue.service';
 import { QUEUE } from '../../queue/queue.constants';
-import { currentPeriodMonth } from '../ai/ai.constants';
-import { platformMonthStartUtc } from '../scheduling/timezone.util';
 import { monthlyUsagePerClinic } from '../subscription-billing/usage-rollup';
 import { GUEST_DISCOVERY_TENANT_SLUG } from '../../common/tenancy/system-tenants';
 import {
@@ -15,7 +13,14 @@ import {
   LEDGER_TOKENS_SQL,
   LEDGER_TURN_SQL,
   PLATFORM_INTERNAL_FEATURES,
+  planPeriodWindow,
 } from '../ai/cost/ai-usage-ledger';
+import {
+  compareUsage,
+  explainDifferences,
+  LedgerUsageLine,
+} from './ai-provider-reconciliation';
+import { OpenAiUsageReportService } from './openai-usage-report.service';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import {
@@ -53,6 +58,8 @@ export class AiMonitoringService {
     private readonly queues: QueueService,
     private readonly config: ConfigService,
     private readonly platformSettings: SystemSettingService,
+    /** Read-only provider usage, for `reconciliation(..., {compareProvider})`. */
+    @Optional() private readonly usageReport?: OpenAiUsageReportService,
   ) {}
 
   /**
@@ -117,7 +124,9 @@ export class AiMonitoringService {
   }
 
   async overview() {
-    const period = currentPeriodMonth();
+    // "This period" is the plan month the meters enforce (UTC calendar month),
+    // so it adds up to the clinics' own meters; see `planPeriodWindow`.
+    const { periodMonth: period, start: monthStart } = planPeriodWindow();
 
     // Tokens, requests and spend come from the usage LEDGER (`ai_cost_entries`):
     // one row per provider call with the provider's own reported usage. That is
@@ -126,7 +135,6 @@ export class AiMonitoringService {
     // sources: tokens came from one table and prompt/completion from another, so
     // `total` never equalled prompt+completion. They also counted the public
     // booking assistant as the chosen clinic's usage.
-    const monthStart = platformMonthStartUtc();
     const [usage] = await this.dataSource.query(
       `SELECT COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL})::bigint AS requests,
               COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL} AND created_at >= $1)::bigint AS requests_period,
@@ -241,6 +249,16 @@ export class AiMonitoringService {
          COALESCE(sum(total_latency_ms), 0)::bigint AS total_latency_ms_sum
        FROM ai_execution_metrics`,
     );
+    // The same telemetry split by who pays, with the ledger's owner rule: the
+    // booking assistant's turns are ZiyaraTech's, not the chosen clinic's.
+    const execByOwner = (await this.dataSource.query(
+      `SELECT cost_owner,
+              count(*)::int AS n,
+              count(*) FILTER (WHERE success = false)::int AS error_count,
+              COALESCE(sum(total_tokens), 0)::bigint AS tokens,
+              COALESCE(avg(total_latency_ms), 0) AS avg_latency_ms
+         FROM ai_execution_metrics GROUP BY cost_owner`,
+    )) as Array<Record<string, unknown>>;
     // Spend by model and by clinic from the ledger, not from the per-turn
     // telemetry rows (`ai_execution_metrics`): telemetry has no embeddings and no
     // owner, and its cost is null for any turn with one unpriced round.
@@ -283,8 +301,8 @@ export class AiMonitoringService {
        * Who pays. `clinic` is what clinics consumed of their own plans (the sum of
        * every clinic's own AI usage screen); `platform` is ZiyaraTech's share: the
        * public booking assistant and internal tools. `thisPeriod` is the plan
-       * month in platform time (Asia/Riyadh); for a like-for-like comparison with
-       * the provider's dashboard (UTC days) use `GET reconciliation`.
+       * month the meters enforce (UTC calendar month); for a like-for-like
+       * comparison with the provider's dashboard use `GET reconciliation`.
        */
       attribution: {
         clinic: {
@@ -357,6 +375,13 @@ export class AiMonitoringService {
         avgFirstTokenMs: n(execAgg?.avg_first_token_ms),
         avgStreamingDurationMs: n(execAgg?.avg_streaming_duration_ms),
         tokensPerSecond: execLatencySumSec > 0 ? +(execCompletionTokens / execLatencySumSec).toFixed(2) : 0,
+        byOwner: execByOwner.map((r) => ({
+          costOwner: r.cost_owner as string,
+          requests: n(r.n),
+          errorRate: n(r.n) > 0 ? n(r.error_count) / n(r.n) : 0,
+          tokens: n(r.tokens),
+          avgLatencyMs: n(r.avg_latency_ms),
+        })),
         tools: {
           calls: n(execAgg?.tool_calls),
           succeeded: n(execAgg?.tool_success),
@@ -379,37 +404,49 @@ export class AiMonitoringService {
    * Like-for-like comparison with the AI provider's own usage dashboard, and a
    * check that each clinic's plan meter matches its ledger.
    *
-   * WHY. The provider's dashboard counts by UTC day, per API project, per model,
-   * and reports embeddings as their own model. Our screens count by plan month in
-   * platform time (Asia/Riyadh, UTC+3) and add embeddings into one "tokens"
-   * figure. Putting a platform-month total next to a UTC-month total, or a total
-   * that includes embeddings next to the chat model's line, makes our number
-   * look higher even when every row is right. This returns the ledger cut exactly
-   * as the provider cuts it: UTC window, per model, per request kind, per UTC day,
-   * with input (including cached), cached, output and embedding tokens kept apart.
+   * WHY. The provider's dashboard counts by UTC day, per API project, per model
+   * (dated snapshots shown under their alias), Batch API usage apart, and reports
+   * embeddings as their own model. This returns the ledger cut exactly that way.
    *
-   * What the provider bills but the ledger cannot know is listed separately:
-   * rounds that were retried inside one call (`retryUncertainRows`), turns whose
-   * provider outcome is unknown (`unknownOutcomeRows`), and estimated rows (the
-   * provider sent no usage, so the tokens are our estimate).
+   * STANDARD CUT. The window is widened to whole UTC days, because the provider
+   * only reports whole-day buckets. Only rows whose usage the provider reported
+   * are compared: estimated rows (no usage came back) and rows routed through a
+   * clinic's own regional deployment (billed to another project) are counted
+   * apart, never mixed in.
    *
-   * `quotaDrift` compares, for the current plan month, each clinic's plan meter
-   * (`subscription_usage.ai_tokens_used`, the figure that admits or refuses a
-   * turn) with the CLINIC-paid ledger tokens for the same month. They are settled
-   * to the same numbers, so a gap means a reservation that was never settled
-   * (process killed mid-turn), a turn spanning midnight at month end, or usage
-   * recorded before the ledger existed.
+   * `compareProvider` also fetches the provider's side from the read-only Usage
+   * API (`OpenAiUsageReportService`, needs `OPENAI_ADMIN_KEY`; no model call, not
+   * billed) and lines the two up, with an explanation for each remaining gap.
+   *
+   * `quotaDrift` compares, for the plan month the meter enforces (UTC calendar
+   * month, see `planPeriodWindow`), each clinic's meter with its CLINIC-paid
+   * ledger tokens plus what its still-open reservations hold. A remaining gap
+   * means usage recorded before the ledger existed, a ledger write that failed
+   * after the provider answered, or a reservation the recovery sweep has not yet
+   * reached.
    */
-  async reconciliation(fromIso?: string, toIso?: string) {
+  async reconciliation(
+    fromIso?: string,
+    toIso?: string,
+    opts: { compareProvider?: boolean } = {},
+  ) {
     const now = new Date();
-    const from = fromIso
+    const dayFloor = (d: Date) =>
+      new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    const rawFrom = fromIso
       ? new Date(fromIso)
       : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const to = toIso ? new Date(toIso) : now;
+    const rawTo = toIso ? new Date(toIso) : now;
+    const from = dayFloor(rawFrom);
+    const toFloor = dayFloor(rawTo);
+    const to =
+      toFloor.getTime() === rawTo.getTime()
+        ? rawTo
+        : new Date(toFloor.getTime() + 86_400_000);
     const window = [from, to];
 
     const byModel = await this.dataSource.query(
-      `SELECT provider, model, request_kind, cost_owner,
+      `SELECT provider, model, request_kind, cost_owner, execution_mode,
               COUNT(*) FILTER (WHERE success AND NOT usage_estimated)::int AS provider_reported_rows,
               COALESCE(SUM(input_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS input_tokens,
               COALESCE(SUM(cached_input_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS cached_input_tokens,
@@ -419,26 +456,56 @@ export class AiMonitoringService {
               COUNT(*) FILTER (WHERE usage_estimated)::int AS estimated_rows,
               COUNT(*) FILTER (WHERE error_code = 'RETRY_USAGE_UNKNOWN')::int AS retry_uncertain_rows,
               COUNT(*) FILTER (WHERE error_code = 'UNKNOWN_PROVIDER_OUTCOME')::int AS unknown_outcome_rows,
+              COUNT(*) FILTER (WHERE region IS NOT NULL)::int AS dedicated_rows,
               COALESCE(SUM(cost_microusd),0)::bigint AS cost_microusd
          FROM ai_cost_entries
         WHERE created_at >= $1 AND created_at < $2
-        GROUP BY provider, model, request_kind, cost_owner
+        GROUP BY provider, model, request_kind, cost_owner, execution_mode
         ORDER BY model, request_kind, cost_owner`,
       window,
     );
-    const byDay = await this.dataSource.query(
+    // The provider's grain, for the platform's own API project only.
+    const byDay = (await this.dataSource.query(
       `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, model, request_kind,
-              COALESCE(SUM(input_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS input_tokens,
-              COALESCE(SUM(output_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS output_tokens,
-              COALESCE(SUM(embedding_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS embedding_tokens,
-              COUNT(*) FILTER (WHERE success AND NOT usage_estimated)::int AS provider_reported_rows
+              CASE WHEN execution_mode = 'BATCH' THEN 'BATCH' ELSE 'STANDARD' END AS mode,
+              COALESCE(SUM(input_tokens),0)::bigint AS input_tokens,
+              COALESCE(SUM(cached_input_tokens),0)::bigint AS cached_input_tokens,
+              COALESCE(SUM(output_tokens),0)::bigint AS output_tokens,
+              COALESCE(SUM(embedding_tokens),0)::bigint AS embedding_tokens,
+              COUNT(*) FILTER (WHERE success)::int AS provider_reported_rows
          FROM ai_cost_entries
         WHERE created_at >= $1 AND created_at < $2
-        GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`,
+          AND NOT usage_estimated AND region IS NULL
+          AND provider = 'openai'
+        GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`,
       window,
-    );
+    )) as Array<Record<string, unknown>>;
+    const [factors] = (await this.dataSource.query(
+      `SELECT COUNT(*) FILTER (WHERE usage_estimated)::int AS estimated_rows,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}) FILTER (WHERE usage_estimated),0)::bigint AS estimated_tokens,
+              COUNT(*) FILTER (WHERE region IS NOT NULL AND NOT usage_estimated)::int AS dedicated_rows,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}) FILTER (WHERE region IS NOT NULL AND NOT usage_estimated),0)::bigint AS dedicated_tokens,
+              COUNT(*) FILTER (WHERE error_code = 'UNKNOWN_PROVIDER_OUTCOME')::int AS unknown_outcome_rows,
+              COUNT(*) FILTER (WHERE error_code = 'RETRY_USAGE_UNKNOWN')::int AS retry_uncertain_rows
+         FROM ai_cost_entries
+        WHERE created_at >= $1 AND created_at < $2 AND provider = 'openai'`,
+      window,
+    )) as Array<Record<string, unknown>>;
 
-    const period = currentPeriodMonth();
+    // Reservations: what is still held, and what the recovery sweep settled.
+    const [reservations] = (await this.dataSource.query(
+      `SELECT COUNT(*) FILTER (WHERE status = 'RESERVED')::int AS open_rows,
+              COALESCE(SUM(charged_units) FILTER (WHERE status = 'RESERVED'),0)::bigint AS open_units,
+              COUNT(*) FILTER (WHERE status = 'RESERVED' AND created_at < now() - interval '15 minutes')::int AS stale_open_rows,
+              COUNT(*) FILTER (WHERE settled_by = 'RECOVERY' AND settled_at >= $1 AND settled_at < $2)::int AS recovered_rows,
+              COUNT(*) FILTER (WHERE settled_by = 'RECOVERY' AND outcome_unknown AND settled_at >= $1 AND settled_at < $2)::int AS recovered_unknown,
+              COALESCE(SUM(reserved_units - COALESCE(actual_tokens,0)) FILTER (WHERE settled_by = 'RECOVERY' AND settled_at >= $1 AND settled_at < $2),0)::bigint AS recovered_released_units
+         FROM ai_quota_reservations`,
+      window,
+    )) as Array<Record<string, unknown>>;
+
+    // Meter vs ledger, both on the meter's own plan month (UTC calendar month).
+    const plan = planPeriodWindow();
     const drift = await this.dataSource.query(
       `WITH meter AS (
          SELECT tenant_id, ai_tokens_used::bigint AS meter_tokens
@@ -447,28 +514,113 @@ export class AiMonitoringService {
          -- text, to join the meter's varchar tenant_id
          SELECT tenant_id::text AS tenant_id, COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS ledger_tokens
            FROM ai_cost_entries
-          WHERE ${LEDGER_CLINIC_SQL} AND created_at >= $2
+          WHERE ${LEDGER_CLINIC_SQL} AND created_at >= $2 AND created_at < $4
+          GROUP BY tenant_id
+       ), held AS (
+         SELECT tenant_id::text AS tenant_id, COALESCE(SUM(charged_units),0)::bigint AS held_tokens
+           FROM ai_quota_reservations
+          WHERE status = 'RESERVED' AND period_month = $1
           GROUP BY tenant_id
        )
        SELECT t.id, t.name,
               COALESCE(meter.meter_tokens,0) AS meter_tokens,
-              COALESCE(ledger.ledger_tokens,0) AS ledger_tokens
-         FROM meter FULL OUTER JOIN ledger ON ledger.tenant_id = meter.tenant_id
+              COALESCE(ledger.ledger_tokens,0) AS ledger_tokens,
+              COALESCE(held.held_tokens,0) AS held_tokens
+         FROM meter
+         FULL OUTER JOIN ledger ON ledger.tenant_id = meter.tenant_id
+         LEFT JOIN held ON held.tenant_id = COALESCE(meter.tenant_id, ledger.tenant_id)
          JOIN tenants t ON t.id::text = COALESCE(meter.tenant_id, ledger.tenant_id)
         WHERE t.slug <> $3
-          AND COALESCE(meter.meter_tokens,0) <> COALESCE(ledger.ledger_tokens,0)
-        ORDER BY abs(COALESCE(meter.meter_tokens,0) - COALESCE(ledger.ledger_tokens,0)) DESC
+          AND COALESCE(meter.meter_tokens,0) <> COALESCE(ledger.ledger_tokens,0) + COALESCE(held.held_tokens,0)
+        ORDER BY abs(COALESCE(meter.meter_tokens,0) - COALESCE(ledger.ledger_tokens,0) - COALESCE(held.held_tokens,0)) DESC
         LIMIT 50`,
-      [period, platformMonthStartUtc(), GUEST_DISCOVERY_TENANT_SLUG],
+      [plan.periodMonth, plan.start, GUEST_DISCOVERY_TENANT_SLUG, plan.end],
     );
 
+    const ledgerLines: LedgerUsageLine[] = byDay.map((r) => {
+      const kind = r.request_kind === 'EMBEDDING' ? 'EMBEDDING' : 'CHAT';
+      return {
+        day: r.day as string,
+        kind,
+        model: r.model as string,
+        mode: r.mode === 'BATCH' ? 'BATCH' : 'STANDARD',
+        // The provider reports an embedding's tokens as its input tokens.
+        inputTokens:
+          kind === 'EMBEDDING' ? n(r.embedding_tokens) : n(r.input_tokens),
+        cachedInputTokens: n(r.cached_input_tokens),
+        outputTokens: n(r.output_tokens),
+        requests: n(r.provider_reported_rows),
+      };
+    });
+
+    let providerComparison: Record<string, unknown> | null = null;
+    let comparedTotals: ReturnType<typeof compareUsage>['totals'] | null = null;
+    let providerProjectScoped = !!this.usageReport?.projectId();
+    let providerTruncated = false;
+    if (opts.compareProvider) {
+      const report = this.usageReport
+        ? await this.usageReport.usage(from, to)
+        : ({
+            status: 'not_configured',
+            projectId: null,
+            reason: 'Usage report service unavailable.',
+          } as const);
+      providerProjectScoped = !!report.projectId;
+      if (report.status === 'ok') {
+        const compared = compareUsage(ledgerLines, report.lines);
+        comparedTotals = compared.totals;
+        providerTruncated = report.truncated;
+        providerComparison = {
+          status: 'ok',
+          projectId: report.projectId,
+          totals: compared.totals,
+          lines: compared.lines,
+        };
+      } else {
+        providerComparison = {
+          status: report.status,
+          projectId: report.projectId,
+          reason: report.reason,
+        };
+      }
+    }
+    const explanations = explainDifferences(comparedTotals, {
+      providerProjectScoped,
+      providerTruncated,
+      windowIncludesToday: to.getTime() > dayFloor(now).getTime(),
+      estimated: {
+        rows: n(factors?.estimated_rows),
+        tokens: n(factors?.estimated_tokens),
+      },
+      dedicatedDeployment: {
+        rows: n(factors?.dedicated_rows),
+        tokens: n(factors?.dedicated_tokens),
+      },
+      unknownOutcomeRows: n(factors?.unknown_outcome_rows),
+      retryUncertainRows: n(factors?.retry_uncertain_rows),
+      recoveredUnknownOutcome: n(reservations?.recovered_unknown),
+    });
+
     return {
-      window: { from: from.toISOString(), to: to.toISOString(), timezone: 'UTC' },
+      window: {
+        from: from.toISOString(),
+        to: to.toISOString(),
+        timezone: 'UTC',
+        requested: { from: rawFrom.toISOString(), to: rawTo.toISOString() },
+      },
+      providerScope: {
+        provider: 'openai',
+        projectId: this.usageReport?.projectId() ?? null,
+        usageApiConfigured: this.usageReport?.isConfigured() ?? false,
+        ledgerSide:
+          'Rows the provider reported usage for, sent with the platform key (no regional deployment), by UTC day, model alias and batch flag.',
+      },
       byModel: (byModel as Array<Record<string, unknown>>).map((r) => ({
         provider: r.provider as string,
         model: r.model as string,
         requestKind: r.request_kind as string,
         costOwner: r.cost_owner as string,
+        executionMode: r.execution_mode as string,
         providerReportedRows: n(r.provider_reported_rows),
         inputTokens: n(r.input_tokens),
         cachedInputTokens: n(r.cached_input_tokens),
@@ -478,32 +630,44 @@ export class AiMonitoringService {
         estimatedRows: n(r.estimated_rows),
         retryUncertainRows: n(r.retry_uncertain_rows),
         unknownOutcomeRows: n(r.unknown_outcome_rows),
+        dedicatedDeploymentRows: n(r.dedicated_rows),
         costUsd: +(n(r.cost_microusd) / 1_000_000).toFixed(6),
       })),
-      byDay: (byDay as Array<Record<string, unknown>>).map((r) => ({
-        day: r.day as string,
-        model: r.model as string,
-        requestKind: r.request_kind as string,
-        inputTokens: n(r.input_tokens),
-        outputTokens: n(r.output_tokens),
-        embeddingTokens: n(r.embedding_tokens),
-        providerReportedRows: n(r.provider_reported_rows),
-      })),
+      byDay: ledgerLines,
+      providerComparison,
+      explanations,
+      reservations: {
+        open: {
+          rows: n(reservations?.open_rows),
+          units: n(reservations?.open_units),
+        },
+        staleOpenRows: n(reservations?.stale_open_rows),
+        recoveredInWindow: {
+          rows: n(reservations?.recovered_rows),
+          outcomeUnknown: n(reservations?.recovered_unknown),
+          releasedUnits: n(reservations?.recovered_released_units),
+        },
+      },
       quotaDrift: {
-        periodMonth: period,
+        periodMonth: plan.periodMonth,
+        window: {
+          from: plan.start.toISOString(),
+          to: plan.end.toISOString(),
+          timezone: 'UTC',
+        },
         clinics: (drift as Array<Record<string, unknown>>).map((r) => ({
           tenantId: r.id as string,
           tenantName: r.name as string,
           meterTokens: n(r.meter_tokens),
           ledgerTokens: n(r.ledger_tokens),
-          difference: n(r.meter_tokens) - n(r.ledger_tokens),
+          heldByOpenReservations: n(r.held_tokens),
+          difference: n(r.meter_tokens) - n(r.ledger_tokens) - n(r.held_tokens),
         })),
       },
       notes: [
-        'Compare inputTokens/outputTokens per chat model with the provider dashboard for the same UTC days, the same API project and the same model; compare embeddingTokens with the embedding model line, not with the chat total.',
-        'inputTokens already include cachedInputTokens (the provider reports cached reads inside the prompt count).',
-        'The provider also bills every non-production environment that uses the same API key or project; the ledger of this environment does not contain those calls.',
-        'retryUncertainRows and unknownOutcomeRows mark calls the provider may have billed without reporting usage back.',
+        'Compare each line with the provider dashboard for the same UTC days, the same API project (providerScope.projectId) and the same model; Batch API usage is its own line.',
+        'inputTokens already include cachedInputTokens (the provider reports cached reads inside the prompt count). Embedding tokens are compared as the embedding model\u2019s input tokens.',
+        'Estimated rows and rows sent through a clinic\u2019s own regional deployment are excluded from the comparison and listed under explanations.',
       ],
     };
   }

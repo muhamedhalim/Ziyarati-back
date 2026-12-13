@@ -58,6 +58,7 @@ import { AiKnowledgeIngestionService } from './ingestion/ai-knowledge-ingestion.
 import { AiToolDispatchService } from './tools/ai-tool-dispatch.service';
 import { AiToolCallsBootstrap } from './tools/ai-tool-calls.bootstrap';
 import { AiToolCallRetentionService } from './tools/ai-tool-call-retention.service';
+import { AiQuotaReservationService } from './execution/ai-quota-reservation.service';
 import { AiSessionModule } from '../ai-session/ai-session.module';
 import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { PublicBookingModule } from '../public-booking/public-booking.module';
@@ -188,6 +189,7 @@ import { AiBatchService } from './batch/ai-batch.service';
     AiToolDispatchService,
     AiToolCallsBootstrap,
     AiToolCallRetentionService,
+    AiQuotaReservationService,
     AiProviderFactory,
     NoopAiProvider,
     OpenAiChatProvider,
@@ -245,6 +247,7 @@ import { AiBatchService } from './batch/ai-batch.service';
     AiProviderFactory,
     // Resolved by AiProcessor (WorkerModule) for the retention sweep job branch.
     AiToolCallRetentionService,
+    AiQuotaReservationService,
   ],
 })
 export class AiModule {}

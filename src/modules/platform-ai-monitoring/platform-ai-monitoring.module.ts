@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { PlatformModule } from '../platform/platform.module';
 import { AiMonitoringService } from './ai-monitoring.service';
+import { OpenAiUsageReportService } from './openai-usage-report.service';
 import { PlatformAiMonitoringController } from './platform-ai-monitoring.controller';
 
 /**
@@ -12,6 +13,6 @@ import { PlatformAiMonitoringController } from './platform-ai-monitoring.control
 @Module({
   imports: [PlatformModule],
   controllers: [PlatformAiMonitoringController],
-  providers: [AiMonitoringService],
+  providers: [AiMonitoringService, OpenAiUsageReportService],
 })
 export class PlatformAiMonitoringModule {}

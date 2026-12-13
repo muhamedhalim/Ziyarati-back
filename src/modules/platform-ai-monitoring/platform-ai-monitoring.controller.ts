@@ -39,12 +39,14 @@ export class PlatformAiMonitoringController {
   @ApiOperation({
     summary: 'Ledger vs provider dashboard reconciliation (super-admin)',
     description:
-      'The AI usage ledger cut the way the provider dashboard cuts it: a UTC window, per provider/model/request kind/cost owner and per UTC day, with input (cached included), cached, output and embedding tokens kept apart, estimated and retry-uncertain rows listed separately. Also lists clinics whose plan meter differs from their clinic-paid ledger tokens for the current plan month. Read-only; no content, no keys.',
+      'The AI usage ledger cut the way the provider dashboard cuts it: a UTC window, per provider/model/request kind/cost owner and per UTC day, with input (cached included), cached, output and embedding tokens kept apart, estimated and retry-uncertain rows listed separately. With `compareProvider=true` it also reads the provider\u2019s own usage report (read-only Usage API, needs OPENAI_ADMIN_KEY; runs no model, not billed) and compares line by line, with an explanation for each remaining gap. Also lists clinics whose plan meter differs from their clinic-paid ledger tokens for the current plan month. Read-only; no content, no keys.',
   })
   @ApiOkResponse({ description: 'Reconciliation report.' })
   @Get('reconciliation')
   reconciliation(@Query() query: AiReconciliationQueryDto) {
-    return this.monitoring.reconciliation(query.from, query.to);
+    return this.monitoring.reconciliation(query.from, query.to, {
+      compareProvider: query.compareProvider === true,
+    });
   }
 
   @ApiOperation({

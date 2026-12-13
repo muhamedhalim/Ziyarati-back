@@ -84,11 +84,21 @@ function build(opts: Options) {
   };
   const managerQuery = jest.fn().mockResolvedValue([]);
   const manager = { query: managerQuery, getRepository: () => messages };
+  let persistFailed = false;
   const dataSource = {
     // Knowledge-scope re-proof of the guest's chosen clinic.
     query: jest.fn().mockResolvedValue([{ id: CLINIC }]),
     transaction: jest.fn(async (cb: (m: unknown) => Promise<unknown>) => {
-      if (opts.failAfterProvider) throw new Error('persist failed');
+      // The assistant-row write after the provider answered fails once; the
+      // admission (quota reservation) and the failure settlement still run.
+      if (
+        opts.failAfterProvider &&
+        !persistFailed &&
+        provider.stream.mock.calls.length > 0
+      ) {
+        persistFailed = true;
+        throw new Error('persist failed');
+      }
       return cb(manager);
     }),
   };
@@ -104,6 +114,7 @@ function build(opts: Options) {
     .fn()
     .mockResolvedValue({ inserted: true, costMicrousd: 1n });
   const rag = { retrieve: jest.fn().mockResolvedValue([]) };
+  const metricsRecord = jest.fn().mockResolvedValue(undefined);
   const requests = {
     claim: jest.fn().mockResolvedValue('CLAIMED'),
     markProviderStarted: jest.fn().mockResolvedValue(undefined),
@@ -127,7 +138,7 @@ function build(opts: Options) {
     } as never,
     { getUser: () => principal, getCorrelationId: () => null } as never,
     {} as never,
-    { record: jest.fn().mockResolvedValue(undefined) } as never,
+    { record: metricsRecord } as never,
     { emit: jest.fn() } as never,
     new AiPromptBudgetService(config),
     {
@@ -198,6 +209,8 @@ function build(opts: Options) {
     costRecord,
     rag,
     managerQuery,
+    dataSource,
+    metricsRecord,
     meterCharged,
     ledgerRows,
     ledgerTokens,
@@ -329,5 +342,67 @@ describe('AiExecutionService: who pays for an AI turn', () => {
     // The meter and the ledger agree on the estimated figure.
     expect(h.ledgerTokens()).toBeGreaterThan(0);
     expect(h.meterCharged(CLINIC)).toBe(h.ledgerTokens());
+  });
+
+  it('telemetry carries the same owner as the ledger: PLATFORM for a guest turn, CLINIC for WhatsApp', async () => {
+    const guest = build({ guest: true, channel: 'WEBSITE' });
+    await guest.run();
+    expect(guest.metricsRecord.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ tenantId: CLINIC, costOwner: 'PLATFORM' }),
+    );
+
+    const wa = build({ guest: false, channel: 'WHATSAPP' });
+    await wa.run();
+    expect(wa.metricsRecord.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ tenantId: CLINIC, costOwner: 'CLINIC' }),
+    );
+  });
+
+  it('a failed turn records a PLATFORM failure metric for a guest, never a clinic one', async () => {
+    const h = build({
+      guest: true,
+      channel: 'WEBSITE',
+      rounds: [{ promptTokens: 100, completionTokens: 10 }],
+      failAfterProvider: true,
+    });
+    await expect(h.run()).rejects.toBeDefined();
+    const failure = h.metricsRecord.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((m) => m.success === false);
+    expect(failure).toEqual(expect.objectContaining({ costOwner: 'PLATFORM' }));
+  });
+
+  it('the admission is recorded as a durable reservation in the same transaction as the meter increment', async () => {
+    const h = build({ guest: false, channel: 'WHATSAPP' });
+    await h.run();
+    const [first] = h.usage.incrementIfWithinLimit.mock.calls;
+    // incrementIfWithinLimit ran with the transaction's manager ...
+    expect(first[3]).toEqual(
+      expect.objectContaining({ query: h.managerQuery }),
+    );
+    // ... and the reservation row was written on that same manager, keyed on the request.
+    const insert = h.managerQuery.mock.calls.find((c) =>
+      String(c[0]).includes('INSERT INTO ai_quota_reservations'),
+    );
+    expect(insert?.[1]).toEqual([
+      expect.any(String),
+      CLINIC,
+      CLINIC,
+      'wamid.ABC',
+      'CHAT',
+      expect.stringMatching(/^\d{4}-\d{2}$/),
+      'plan',
+      // the units the meter was incremented by (AI_TOKEN_RESERVE)
+      first[2],
+    ]);
+  });
+
+  it('a guest turn points its reservation at the chosen clinic, where its ledger rows are written', async () => {
+    const h = build({ guest: true, channel: 'WEBSITE' });
+    await h.run();
+    const update = (
+      h.dataSource.query.mock.calls as unknown as Array<[string, unknown[]]>
+    ).find((c) => c[0].includes('SET ledger_tenant_id'));
+    expect(update?.[1]).toEqual([expect.any(String), CLINIC]);
   });
 });

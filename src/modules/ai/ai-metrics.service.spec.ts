@@ -180,3 +180,39 @@ describe('AiMetricsService clinic response privacy', () => {
     expect(dataSource.query.mock.calls[0][0]).not.toContain('cost_usd');
   });
 });
+
+describe('AiMetricsService — who pays (cost owner)', () => {
+  it('stores the turn owner, CLINIC when none is given', async () => {
+    const metrics = createMockRepository();
+    const service = new AiMetricsService(
+      metrics as never,
+      createMockDataSource() as never,
+    );
+    await service.record({ ...baseInput, costOwner: 'PLATFORM' });
+    await service.record(baseInput);
+    expect(metrics.create.mock.calls[0][0]).toHaveProperty(
+      'cost_owner',
+      'PLATFORM',
+    );
+    expect(metrics.create.mock.calls[1][0]).toHaveProperty(
+      'cost_owner',
+      'CLINIC',
+    );
+  });
+
+  it("clinic-scoped telemetry reads only the clinic's own turns, never the booking assistant's", async () => {
+    const dataSource = createMockDataSource();
+    (dataSource.query as jest.Mock).mockResolvedValue([]);
+    const service = new AiMetricsService(
+      createMockRepository() as never,
+      dataSource as never,
+    );
+    await service.summary('tenant-a', {});
+    await service.timeSeries('tenant-a', {});
+    const sqls = (dataSource.query as jest.Mock).mock.calls.map((c) =>
+      String(c[0]),
+    );
+    expect(sqls.length).toBeGreaterThan(0);
+    for (const sql of sqls) expect(sql).toContain("cost_owner = 'CLINIC'");
+  });
+});

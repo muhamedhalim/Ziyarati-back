@@ -1,4 +1,5 @@
-import { IsISO8601, IsOptional } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsISO8601, IsOptional } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotBefore } from '../../../common/validators/date-range';
 
@@ -21,4 +22,17 @@ export class AiReconciliationQueryDto {
   @IsISO8601()
   @IsNotBefore('from')
   to?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Also fetch the provider's usage report for the same UTC days and compare line by line. Read-only; needs OPENAI_ADMIN_KEY.",
+    example: false,
+  })
+  @IsOptional()
+  // From the raw query object: implicit conversion would turn "false" into true.
+  @Transform(({ obj }: { obj: Record<string, unknown> }) =>
+    [true, 'true', '1'].includes(obj.compareProvider as string),
+  )
+  @IsBoolean()
+  compareProvider?: boolean;
 }

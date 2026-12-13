@@ -257,6 +257,14 @@ export class ScheduleRegistrarService
         { tenantId: null },
         this.config.get<string>('AI_BATCH_POLL_CRON', '*/5 * * * *'),
       );
+      // AI-token reservation recovery: settles reservations left on plan meters
+      // by turns whose process died (see AiQuotaReservationService).
+      await this.queue.addRepeatable(
+        QUEUE.AI,
+        JOB.AI_QUOTA_RESERVATION_RECOVERY,
+        { tenantId: null },
+        this.config.get<string>('AI_QUOTA_RECOVERY_CRON', '*/5 * * * *'),
+      );
       // Integration import/sync/inbound recovery sweep — every 2 minutes
       // (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.8). Lock-
       // guarded in IntegrationRecoveryProcessor so a stalled-job redelivery

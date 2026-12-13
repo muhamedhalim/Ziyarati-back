@@ -1356,4 +1356,71 @@ describe('UsageService', () => {
       expect(credits.refundReservation).not.toHaveBeenCalled();
     });
   });
+
+  describe('adjustReserved — durable AI-token reservations', () => {
+    const updates = () =>
+      usageRepo.createQueryBuilder.mock.results
+        .map((r) => r.value)
+        .filter((qb) => qb.set.mock.calls.length > 0);
+
+    it("moves the reservation's own plan month, on the caller's manager", async () => {
+      mockCurrentSubscriptionOnce({ id: 'sub-1' });
+      const manager = {
+        getRepository: jest.fn((entity: unknown) =>
+          entity === Subscription ? subscriptions : usageRepo,
+        ),
+      };
+      await service.adjustReserved('t1', USAGE_METRIC.AI_TOKENS, 250, {
+        fundedBy: 'plan',
+        manager: manager as never,
+        periodMonth: '2026-11',
+      });
+      expect(manager.getRepository).toHaveBeenCalled();
+      const [qb] = updates();
+      expect(qb.where).toHaveBeenCalledWith(
+        'subscription_id = :sid AND period_month = :pm',
+        { sid: 'sub-1', pm: '2026-11' },
+      );
+      expect(qb.setParameter).toHaveBeenCalledWith('amount', 250);
+      expect(credits.settle).not.toHaveBeenCalled();
+    });
+
+    it('a negative move subtracts with the zero clamp and refunds a credit-funded reservation', async () => {
+      mockCurrentSubscriptionOnce({ id: 'sub-1' });
+      await service.adjustReserved('t1', USAGE_METRIC.AI_TOKENS, -1100, {
+        fundedBy: 'credit',
+      });
+      const [qb] = updates();
+      const setArg = qb.set.mock.calls[0][0] as Record<string, () => string>;
+      expect(setArg.ai_tokens_used()).toContain('GREATEST(');
+      expect(qb.setParameter).toHaveBeenCalledWith('amount', 1100);
+      expect(credits.refundReservation).toHaveBeenCalledWith(
+        't1',
+        USAGE_METRIC.AI_TOKENS,
+        1100,
+        undefined,
+      );
+    });
+
+    it('a positive move on a credit-funded reservation also debits the credit', async () => {
+      mockCurrentSubscriptionOnce({ id: 'sub-1' });
+      await service.adjustReserved('t1', USAGE_METRIC.AI_TOKENS, 300, {
+        fundedBy: 'credit',
+      });
+      expect(credits.settle).toHaveBeenCalledWith(
+        't1',
+        USAGE_METRIC.AI_TOKENS,
+        300,
+        undefined,
+      );
+    });
+
+    it('a zero move touches nothing', async () => {
+      await service.adjustReserved('t1', USAGE_METRIC.AI_TOKENS, 0, {
+        fundedBy: 'credit',
+      });
+      expect(usageRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(credits.settle).not.toHaveBeenCalled();
+    });
+  });
 });

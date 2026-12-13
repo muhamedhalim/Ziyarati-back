@@ -5,9 +5,19 @@ import { DataSource, Repository } from 'typeorm';
 import { AiExecutionMetric } from '../../entities/AI Agent/AiExecutionMetric';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AiAnalyticsFilterDto } from './dto/ai-analytics-filter.dto';
+import { AI_COST_OWNER, AiCostOwner } from './cost/ai-usage-ledger';
+
+/** Telemetry rows the clinic pays for; same rule as `LEDGER_CLINIC_SQL`. */
+export const METRIC_CLINIC_SQL = `cost_owner = '${AI_COST_OWNER.CLINIC}'`;
 
 export interface RecordMetricInput {
   tenantId: string;
+  /**
+   * Who pays for the turn, exactly as on its cost-ledger rows: PLATFORM for the
+   * public booking assistant (even though `tenantId` names the clinic the visitor
+   * chose), CLINIC otherwise. Clinic-scoped telemetry reads only CLINIC rows.
+   */
+  costOwner?: AiCostOwner;
   aiConversationId?: string;
   channel: string;
   model: string;
@@ -94,6 +104,7 @@ export class AiMetricsService {
       await this.metrics.save(
         this.metrics.create({
           tenant: { id: input.tenantId } as Tenant,
+          cost_owner: input.costOwner ?? AI_COST_OWNER.CLINIC,
           ai_conversation_id: input.aiConversationId,
           channel: input.channel,
           model: input.model,
@@ -269,7 +280,9 @@ export class AiMetricsService {
     filter: AiAnalyticsFilterDto,
   ): { where: string; params: unknown[] } {
     const params: unknown[] = [tenantId];
-    let where = `WHERE "tenantId" = $1`;
+    // A clinic's own telemetry: booking-assistant turns attributed to it (F-20)
+    // are ZiyaraTech's, exactly as in the cost ledger.
+    let where = `WHERE "tenantId" = $1 AND ${METRIC_CLINIC_SQL}`;
     if (filter.from) {
       params.push(filter.from);
       where += ` AND created_at >= $${params.length}`;

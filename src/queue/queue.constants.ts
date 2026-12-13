@@ -156,6 +156,12 @@ export const JOB = {
   AI_TOOL_CALL_RETENTION: 'ai.toolCallRetention',
   /** Repeatable sweep: poll live OpenAI batches + process terminal ones. */
   AI_BATCH_POLL: 'ai.batchPoll',
+  /**
+   * Repeatable sweep: settles AI-token reservations left on plan meters by turns
+   * or indexing calls whose process died, to what the cost ledger shows the
+   * provider billed (AiQuotaReservationService.recoverStale).
+   */
+  AI_QUOTA_RESERVATION_RECOVERY: 'ai.quotaReservationRecovery',
   ANALYTICS_AGGREGATE: 'analytics.aggregate',
   ANALYTICS_GENERATE_REPORT: 'analytics.generateReport',
   ANALYTICS_CLEANUP: 'analytics.cleanup',

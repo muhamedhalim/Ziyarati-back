@@ -105,6 +105,9 @@ describe('subprocessor register ↔ code', () => {
     'modules/ai/providers/openai-chat.provider.ts': 'openai',
     'modules/ai/providers/openai-client.provider.ts': 'openai',
     'modules/ai/providers/openai-embedding.provider.ts': 'openai',
+    // Read-only organization Usage API (aggregate token counts, no patient data),
+    // same host as the providers above.
+    'modules/platform-ai-monitoring/openai-usage-report.service.ts': 'openai',
     'modules/email/feedback/ses-feedback.consumer.ts': 'aws',
     'modules/email/providers/ses.provider.ts': 'aws',
     'modules/location/geoapify.geocoder.ts': 'geoapify',

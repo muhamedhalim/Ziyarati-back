@@ -18,6 +18,10 @@ import { scrubForEmbedding } from '../minimization/ai-minimizer';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { UsageService } from '../../subscription-billing/usage.service';
 import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import {
+  AI_QUOTA_RESERVATION_KIND,
+  AiQuotaReservationService,
+} from '../execution/ai-quota-reservation.service';
 import { estimateEmbeddingTokens } from './embedding-usage';
 
 /**
@@ -81,6 +85,13 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
      * unit tests can construct the provider without billing.
      */
     @Optional() private readonly usage?: UsageService,
+    /**
+     * Durable record of an indexing call's up-front reservation, so a process that
+     * dies mid-call leaves nothing on the clinic's meter: the recovery sweep settles
+     * it to the ledger. Optional: without it the reservation is settled in memory,
+     * as before.
+     */
+    @Optional() private readonly reservations?: AiQuotaReservationService,
   ) {
     const apiKey = config.get<string>('OPENAI_API_KEY');
     this.model = config.get<string>(
@@ -192,13 +203,25 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     // admitted, so it is never refused - it is metered after the fact.
     let reserved = 0;
     let fundedBy: 'plan' | 'credit' | 'none' = 'plan';
+    let reservationId: string | null = null;
     if (uniqueMisses.length && this.usage && context.kind === 'CONTENT') {
       reserved = estimateEmbeddingTokens(uniqueMisses.map((m) => m.text));
-      const admission = await this.usage.incrementIfWithinLimit(
-        tenantId,
-        USAGE_METRIC.AI_TOKENS,
-        reserved,
-      );
+      const admission = this.reservations
+        ? await this.reservations.reserve({
+            tenantId,
+            operationKey,
+            kind: AI_QUOTA_RESERVATION_KIND.EMBEDDING,
+            amounts: [reserved],
+          })
+        : await this.usage.incrementIfWithinLimit(
+            tenantId,
+            USAGE_METRIC.AI_TOKENS,
+            reserved,
+          );
+      reservationId =
+        'reservationId' in admission
+          ? (admission.reservationId as string | null)
+          : null;
       if (!admission.applied) {
         throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
           message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
@@ -215,14 +238,15 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     const releaseReservation = async (): Promise<void> => {
       if (reserved <= 0 || !this.usage) return;
       const amount = reserved;
+      const usage = this.usage;
       reserved = 0;
-      await this.usage
-        .release(tenantId, USAGE_METRIC.AI_TOKENS, amount, fundedBy)
-        .catch((err: unknown) =>
-          this.logger.error(
-            `embedding reservation release failed: ${(err as Error)?.message}`,
-          ),
-        );
+      await this.settleReservation(reservationId, 0, () =>
+        usage.release(tenantId, USAGE_METRIC.AI_TOKENS, amount, fundedBy),
+      ).catch((err: unknown) =>
+        this.logger.error(
+          `embedding reservation release failed: ${(err as Error)?.message}`,
+        ),
+      );
     };
     if (uniqueMisses.length) {
       let res: Awaited<ReturnType<OpenAI['embeddings']['create']>>;
@@ -317,6 +341,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       reserved,
       fundedBy,
       ledgerWrite,
+      reservationId,
     );
     if (providerAttempts > 1) {
       await this.costs.record({
@@ -352,6 +377,16 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     };
   }
 
+  /** Settle a durable reservation; `legacy` when there is none to settle. */
+  private async settleReservation(
+    reservationId: string | null,
+    actualTokens: number,
+    legacy: () => Promise<void>,
+  ): Promise<void> {
+    if (!this.reservations || !reservationId) return legacy();
+    await this.reservations.settle({ reservationId, actualTokens, legacy });
+  }
+
   /**
    * Bring the AI-token meter to what this operation really used. The cost ledger is idempotent per
    * operation key, so an operation that was ALREADY recorded (a retried or replayed job with a stable
@@ -364,10 +399,18 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     reserved: number,
     fundedBy: 'plan' | 'credit' | 'none',
     ledgerWrite: { inserted: boolean; failed?: boolean },
+    reservationId: string | null = null,
   ): Promise<void> {
     if (!this.usage || (tokens <= 0 && reserved <= 0)) return;
     try {
       const charge = ledgerWrite.inserted || ledgerWrite.failed ? tokens : 0;
+      if (reservationId) {
+        // The durable reservation moves the meter from what it holds to `charge`.
+        await this.settleReservation(reservationId, charge, async () =>
+          this.settleUsage(tenantId, tokens, reserved, fundedBy, ledgerWrite),
+        );
+        return;
+      }
       const delta = charge - reserved;
       if (delta > 0) {
         await this.usage.increment(tenantId, USAGE_METRIC.AI_TOKENS, delta);

@@ -290,10 +290,13 @@ function build(opts: Options = {}) {
       },
       costs: costsRecord.mock.calls.map((c) => c[0]),
       rows: created,
-      usageSql: managerQuery.mock.calls.map((c) => [
-        String(c[0]).replace(/\s+/g, ' ').trim(),
-        c[1],
-      ]),
+      // The quota reservation's statements carry per-turn random ids, so they
+      // are compared by SQL only; everything else by SQL and parameters.
+      usageSql: managerQuery.mock.calls.map((c) =>
+        String(c[0]).includes('ai_quota_reservations')
+          ? [String(c[0]).replace(/\s+/g, ' ').trim()]
+          : [String(c[0]).replace(/\s+/g, ' ').trim(), c[1]],
+      ),
       providerCalls: [...complete.mock.calls, ...stream.mock.calls].map(
         (c) => ({
           idempotencyKey: c[0].idempotencyKey,

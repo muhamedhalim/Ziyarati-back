@@ -272,4 +272,87 @@ describe('OpenAiEmbeddingProvider - AI-token metering', () => {
     expect(usage.increment).toHaveBeenCalledTimes(1);
     expect(usage.increment).toHaveBeenCalledWith('clinic-x', AI, 9);
   });
+
+  describe('with durable reservations', () => {
+    function withReservations(opts: Parameters<typeof setup>[0] = {}) {
+      const base = setup(opts);
+      const reservations = {
+        reserve: jest.fn().mockResolvedValue({
+          applied: opts.admit ?? true,
+          used: 9_990,
+          limit: 10_000,
+          fundedBy: 'plan',
+          units: opts.admit === false ? 0 : 50,
+          reservationId: opts.admit === false ? null : 'res-1',
+        }),
+        settle: jest.fn().mockResolvedValue('settled'),
+      };
+      (base.provider as never as { reservations: unknown }).reservations =
+        reservations;
+      return { ...base, reservations };
+    }
+
+    it('indexing reserves through the durable record and settles it to the provider count', async () => {
+      const { provider, usage, reservations } = withReservations({
+        actualTokens: 40,
+      });
+      await provider.embed('t1', [TEXT], {
+        kind: 'CONTENT',
+        idempotencyKey: 'op-1',
+      });
+      expect(reservations.reserve).toHaveBeenCalledWith({
+        tenantId: 't1',
+        operationKey: 'op-1',
+        kind: 'EMBEDDING',
+        amounts: [50],
+      });
+      expect(reservations.settle).toHaveBeenCalledWith(
+        expect.objectContaining({ reservationId: 'res-1', actualTokens: 40 }),
+      );
+      // The meter is moved only by the reservation, never also in memory.
+      expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
+      expect(usage.increment).not.toHaveBeenCalled();
+      expect(usage.release).not.toHaveBeenCalled();
+    });
+
+    it('a replayed operation (ledger row already there) settles the reservation to zero', async () => {
+      const { provider, reservations } = withReservations({
+        actualTokens: 40,
+        ledger: { inserted: false },
+      });
+      await provider.embed('t1', [TEXT], {
+        kind: 'CONTENT',
+        idempotencyKey: 'op-1',
+      });
+      expect(reservations.settle).toHaveBeenCalledWith(
+        expect.objectContaining({ reservationId: 'res-1', actualTokens: 0 }),
+      );
+    });
+
+    it('a provider failure settles the reservation to zero', async () => {
+      const { provider, reservations } = withReservations({
+        providerFails: true,
+      });
+      await expect(
+        provider.embed('t1', [TEXT], {
+          kind: 'CONTENT',
+          idempotencyKey: 'op-1',
+        }),
+      ).rejects.toThrow('provider down');
+      expect(reservations.settle).toHaveBeenCalledWith(
+        expect.objectContaining({ reservationId: 'res-1', actualTokens: 0 }),
+      );
+    });
+
+    it('a refused indexing call records nothing and never reaches the provider', async () => {
+      const { provider, reservations, create } = withReservations({
+        admit: false,
+      });
+      await expect(
+        provider.embed('t1', [TEXT], { kind: 'CONTENT' }),
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
+      expect(create).not.toHaveBeenCalled();
+      expect(reservations.settle).not.toHaveBeenCalled();
+    });
+  });
 });

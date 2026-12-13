@@ -148,6 +148,56 @@ export class UsageService {
   }
 
   /**
+   * Move a held reservation to its real size, by `delta` units (positive: the
+   * real cost was larger; negative: hand the surplus back). Used by
+   * `AiQuotaReservationService`, which computes `delta` against what the
+   * reservation still holds on the meter under a row lock, so the same tokens
+   * can never be charged or released twice.
+   *
+   * Unlike `increment`/`release` it takes the reservation's own plan month, so a
+   * turn admitted on the 31st and settled on the 1st corrects the month that was
+   * charged, and the caller's transaction, so the meter and the reservation row
+   * commit together. A credit-funded reservation moves the credit balance the
+   * same way (FIN-011). The subtraction clamps at zero like `release`.
+   */
+  async adjustReserved(
+    tenantId: string,
+    metric: UsageMetric,
+    delta: number,
+    opts: {
+      fundedBy: UsageFundedBy;
+      manager?: EntityManager;
+      periodMonth?: string;
+    },
+  ): Promise<void> {
+    if (!delta) return;
+    const repo = opts.manager
+      ? opts.manager.getRepository(SubscriptionUsage)
+      : this.usage;
+    const amount = Math.abs(delta);
+    await this.applyDelta(
+      repo,
+      tenantId,
+      metric,
+      amount,
+      delta > 0 ? 'add' : 'subtract',
+      opts.manager,
+      opts.periodMonth,
+    );
+    if (opts.fundedBy !== 'credit') return;
+    if (delta > 0) {
+      await this.credits.settle(tenantId, metric, amount, opts.manager);
+    } else {
+      await this.credits.refundReservation(
+        tenantId,
+        metric,
+        amount,
+        opts.manager,
+      );
+    }
+  }
+
+  /**
    * FIN-011 — settle the remainder of a turn that was admitted on prepaid
    * credit. Admission reserves 1 unit; the real cost lands afterwards, so the
    * remainder must also leave the credit balance (clamped at the balance, never
@@ -359,9 +409,11 @@ export class UsageService {
     amount: number,
     direction: 'add' | 'subtract',
     manager?: EntityManager,
+    /** The plan month to move; the current one when omitted. */
+    periodMonth?: string,
   ): Promise<void> {
     const subscription = await this.findCurrentSubscription(tenantId, manager);
-    const scope = this.scopeOf(tenantId, subscription?.id ?? null);
+    const scope = this.scopeOf(tenantId, subscription?.id ?? null, periodMonth);
     const { usageColumn } = USAGE_METRIC_MAP[metric];
 
     // Idempotent upsert: harmless under concurrency (ON CONFLICT DO NOTHING),

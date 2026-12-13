@@ -11,16 +11,15 @@ import { AiAnalyticsFilterDto } from './dto/ai-analytics-filter.dto';
 import { AI_CONVERSATION_STATUS } from './ai.constants';
 import {
   parsePlatformInstant,
-  platformMonthStartUtc,
   PLATFORM_TIME_ZONE,
 } from '../scheduling/timezone.util';
 import { UsageService } from '../subscription-billing/usage.service';
-import { currentPeriodMonth } from './ai.constants';
 import {
   LEDGER_CATEGORY_SQL,
   LEDGER_CLINIC_SQL,
   LEDGER_TOKENS_SQL,
   LEDGER_TURN_SQL,
+  planPeriodWindow,
 } from './cost/ai-usage-ledger';
 
 /**
@@ -126,12 +125,14 @@ export class AiAnalyticsService {
    * still in flight, so the two can differ by that amount for a few seconds.
    */
   private async currentPeriod(tenantId: string) {
-    const periodMonth = currentPeriodMonth();
+    // The meter's own month (UTC calendar month), so both figures cover exactly
+    // the same window; see `planPeriodWindow`.
+    const { periodMonth, start, end } = planPeriodWindow();
     const [row] = (await this.dataSource.query(
       `SELECT COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens
          FROM ai_cost_entries
-        WHERE tenant_id = $1 AND ${LEDGER_CLINIC_SQL} AND created_at >= $2`,
-      [tenantId, platformMonthStartUtc()],
+        WHERE tenant_id = $1 AND ${LEDGER_CLINIC_SQL} AND created_at >= $2 AND created_at < $3`,
+      [tenantId, start, end],
     )) as Array<{ tokens: string }>;
     let meter: { used: number; limit: number | null; remaining: number | null } | null = null;
     if (this.usageService) {

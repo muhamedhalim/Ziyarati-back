@@ -149,6 +149,7 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.AI_MEMORY_CLEANUP]: SYSTEM,
   [JOB.AI_TOOL_CALL_RETENTION]: SYSTEM,
   [JOB.AI_BATCH_POLL]: SYSTEM,
+  [JOB.AI_QUOTA_RESERVATION_RECOVERY]: SYSTEM,
   // Fans a null-tenantId sweep out into real-tenantId jobs of the SAME name.
   // The sweep (no tenantId) is unchecked; the per-tenant jobs name the ANALYTICS
   // capability so one already queued for a clinic that has since lapsed is

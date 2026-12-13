@@ -444,6 +444,8 @@ export class SupportIntegrationService {
              COUNT(*) FILTER (WHERE created_at >= now() - interval '7 days')::int AS executions_last_7_days
         FROM ai_execution_metrics
        WHERE "tenantId" = $1
+         -- the clinic's own turns; booking-assistant turns are ZiyaraTech's
+         AND cost_owner = 'CLINIC'
       `,
       [tenantId],
     );
