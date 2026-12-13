@@ -128,7 +128,7 @@ describe('Account-aware login brute-force protection — HTTP e2e (FND-008)', ()
     const key = redisKeyFor(email);
     const N = 8; // deliberately > THRESHOLD, to prove no lost/double increments even past lockout
 
-    await Promise.all(
+    const responses = await Promise.all(
       Array.from({ length: N }, () =>
         request(e2e.app.getHttpServer())
           .post(`${API}/auth/login`)
@@ -136,11 +136,22 @@ describe('Account-aware login brute-force protection — HTTP e2e (FND-008)', ()
       ),
     );
 
-    // Every one of the N concurrent requests raced isLocked() at count=0 and
-    // reached recordFailure() — so the counter must land at EXACTLY N. A lost
-    // increment (non-atomic INCR) would show < N; a double count would show > N.
+    // A request that reaches the server AFTER the counter has hit THRESHOLD is
+    // (correctly) refused with 429 by isLocked() and never records a failure,
+    // so how many of the N reach recordFailure() depends on arrival timing on
+    // the runner. What is NOT timing-dependent: every 401 is exactly one
+    // recordFailure(), every 429 is none. So the counter must equal the number
+    // of 401s EXACTLY — a lost increment (non-atomic INCR) shows < that, a
+    // double count shows > that — and no request may end any other way.
+    const failed = responses.filter((r) => r.status === 401).length;
+    const refused = responses.filter((r) => r.status === 429).length;
+    expect(failed + refused).toBe(N);
+    // The first THRESHOLD failures can never be refused (the counter is still
+    // below the threshold when they check), so the lock does engage.
+    expect(failed).toBeGreaterThanOrEqual(THRESHOLD);
+
     const finalCount = await redis.get(key);
-    expect(Number(finalCount)).toBe(N);
+    expect(Number(finalCount)).toBe(failed);
   });
 
   it('the key ALWAYS carries a positive TTL immediately after the first failure — a TTL-less key is a permanent lockout', async () => {
