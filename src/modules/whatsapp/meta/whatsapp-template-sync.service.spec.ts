@@ -609,7 +609,7 @@ describe('WhatsappTemplateSyncService', () => {
       ...over,
     });
 
-    it('Pending to Approved: writes the verdict and moves last_synced_at to the event time', async () => {
+    it('Pending to Approved: writes the verdict, moves the STATUS clock to the event time, last_synced_at only forward', async () => {
       templates.find.mockResolvedValueOnce([row()]);
 
       const out = await service.applyWebhookEvent(ev());
@@ -619,9 +619,12 @@ describe('WhatsappTemplateSyncService', () => {
         expect.objectContaining({
           status: 'approved',
           rejected_reason: null,
-          last_synced_at: new Date(T * 1000),
+          status_event_at: new Date(T * 1000),
+          last_synced_at: expect.any(Function),
         }),
       );
+      expect(qb.set.mock.calls[0][0].last_synced_at()).toContain('GREATEST');
+      expect(qb.setParameter).toHaveBeenCalledWith('at', new Date(T * 1000));
     });
 
     it('Rejected: stores the reason, with Meta recommendation for INVALID_FORMAT', async () => {
@@ -685,7 +688,7 @@ describe('WhatsappTemplateSyncService', () => {
       expect(out).toEqual({ applied: false, reason: 'stale' });
       // The ordering guard is in the statement itself, not a read-then-write.
       expect(qb.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining('last_synced_at'),
+        expect.stringContaining('status_event_at'),
         expect.objectContaining({ bound: new Date((T - 300 + 1) * 1000) }),
       );
     });
@@ -694,8 +697,102 @@ describe('WhatsappTemplateSyncService', () => {
       templates.find.mockResolvedValue([row()]);
       await service.applyWebhookEvent(ev());
       await service.applyWebhookEvent(ev());
-      const patches = qb.set.mock.calls.map((c: any[]) => c[0]);
+      const strip = ({ last_synced_at: _l, ...rest }: any) => rest;
+      const patches = qb.set.mock.calls.map((c: any[]) => strip(c[0]));
       expect(patches[0]).toEqual(patches[1]);
+    });
+
+    it.each([
+      [
+        'message_template_status_update',
+        { event: 'APPROVED' },
+        'status_event_at',
+      ],
+      [
+        'template_category_update',
+        { category: 'MARKETING' },
+        'category_event_at',
+      ],
+      [
+        'template_category_update',
+        { impendingCategoryChange: true, correctCategory: 'MARKETING' },
+        'category_event_at',
+      ],
+      [
+        'message_template_components_update',
+        { componentTexts: { body: 'b' } },
+        'components_event_at',
+      ],
+      [
+        'message_template_quality_update',
+        { qualityScore: 'RED' },
+        'quality_score_at',
+      ],
+    ])(
+      '%s (%j) is ordered on ITS OWN clock only (%s) — never on another kind’s, nor on last_synced_at',
+      async (field, extra, clock) => {
+        templates.find.mockResolvedValueOnce([
+          row({
+            components: { components: [{ type: 'BODY', text: 'a' }] },
+          }),
+        ]);
+        await service.applyWebhookEvent({
+          field: field as never,
+          wabaId: 'waba-1',
+          templateId: 'meta-tpl-1',
+          eventTime: T,
+          ...extra,
+        });
+        const guard = String(qb.andWhere.mock.calls[0][0]);
+        expect(guard).toContain(clock);
+        for (const other of [
+          'status_event_at',
+          'category_event_at',
+          'components_event_at',
+          'quality_score_at',
+          'last_synced_at',
+        ].filter((c) => c !== clock))
+          expect(guard).not.toContain(other);
+        expect(qb.set.mock.calls[0][0][clock]).toEqual(new Date(T * 1000));
+      },
+    );
+
+    it('a status event carrying a category writes that category under the CATEGORY clock (a newer recategorisation is not undone)', async () => {
+      templates.find.mockResolvedValueOnce([row()]);
+      await service.applyWebhookEvent(ev({ category: 'UTILITY' }));
+      const statusPatch = qb.set.mock.calls[0][0];
+      expect(statusPatch).not.toHaveProperty('category');
+      expect(qb.set.mock.calls[1][0]).toMatchObject({
+        category: 'UTILITY',
+        category_event_at: new Date(T * 1000),
+      });
+      expect(String(qb.andWhere.mock.calls[1][0])).toContain(
+        'category_event_at',
+      );
+    });
+
+    it('DELETED is ordered on the status clock: a newer category event does not block an older deletion', async () => {
+      templates.find.mockResolvedValueOnce([
+        row({
+          status_event_at: new Date((T - 600) * 1000),
+          category_event_at: new Date((T + 600) * 1000),
+          last_synced_at: new Date((T + 600) * 1000),
+        }),
+      ]);
+      await expect(
+        service.applyWebhookEvent(ev({ event: 'DELETED', reason: null })),
+      ).resolves.toEqual({ applied: true, rows: 1 });
+      expect(templates.softRemove).toHaveBeenCalled();
+    });
+
+    it('DELETED older than the last status write is stale', async () => {
+      templates.find.mockResolvedValueOnce([
+        row({ status_event_at: new Date((T + 60) * 1000) }),
+      ]);
+      await expect(
+        service.applyWebhookEvent(ev({ event: 'DELETED', reason: null })),
+      ).resolves.toEqual({ applied: false, reason: 'stale' });
+      expect(templates.softRemove).not.toHaveBeenCalled();
     });
 
     it('FLAGGED is a quality warning on a still-approved template: review status untouched, Meta’s word kept', async () => {
@@ -792,7 +889,10 @@ describe('WhatsappTemplateSyncService', () => {
       expect(patch).toEqual({
         pending_category: 'MARKETING',
         pending_category_at: new Date((T + 86_400) * 1000),
+        category_event_at: new Date(T * 1000),
+        last_synced_at: expect.any(Function),
       });
+      expect(patch).not.toHaveProperty('category');
     });
 
     it('the APPLIED change records the previous category and clears the announcement', async () => {
@@ -867,7 +967,8 @@ describe('WhatsappTemplateSyncService', () => {
           { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Go' }] },
         ],
       });
-      expect(patch.last_synced_at).toEqual(new Date(T * 1000));
+      expect(patch.components_event_at).toEqual(new Date(T * 1000));
+      expect(patch.last_synced_at).toEqual(expect.any(Function));
     });
   });
 

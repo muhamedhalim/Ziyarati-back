@@ -30,6 +30,8 @@ import { WhatsappAccountUpdateService } from './meta/whatsapp-account-update.ser
 import { WhatsappTemplateReconcileService } from './meta/whatsapp-template-reconcile.service';
 import { WhatsappTemplateBulkJob } from '../../entities/WhatsApp/WhatsappTemplateBulkJob';
 import { WhatsappTemplateBulkJobItem } from '../../entities/WhatsApp/WhatsappTemplateBulkJobItem';
+import { WhatsappTemplateCreateCall } from '../../entities/WhatsApp/WhatsappTemplateCreateCall';
+import { WhatsappTemplateCreateBudgetService } from './template-create-budget.service';
 // The single clinic-wide audit INSERT path (ActivityAuditService) — template
 // adoption / submission / resubmission are recorded for the Activity page.
 import { ActivityLogModule } from '../activity-log/activity-log.module';
@@ -175,6 +177,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
       // Background library bulk-submit runs (`WhatsappTemplateBulkJobService`).
       WhatsappTemplateBulkJob,
       WhatsappTemplateBulkJobItem,
+      WhatsappTemplateCreateCall,
     ]),
     // Usage-quota enforcement (UsageService) for WhatsApp message metering.
     SubscriptionBillingModule,
@@ -215,6 +218,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     WhatsappAccountService,
     WhatsappTemplateService,
     WhatsappTemplateLibraryService,
+    WhatsappTemplateCreateBudgetService,
     WhatsappTemplateBulkJobService,
     WhatsappAccountUpdateService,
     WhatsappTemplateReconcileService,

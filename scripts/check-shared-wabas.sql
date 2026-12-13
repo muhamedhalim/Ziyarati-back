@@ -52,4 +52,24 @@ SELECT t.name AS clinic, tpl.name AS template, tpl.language, tpl.status
    AND a.waba_id IS NULL
  ORDER BY t.name, tpl.name, tpl.language;
 
+\echo '== 4. Legacy rows with no WABA of their own, sendable only through their account''s CURRENT WABA (fallback) =='
+-- `templateWabaId` falls back to the account's WABA. That is right while the
+-- account still holds the WABA the template was created on; after a reconnect
+-- to ANOTHER WABA the fallback would attribute the row to the wrong WABA. The
+-- first full pull (daily reconcile, or "Sync from Meta") repairs a row whose
+-- `provider_template_id` Meta lists on that WABA; `never_synced` rows were
+-- never seen by a pull and are the ones to review.
+SELECT t.name AS clinic, tpl.name AS template, tpl.language, tpl.status,
+       a.waba_id AS fallback_waba,
+       tpl.provider_template_id IS NOT NULL AS has_meta_id,
+       tpl.last_synced_at IS NULL AS never_synced
+  FROM whatsapp_templates tpl
+  JOIN tenants t ON t.id = tpl."tenantId"
+  JOIN whatsapp_accounts a ON a.id = tpl."whatsappAccountId"
+ WHERE tpl.deleted_at IS NULL
+   AND tpl.waba_id IS NULL
+   AND a.waba_id IS NOT NULL
+   AND tpl.status <> 'draft'
+ ORDER BY t.name, tpl.name, tpl.language;
+
 ROLLBACK;

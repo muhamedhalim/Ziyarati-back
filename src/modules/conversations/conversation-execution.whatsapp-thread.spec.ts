@@ -99,6 +99,23 @@ describe('ConversationExecutionService — WhatsApp timeline thread', () => {
       );
     });
 
+    it('stores the provider’s send time when given (the 24 h window runs from it)', async () => {
+      txConversations.findOne.mockResolvedValue({ ...conv });
+      txMessages.findOne.mockResolvedValue(null);
+      const sentAt = new Date('2026-12-13T08:00:00.000Z');
+      await service.recordChannelMessageOnce(
+        TENANT,
+        'thread-1',
+        'CUSTOMER',
+        'hello',
+        undefined,
+        { ...origin, sentAt },
+      );
+      expect(txMessages.create).toHaveBeenCalledWith(
+        expect.objectContaining({ provider_sent_at: sentAt }),
+      );
+    });
+
     it('writes nothing when this tenant already holds a message with that wamid', async () => {
       txConversations.findOne.mockResolvedValue({ ...conv });
       txMessages.findOne.mockResolvedValue({ id: 'existing' });

@@ -4,6 +4,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import {
   ReplyDeliveryRetryError,
+  providerSentAt,
   WhatsappInboundAiService,
 } from './whatsapp-inbound-ai.service';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
@@ -1384,6 +1385,24 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
           'pre_ai',
         );
       });
+
+      it('stores Meta’s signed SEND time with a backlog message, so a late delivery never reopens the 24 h window', async () => {
+        connectedMinutesAgo(30 * 24 * 60);
+        const ts = secondsAgo(25 * 3600);
+
+        await service.handleInboundValue(TENANT, inbound({ timestamp: ts }));
+
+        const origin =
+          conversationExecution.recordChannelMessageOnce.mock.calls[0][5];
+        expect(origin.sentAt).toEqual(new Date(Number(ts) * 1000));
+      });
+
+      it.each([undefined, '', 'abc', '0', '-5'])(
+        'an unusable timestamp (%p) stores no send time (window falls back to storage time)',
+        (raw) => {
+          expect(providerSentAt(raw)).toBeUndefined();
+        },
+      );
 
       it('a message older than the 24 h reply window: stored, no AI, even on a long-connected number', async () => {
         connectedMinutesAgo(30 * 24 * 60);

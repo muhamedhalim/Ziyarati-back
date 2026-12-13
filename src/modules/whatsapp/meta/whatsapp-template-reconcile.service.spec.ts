@@ -76,6 +76,23 @@ describe('WhatsappTemplateReconcileService (daily template reconciliation)', () 
     });
   });
 
+  it.each([
+    ['a 429', new AppError(ErrorCode.RATE_LIMITED, { message: 'slow down' })],
+    [
+      'a Meta rate-limit code on a 4xx',
+      new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'throttled',
+        publicContext: { meta: { kind: 'rate_limited', metaCode: 80008 } },
+      }),
+    ],
+  ])(
+    'a THROTTLE (%s) is rethrown so the queue retries it with backoff the same day',
+    async (_label, err) => {
+      sync.syncAccount.mockRejectedValueOnce(err);
+      await expect(service.syncOne('t1', 'a1')).rejects.toBe(err);
+    },
+  );
+
   it('an infrastructure failure is rethrown so the queue retries it', async () => {
     sync.syncAccount.mockRejectedValueOnce(new Error('db down'));
     await expect(service.syncOne('t1', 'a1')).rejects.toThrow('db down');

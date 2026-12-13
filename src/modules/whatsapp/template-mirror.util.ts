@@ -54,7 +54,20 @@ export function applyRemoteTemplate(
   row.rejected_reason = (normalizeRejectionReason(remote.rejectedReason) ??
     null) as unknown as string | undefined;
   applyRemoteMetaState(row, remote);
-  row.last_synced_at = at;
+  stampMetaClocks(row, at);
+}
+
+/**
+ * Marks a row as reflecting Meta's FULL word as of `at` (a pull, a refresh, a
+ * submit answer): `last_synced_at` and every per-kind webhook ordering clock,
+ * so no webhook older than `at` — of any kind — can overwrite it. `null`
+ * clears them (a local draft Meta has never seen).
+ */
+export function stampMetaClocks(row: WhatsappTemplate, at: Date | null): void {
+  row.last_synced_at = at as unknown as Date | undefined;
+  row.status_event_at = at;
+  row.category_event_at = at;
+  row.components_event_at = at;
 }
 
 /**

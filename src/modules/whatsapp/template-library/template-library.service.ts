@@ -25,6 +25,7 @@ import {
 import { AdoptLibraryTemplateDto } from '../dto/adopt-library-template.dto';
 import { BulkLibraryTemplatesDto } from '../dto/bulk-library-templates.dto';
 import { bulkItemError } from './bulk-outcome.util';
+import { stampMetaClocks } from '../template-mirror.util';
 import {
   APP_URL_TOKEN,
   buildLibraryComponents,
@@ -251,7 +252,7 @@ export class WhatsappTemplateLibraryService {
     row.provider_template_id = null as unknown as undefined;
     row.waba_id = (account?.waba_id ?? null) as unknown as undefined;
     row.rejected_reason = null as unknown as undefined;
-    row.last_synced_at = null as unknown as undefined;
+    stampMetaClocks(row, null);
     row.status = WHATSAPP_TEMPLATE_STATUS.DRAFT;
     row.variable_mapping = { ...def.defaultMapping };
 

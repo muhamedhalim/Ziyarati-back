@@ -93,11 +93,21 @@ export class WhatsappTemplateReconcileService {
       const res = await this.sync.syncAccount(tenantId, accountId);
       return { synced: true, reason: `fetched=${res.fetched}` };
     } catch (err) {
-      // A Meta refusal (expired token, revoked access, throttled) is an
-      // AppError 4xx: the next daily run is the retry. Anything else (DB,
-      // network) is rethrown so BullMQ retries it.
+      // A Meta refusal that retrying cannot fix (expired token, revoked
+      // access, no WABA) is an AppError 4xx: the next daily run is the retry.
+      // A THROTTLE (429 / Meta rate-limit codes) and anything else (Meta 5xx,
+      // DB, network) is rethrown so BullMQ retries it with its exponential
+      // backoff — a sweep that hits Meta's rate limit catches up the same day
+      // instead of waiting 24 h. Retries are bounded by the queue's attempts.
       const status = err instanceof AppError ? err.statusCode : undefined;
-      if (status && status >= 400 && status < 500) {
+      const throttled =
+        status === 429 ||
+        (
+          (err as AppError)?.publicContext?.meta as
+            | { kind?: string }
+            | undefined
+        )?.kind === 'rate_limited';
+      if (!throttled && status && status >= 400 && status < 500) {
         this.logger.warn(
           `Scheduled template sync for account ${accountId} (tenant ${tenantId}) refused: ${(err as Error)?.message}`,
         );

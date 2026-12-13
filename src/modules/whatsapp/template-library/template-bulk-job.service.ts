@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThan, Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../../common/errors';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
@@ -17,6 +17,10 @@ import {
   bulkStoppingReason,
   TRANSIENT_STOP_REASONS,
 } from './bulk-outcome.util';
+import {
+  createBudgetRetryAt,
+  WhatsappTemplateCreateBudgetService,
+} from '../template-create-budget.service';
 import { findLibraryTemplate } from './template-library.catalog';
 import { WhatsappTemplateLibraryService } from './template-library.service';
 
@@ -46,9 +50,6 @@ export const BULK_ITEM_OUTCOME = {
 } as const;
 const OPEN_ITEMS = [BULK_ITEM_OUTCOME.PENDING, BULK_ITEM_OUTCOME.SUBMITTING];
 
-/** Meta: 100 template creations per hour per WhatsApp Business Account. */
-const META_CREATES_PER_HOUR = 100;
-const HOUR_MS = 60 * 60 * 1000;
 /** Transient refusals waited out before the run stops for a human. */
 const MAX_TRANSIENT_RETRIES = 5;
 /** One worker slice: then the run re-enqueues itself so it never hogs a worker. */
@@ -86,9 +87,10 @@ export interface BulkJobView {
  *
  *  - Durable: each item's outcome is written the moment it is known.
  *  - Paced: at most `WHATSAPP_TEMPLATE_CREATES_PER_HOUR` (default 60, Meta's
- *    cap is 100) create calls per WABA in any rolling hour, counted from the
- *    items' `meta_called_at` across every run on that WABA; a run that reaches
- *    the budget waits (status `waiting`) and resumes by itself.
+ *    cap is 100) create calls per WABA in any rolling hour, counted by
+ *    `WhatsappTemplateCreateBudgetService` over EVERY create path (this run,
+ *    other runs, single submits); a run that reaches the budget waits (status
+ *    `waiting`) and resumes by itself.
  *  - Safe retries: a throttled / unavailable answer backs off (5, 10, 20, 40,
  *    60 min) and resumes; after 5 the run stops. A redelivered slice re-runs an
  *    in-flight item, and Meta refuses a duplicate name + language, so a
@@ -111,6 +113,7 @@ export class WhatsappTemplateBulkJobService {
     private readonly templates: WhatsappTemplateService,
     private readonly queue: QueueService,
     private readonly config: ConfigService,
+    private readonly createBudget: WhatsappTemplateCreateBudgetService,
   ) {}
 
   // ───────────────────────────────── API ───────────────────────────────── //
@@ -312,12 +315,17 @@ export class WhatsappTemplateBulkJobService {
         await this.enqueue(tenantId, job.id);
         return { status: BULK_JOB_STATUS.QUEUED };
       }
-      const waitUntil = await this.budgetExhaustedUntil(job.waba_id);
+      const waitUntil = await this.createBudget.freeAt(job.waba_id);
       if (waitUntil) {
         return this.waitUntil(tenantId, job, waitUntil, false);
       }
 
       const stop = await this.processItem(tenantId, job, item);
+      if (stop instanceof Date) {
+        // The budget was taken between the check and the call (a single submit
+        // on the same WABA): not a failure — wait for the slot like above.
+        return this.waitUntil(tenantId, job, stop, false);
+      }
       if (stop && TRANSIENT_STOP_REASONS.has(stop)) {
         if ((job.transient_retries ?? 0) + 1 > MAX_TRANSIENT_RETRIES) {
           await this.finish(tenantId, job, BULK_JOB_STATUS.STOPPED, stop);
@@ -363,12 +371,15 @@ export class WhatsappTemplateBulkJobService {
 
   // ─────────────────────────────── internals ─────────────────────────────── //
 
-  /** Adopts + submits one item; returns a stop reason, or null to go on. */
+  /**
+   * Adopts + submits one item; returns a stop reason, the time to wait for
+   * when the WABA's creation budget was spent meanwhile, or null to go on.
+   */
   private async processItem(
     tenantId: string,
     job: WhatsappTemplateBulkJob,
     item: WhatsappTemplateBulkJobItem,
-  ): Promise<string | null> {
+  ): Promise<string | Date | null> {
     const wasInFlight = item.outcome === BULK_ITEM_OUTCOME.SUBMITTING;
     let template;
     try {
@@ -419,6 +430,7 @@ export class WhatsappTemplateBulkJobService {
         tenantId,
         template.id,
         job.actor_user_id ?? undefined,
+        'bulk',
       );
       await this.settle(item, BULK_ITEM_OUTCOME.SUBMITTED, {
         templateId: template.id,
@@ -433,6 +445,14 @@ export class WhatsappTemplateBulkJobService {
       }
       return null;
     } catch (err) {
+      const budgetFreeAt = createBudgetRetryAt(err);
+      if (budgetFreeAt) {
+        // Refused BEFORE any Meta call: the item goes again when a slot frees.
+        await this.settle(item, BULK_ITEM_OUTCOME.PENDING, {
+          templateId: template.id,
+        });
+        return budgetFreeAt;
+      }
       const stop = bulkStoppingReason(err);
       if (stop && TRANSIENT_STOP_REASONS.has(stop)) {
         // Meta created nothing: the item goes again after the backoff.
@@ -471,21 +491,6 @@ export class WhatsappTemplateBulkJobService {
    * When the WABA's rolling-hour creation budget frees up again, or null when a
    * call may be made now. Counted across EVERY run on this WABA.
    */
-  private async budgetExhaustedUntil(wabaId: string): Promise<Date | null> {
-    const since = new Date(Date.now() - HOUR_MS);
-    const limit = this.createsPerHour();
-    const used = await this.items.count({
-      where: { waba_id: wabaId, meta_called_at: MoreThan(since) },
-    });
-    if (used < limit) return null;
-    const oldest = await this.items.findOne({
-      where: { waba_id: wabaId, meta_called_at: MoreThan(since) },
-      order: { meta_called_at: 'ASC' },
-    });
-    const freesAt = (oldest?.meta_called_at?.getTime() ?? Date.now()) + HOUR_MS;
-    return new Date(freesAt + 5_000);
-  }
-
   private async waitUntil(
     tenantId: string,
     job: WhatsappTemplateBulkJob,
@@ -678,16 +683,6 @@ export class WhatsappTemplateBulkJobService {
     return bulkItemError(err, (message) =>
       this.logger.warn(`Template bulk item failed unexpectedly: ${message}`),
     );
-  }
-
-  /** Create calls per WABA per rolling hour; never above Meta's 100. */
-  private createsPerHour(): number {
-    const raw = Number(
-      this.config.get('WHATSAPP_TEMPLATE_CREATES_PER_HOUR', 60),
-    );
-    return Number.isFinite(raw) && raw >= 1
-      ? Math.min(Math.floor(raw), META_CREATES_PER_HOUR)
-      : 60;
   }
 
   /** Pause between two Meta create calls of one run. */

@@ -374,3 +374,21 @@ describe('MonitoringService — recent vs retained failed jobs', () => {
     );
   });
 });
+
+describe('MonitoringService — whatsappReadiness() Graph API version', () => {
+  it('reports the code default when no override is set (source "default")', async () => {
+    const { service } = build();
+    const r = await service.whatsappReadiness();
+    expect(r.graphApiVersionInUse).toBe('v25.0');
+    expect(r.graphApiVersionSource).toBe('default');
+    expect(r.values.graphApiVersion).toBe('missing');
+  });
+
+  it('reports a PINNED override as the version in use (a pinned v21.0 is visible, not just "configured")', async () => {
+    const { service } = build({ env: { META_GRAPH_API_VERSION: ' v21.0 ' } });
+    const r = await service.whatsappReadiness();
+    expect(r.graphApiVersionInUse).toBe('v21.0');
+    expect(r.graphApiVersionSource).toBe('env');
+    expect(r.values.graphApiVersion).toBe('configured');
+  });
+});

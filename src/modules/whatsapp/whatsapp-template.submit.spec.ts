@@ -6,6 +6,7 @@ import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { NotificationTemplate } from '../../entities/Notifications/NotificationTemplate';
 import { MetaGraphClient } from './meta/meta-graph.client';
+import { WhatsappTemplateCreateBudgetService } from './template-create-budget.service';
 import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { AppError, ErrorCode } from '../../common/errors';
@@ -71,8 +72,10 @@ describe('WhatsappTemplateService — drafts, submit, resubmit, mapping rules', 
   let graph: Record<string, jest.Mock>;
   let resolver: { byId: jest.Mock; forTenant: jest.Mock };
   let audit: { record: jest.Mock };
+  let createBudget: { reserve: jest.Mock };
 
   beforeEach(async () => {
+    createBudget = { reserve: jest.fn().mockResolvedValue(undefined) };
     templates = createMockRepository();
     templates.save.mockImplementation(async (t: any) => t);
     graph = {
@@ -113,6 +116,10 @@ describe('WhatsappTemplateService — drafts, submit, resubmit, mapping rules', 
           useValue: createMockRepository(),
         },
         { provide: MetaGraphClient, useValue: graph },
+        {
+          provide: WhatsappTemplateCreateBudgetService,
+          useValue: createBudget,
+        },
         { provide: WhatsappAccountResolver, useValue: resolver },
         { provide: ActivityAuditService, useValue: audit },
       ],
@@ -150,6 +157,48 @@ describe('WhatsappTemplateService — drafts, submit, resubmit, mapping rules', 
       });
       expect(view.status).not.toBe(WHATSAPP_TEMPLATE_STATUS.APPROVED);
       expect(view.readiness.ready).toBe(false);
+    });
+
+    it('takes a slot of the WABA’s shared hourly creation budget BEFORE calling Meta', async () => {
+      rowIs(draft());
+      await service.submit(TENANT, 'tpl-1', 'user-1');
+      expect(createBudget.reserve).toHaveBeenCalledWith(
+        TENANT,
+        'waba-1',
+        'single',
+        'tpl-1',
+      );
+      expect(createBudget.reserve.mock.invocationCallOrder[0]).toBeLessThan(
+        graph.createTemplate.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('a spent budget refuses the submit with 429 and makes NO Meta call; the draft is unchanged', async () => {
+      const row = draft();
+      rowIs(row);
+      createBudget.reserve.mockRejectedValueOnce(
+        new AppError(ErrorCode.RATE_LIMITED, {
+          message: 'budget',
+          publicContext: { reason: 'WABA_CREATE_BUDGET_EXHAUSTED' },
+        }),
+      );
+      await expect(service.submit(TENANT, 'tpl-1')).rejects.toMatchObject({
+        statusCode: 429,
+      });
+      expect(graph.createTemplate).not.toHaveBeenCalled();
+      expect(row.status).toBe(WHATSAPP_TEMPLATE_STATUS.DRAFT);
+      expect(row.provider_template_id).toBeFalsy();
+    });
+
+    it('a bulk run’s submit is recorded with source "bulk"', async () => {
+      rowIs(draft());
+      await service.submit(TENANT, 'tpl-1', 'user-1', 'bulk');
+      expect(createBudget.reserve).toHaveBeenCalledWith(
+        TENANT,
+        'waba-1',
+        'bulk',
+        'tpl-1',
+      );
     });
 
     it('records Meta’s category when it differs from the proposal (Meta decides)', async () => {

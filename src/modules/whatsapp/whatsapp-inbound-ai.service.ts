@@ -477,7 +477,13 @@ export class WhatsappInboundAiService {
       'CUSTOMER',
       content,
       undefined,
-      { waMessageId: message.id, messageType: message.type },
+      {
+        waMessageId: message.id,
+        messageType: message.type,
+        // Meta's signed send time: the 24 h service window runs from it, not
+        // from when a (possibly late) webhook was processed.
+        sentAt: providerSentAt(message.timestamp),
+      },
     );
     return thread.id;
   }
@@ -1604,3 +1610,11 @@ const matchesWaId =
   (c: { phone?: string | null; whatsapp_id?: string | null }) =>
     c.whatsapp_id === waId ||
     (!!c.phone && c.phone.replace(/\D/g, '') === waId.replace(/\D/g, ''));
+
+/** A WhatsApp message `timestamp` (Unix seconds, string) as a Date, or undefined. */
+export function providerSentAt(timestamp: unknown): Date | undefined {
+  const seconds = Number(timestamp);
+  return Number.isFinite(seconds) && seconds > 0
+    ? new Date(seconds * 1000)
+    : undefined;
+}

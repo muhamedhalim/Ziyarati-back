@@ -62,7 +62,7 @@ export class PlatformMonitoringController {
   @ApiOperation({
     summary: 'WhatsApp / Meta App readiness (super-admin)',
     description:
-      'Per-value configured/missing status for the platform Meta App (App ID, Embedded Signup Config ID, App Secret, Webhook Verify Token, Graph API version), whether the Embedded Signup flow and webhook ingestion are actually ready, Redis reachability, worker liveness, and the webhook callback URL as reachable from this request. Never returns secret values — configured/missing only.',
+      'Per-value configured/missing status for the platform Meta App (App ID, Embedded Signup Config ID, App Secret, Webhook Verify Token, Graph API version), whether the Embedded Signup flow and webhook ingestion are actually ready, Redis reachability, worker liveness, and the webhook callback URL as reachable from this request, and the Graph API version this process actually calls (`graphApiVersionInUse`, public) with its source (`env` or code `default`). Never returns secret values — configured/missing only.',
   })
   @ApiOkResponse({ description: 'WhatsApp readiness snapshot.' })
   @Get('whatsapp-readiness')

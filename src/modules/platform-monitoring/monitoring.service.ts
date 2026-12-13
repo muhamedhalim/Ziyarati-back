@@ -10,6 +10,7 @@ import { QueueService } from '../../queue/queue.service';
 import { StorageService } from '../storage/storage.service';
 import { AnalyticsCacheService, CACHE_NS } from '../analytics/analytics-cache.service';
 import { PLATFORM_DAY_START_SQL } from '../scheduling/timezone.util';
+import { DEFAULT_GRAPH_API_VERSION } from '../whatsapp/meta/graph-api-version';
 
 /**
  * `AnalyticsCacheService.wrap` is per-TENANT by design (the tenant id is
@@ -493,6 +494,10 @@ export class MonitoringService {
       graphApiVersion: has('META_GRAPH_API_VERSION'), // false = using the DEFAULT_GRAPH_API_VERSION (v25.0) default, not "broken"
     };
 
+    const graphVersionInUse =
+      this.config.get<string>('META_GRAPH_API_VERSION')?.trim() ||
+      DEFAULT_GRAPH_API_VERSION;
+
     let redis: Health = 'unknown';
     try {
       await this.queues.redisPing();
@@ -524,6 +529,12 @@ export class MonitoringService {
       embeddedSignupReady: values.appId && values.embeddedSignupConfigId && values.appSecret,
       webhookReady: values.appSecret && values.webhookVerifyToken,
       webhookCallbackUrl: requestOrigin ? `${requestOrigin}/api/v1/whatsapp/webhooks/events` : null,
+      // The Graph API version this process ACTUALLY calls (public, not a
+      // secret): "configured" above only says an override exists, which hid a
+      // pinned old version. `source` says whether it came from the env/secret
+      // or the code default.
+      graphApiVersionInUse: graphVersionInUse,
+      graphApiVersionSource: values.graphApiVersion ? 'env' : 'default',
       redis,
       workers,
     };

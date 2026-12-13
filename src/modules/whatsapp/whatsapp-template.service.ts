@@ -36,7 +36,11 @@ import {
   unsupportedTemplateShape,
   urlButtonParameters,
 } from './template-variables.util';
-import { applyRemoteTemplate } from './template-mirror.util';
+import { applyRemoteTemplate, stampMetaClocks } from './template-mirror.util';
+import {
+  CreateCallSource,
+  WhatsappTemplateCreateBudgetService,
+} from './template-create-budget.service';
 import {
   TemplateIssue,
   TemplateValidationResult,
@@ -136,6 +140,7 @@ export class WhatsappTemplateService {
     private readonly graph: MetaGraphClient,
     private readonly resolver: WhatsappAccountResolver,
     private readonly audit: ActivityAuditService,
+    private readonly createBudget: WhatsappTemplateCreateBudgetService,
   ) {}
 
   // ─────────────────────────────── Authoring ─────────────────────────────── //
@@ -228,7 +233,13 @@ export class WhatsappTemplateService {
       });
     }
 
-    const created = await this.submitToMeta(account, dto, components);
+    const created = await this.submitToMeta(
+      tenantId,
+      account,
+      dto,
+      components,
+      { source: 'single' },
+    );
 
     const row =
       existing ?? this.templates.create({ tenant: { id: tenantId } as Tenant });
@@ -258,7 +269,7 @@ export class WhatsappTemplateService {
       dto.variableMapping && Object.keys(dto.variableMapping).length > 0
         ? dto.variableMapping
         : undefined;
-    row.last_synced_at = new Date();
+    stampMetaClocks(row, new Date());
 
     let saved: WhatsappTemplate;
     try {
@@ -296,15 +307,25 @@ export class WhatsappTemplateService {
    *  - anything else → surfaced with Meta's own words (`publicContext.meta`).
    */
   private async submitToMeta(
+    tenantId: string,
     account: ResolvedWhatsappAccount,
     dto: Pick<CreateWhatsappTemplateDto, 'name' | 'language' | 'category'>,
     components: MetaTemplateComponentInput[],
+    ledger: { source: CreateCallSource; templateId?: string },
   ): Promise<{
     id: string;
     status?: string;
     category?: string;
     rejectedReason?: string;
   }> {
+    // Meta's per-WABA hourly creation cap, counted once for every path (single
+    // submit, create, bulk run). Refuses with 429 before any Meta call.
+    await this.createBudget.reserve(
+      tenantId,
+      account.wabaId!,
+      ledger.source,
+      ledger.templateId,
+    );
     try {
       return await this.graph.createTemplate(
         account.wabaId!,
@@ -490,12 +511,13 @@ export class WhatsappTemplateService {
     tenantId: string,
     id: string,
     actorUserId?: string,
+    source: CreateCallSource = 'single',
   ): Promise<WhatsappTemplateView> {
     const key = `${tenantId}|submit|${id}`;
     const running = this.inFlightSubmits.get(key);
     const attempt =
       running ??
-      this.submitOnce(tenantId, id, actorUserId).finally(() => {
+      this.submitOnce(tenantId, id, actorUserId, source).finally(() => {
         this.inFlightSubmits.delete(key);
       });
     if (!running) this.inFlightSubmits.set(key, attempt);
@@ -508,7 +530,8 @@ export class WhatsappTemplateService {
   private async submitOnce(
     tenantId: string,
     id: string,
-    actorUserId?: string,
+    actorUserId: string | undefined,
+    source: CreateCallSource,
   ): Promise<void> {
     const row = await this.templates.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -579,9 +602,11 @@ export class WhatsappTemplateService {
     }
 
     const created = await this.submitToMeta(
+      tenantId,
       account,
       { name: row.name, language: row.language, category: row.category },
       components,
+      { source, templateId: row.id },
     );
 
     row.whatsapp_account = { id: account.id } as WhatsappAccount;
@@ -598,7 +623,7 @@ export class WhatsappTemplateService {
       ? created.status.toUpperCase().slice(0, 30)
       : null;
     row.meta_status_detail = null;
-    row.last_synced_at = new Date();
+    stampMetaClocks(row, new Date());
     await this.templates.save(row);
 
     await this.audit.record({
@@ -693,7 +718,7 @@ export class WhatsappTemplateService {
     if (dto.category) row.category = dto.category;
     row.status = WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW;
     row.rejected_reason = null as unknown as undefined;
-    row.last_synced_at = new Date();
+    stampMetaClocks(row, new Date());
     await this.templates.save(row);
 
     await this.audit.record({

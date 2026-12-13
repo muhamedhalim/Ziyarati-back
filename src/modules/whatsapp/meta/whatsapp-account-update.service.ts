@@ -24,6 +24,30 @@ const HANDLED = new Set([
   'DISABLED_UPDATE',
 ]);
 
+/**
+ * Each event kind is ordered on its OWN clock: a restriction, a violation and
+ * a ban are independent facts, so a late but valid event of one kind must not
+ * be dropped because a newer event of another kind arrived first.
+ */
+const CLOCK: Record<
+  string,
+  'meta_restriction_event_at' | 'meta_violation_event_at' | 'meta_ban_event_at'
+> = {
+  ACCOUNT_RESTRICTION: 'meta_restriction_event_at',
+  ACCOUNT_VIOLATION: 'meta_violation_event_at',
+  DISABLED_UPDATE: 'meta_ban_event_at',
+};
+
+/** The ordering guard per clock — FIXED SQL, nothing interpolated. */
+const CLOCK_GUARD: Record<(typeof CLOCK)[string], string> = {
+  meta_restriction_event_at:
+    '("meta_restriction_event_at" IS NULL OR "meta_restriction_event_at" <= :at)',
+  meta_violation_event_at:
+    '("meta_violation_event_at" IS NULL OR "meta_violation_event_at" <= :at)',
+  meta_ban_event_at:
+    '("meta_ban_event_at" IS NULL OR "meta_ban_event_at" <= :at)',
+};
+
 const str = (v: unknown, max: number): string | null =>
   typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
 
@@ -34,8 +58,9 @@ const str = (v: unknown, max: number): string | null =>
  *
  * Meta enforces these itself; nothing here blocks a send. Scoped to the ONE
  * tenant the event row was resolved to (one WABA per clinic) and to that
- * tenant's live accounts on the WABA; ordered by the event's signed time so a
- * redelivered or late event never overwrites a newer one.
+ * tenant's live accounts on the WABA; ordered by the event's signed time, per
+ * event kind, so a redelivered or late event never overwrites a newer one of
+ * the SAME kind (and is never dropped because of a newer one of another kind).
  */
 @Injectable()
 export class WhatsappAccountUpdateService {
@@ -68,15 +93,20 @@ export class WhatsappAccountUpdateService {
     if (!patch) return { applied: false, reason: 'ignored' };
 
     const at = new Date(ev.eventTime * 1000);
+    const clock = CLOCK[event];
     const res = await this.accounts
       .createQueryBuilder()
       .update(WhatsappAccount)
-      .set({ ...patch, meta_account_event_at: at } as never)
+      .set({
+        ...patch,
+        [clock]: at,
+        // "Newest event of any kind" — never moved back by a late one.
+        meta_account_event_at: () =>
+          'GREATEST(COALESCE("meta_account_event_at", :at), :at)',
+      } as never)
       .where('id IN (:...ids)', { ids: rows.map((r) => r.id) })
-      .andWhere(
-        '(meta_account_event_at IS NULL OR meta_account_event_at <= :at)',
-        { at },
-      )
+      .andWhere(CLOCK_GUARD[clock], { at })
+      .setParameter('at', at)
       .execute();
     const applied = res.affected ?? 0;
     if (applied === 0) return { applied: false, reason: 'stale' };

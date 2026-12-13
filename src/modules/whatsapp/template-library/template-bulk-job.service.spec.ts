@@ -99,6 +99,8 @@ describe('WhatsappTemplateBulkJobService', () => {
   let templates: { submit: jest.Mock };
   let queue: { enqueueWhatsappTemplateBulkSubmit: jest.Mock };
   let settings: Record<string, unknown>;
+  /** The shared per-WABA creation ledger (every create path), faked in memory. */
+  let budget: { used: number; limit: number; freeAt: jest.Mock };
   let service: WhatsappTemplateBulkJobService;
   /** The local copy adopt() returns per key (the clinic's row on waba-A). */
   let copies: Record<string, Row>;
@@ -145,8 +147,18 @@ describe('WhatsappTemplateBulkJobService', () => {
         return { template: copies[key], created: true };
       }),
     };
+    budget = {
+      used: 0,
+      limit: 60,
+      freeAt: jest.fn(async () =>
+        budget.used >= budget.limit
+          ? new Date(Date.now() + 60 * 60_000 + 5_000)
+          : null,
+      ),
+    };
     templates = {
       submit: jest.fn(async (_t: string, id: string) => {
+        budget.used++; // WhatsappTemplateService.submit reserves a slot
         const copy = Object.values(copies).find((c) => c.id === id)!;
         copy.status = WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW;
         copy.provider_template_id = `meta-${id}`;
@@ -162,6 +174,7 @@ describe('WhatsappTemplateBulkJobService', () => {
       templates as never,
       queue as never,
       { get: (k: string, d: unknown) => settings[k] ?? d } as never,
+      budget as never,
     );
   });
 
@@ -287,7 +300,7 @@ describe('WhatsappTemplateBulkJobService', () => {
     });
 
     it('paces to the per-WABA hourly budget: waits (resumes by itself) instead of exceeding it', async () => {
-      settings.WHATSAPP_TEMPLATE_CREATES_PER_HOUR = 2;
+      budget.limit = 2;
       const { id } = await start();
       queue.enqueueWhatsappTemplateBulkSubmit.mockClear();
 
@@ -306,23 +319,51 @@ describe('WhatsappTemplateBulkJobService', () => {
       expect(opts.delay).toBeGreaterThan(59 * 60_000);
     });
 
-    it('never lets the budget setting exceed Meta’s own cap of 100 per hour', async () => {
-      settings.WHATSAPP_TEMPLATE_CREATES_PER_HOUR = 5000;
+    it('counts create calls made OUTSIDE this run (single submits on the WABA): a spent budget waits, no Meta call', async () => {
+      budget.used = budget.limit;
       const { id } = await start(['appointment_confirmation']);
-      for (let i = 0; i < 100; i++)
-        itemRows.push({
-          id: `old-${i}`,
-          waba_id: 'waba-A',
-          meta_called_at: new Date(),
-          outcome: 'submitted',
-          tenant: { id: OTHER },
-          job: { id: 'other' },
-          position: i,
-        });
       await expect(service.runSlice(TENANT, id)).resolves.toEqual({
         status: 'waiting',
       });
+      expect(budget.freeAt).toHaveBeenCalledWith('waba-A');
       expect(templates.submit).not.toHaveBeenCalled();
+      expect(outcomes()).toEqual(['pending']);
+    });
+
+    it('submits through the shared ledger as source "bulk"', async () => {
+      const { id } = await start(['appointment_confirmation']);
+      await service.runSlice(TENANT, id);
+      expect(templates.submit).toHaveBeenCalledWith(
+        TENANT,
+        'tpl-appointment_confirmation',
+        'user-1',
+        'bulk',
+      );
+    });
+
+    it('a slot taken between the check and the call (budget refusal) is a WAIT, not a failure', async () => {
+      const retryAt = new Date(Date.now() + 30 * 60_000);
+      templates.submit.mockRejectedValueOnce(
+        new AppError(ErrorCode.RATE_LIMITED, {
+          message: 'budget',
+          publicContext: {
+            reason: 'WABA_CREATE_BUDGET_EXHAUSTED',
+            retryAt: retryAt.toISOString(),
+          },
+        }),
+      );
+      const { id } = await start();
+      queue.enqueueWhatsappTemplateBulkSubmit.mockClear();
+      await expect(service.runSlice(TENANT, id)).resolves.toEqual({
+        status: 'waiting',
+      });
+      expect(outcomes()).toEqual(['pending', 'pending', 'pending']);
+      expect(jobRows[0].status).toBe('waiting');
+      // Not a Meta refusal: the transient-backoff counter is untouched.
+      expect(jobRows[0].transient_retries ?? 0).toBe(0);
+      expect(jobRows[0].next_run_at.getTime()).toBe(retryAt.getTime());
+      const [, opts] = queue.enqueueWhatsappTemplateBulkSubmit.mock.calls[0];
+      expect(opts.delay).toBeGreaterThan(29 * 60_000);
     });
 
     it.each([

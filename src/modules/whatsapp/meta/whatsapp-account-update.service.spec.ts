@@ -12,9 +12,10 @@ describe('WhatsappAccountUpdateService (account_update webhook)', () => {
       set: jest.fn(),
       where: jest.fn(),
       andWhere: jest.fn(),
+      setParameter: jest.fn(),
       execute: jest.fn().mockResolvedValue({ affected: 1 }),
     };
-    for (const k of ['update', 'set', 'where', 'andWhere'])
+    for (const k of ['update', 'set', 'where', 'andWhere', 'setParameter'])
       qb[k].mockReturnValue(qb);
     accounts = {
       find: jest.fn().mockResolvedValue([{ id: 'acc-1' }]),
@@ -48,8 +49,11 @@ describe('WhatsappAccountUpdateService (account_update webhook)', () => {
         },
         { type: 'RESTRICTED_ADD_PHONE_NUMBER_ACTION', expiresAt: null },
       ],
-      meta_account_event_at: new Date(T * 1000),
+      meta_restriction_event_at: new Date(T * 1000),
+      // Display clock: only ever moved forward, in SQL.
+      meta_account_event_at: expect.any(Function),
     });
+    expect(qb.setParameter).toHaveBeenCalledWith('at', new Date(T * 1000));
   });
 
   it('an empty restriction list is Meta lifting them all', async () => {
@@ -92,9 +96,43 @@ describe('WhatsappAccountUpdateService (account_update webhook)', () => {
       ids: ['acc-1'],
     });
     expect(String(qb.andWhere.mock.calls[0][0])).toContain(
-      'meta_account_event_at',
+      'meta_violation_event_at',
     );
   });
+
+  it.each([
+    [
+      'ACCOUNT_RESTRICTION',
+      { restriction_info: [] },
+      'meta_restriction_event_at',
+    ],
+    [
+      'ACCOUNT_VIOLATION',
+      { violation_info: { violation_type: 'X' } },
+      'meta_violation_event_at',
+    ],
+    [
+      'DISABLED_UPDATE',
+      { ban_info: { waba_ban_state: 'DISABLE' } },
+      'meta_ban_event_at',
+    ],
+  ])(
+    '%s is ordered on its own clock only (%s), never on another kind’s',
+    async (event, value, clock) => {
+      await apply(event, value);
+      const guard = String(qb.andWhere.mock.calls[0][0]);
+      expect(guard).toContain(clock);
+      for (const other of [
+        'meta_restriction_event_at',
+        'meta_violation_event_at',
+        'meta_ban_event_at',
+        'meta_account_event_at',
+      ].filter((c) => c !== clock)) {
+        expect(guard).not.toContain(other);
+      }
+      expect(qb.set.mock.calls[0][0]).toHaveProperty(clock, new Date(T * 1000));
+    },
+  );
 
   it('a stale (older) event is not applied', async () => {
     qb.execute.mockResolvedValueOnce({ affected: 0 });

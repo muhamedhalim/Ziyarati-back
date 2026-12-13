@@ -38,6 +38,24 @@ type ResolvedWithWaba = ResolvedWhatsappAccount & {
   accessToken: string;
 };
 
+/** The column that orders one kind of Meta template event (see `guardedUpdate`). */
+type TemplateEventClock =
+  | 'status_event_at'
+  | 'category_event_at'
+  | 'components_event_at'
+  | 'quality_score_at';
+
+/** The ordering guard per clock — FIXED SQL, nothing interpolated. */
+const TEMPLATE_CLOCK_GUARD: Record<TemplateEventClock, string> = {
+  status_event_at: '("status_event_at" IS NULL OR "status_event_at" < :bound)',
+  category_event_at:
+    '("category_event_at" IS NULL OR "category_event_at" < :bound)',
+  components_event_at:
+    '("components_event_at" IS NULL OR "components_event_at" < :bound)',
+  quality_score_at:
+    '("quality_score_at" IS NULL OR "quality_score_at" < :bound)',
+};
+
 export interface TemplateSyncResult {
   wabaId: string;
   fetched: number;
@@ -104,8 +122,8 @@ export type TemplateWebhookOutcome =
  *   2. `TemplateService.refresh` — one template on demand;
  *   3. `applyWebhookEvent`  — Meta's push, the fast path.
  * Webhooks can be late, duplicated or out of order, and a pull can overlap
- * one, so every writer is ordered by time (see `last_synced_at` below) rather
- * than by arrival.
+ * one, so every writer is ordered by time, per kind of event (see
+ * `guardedUpdate`), rather than by arrival.
  *
  * Identity is `provider_template_id` (Meta's id), not (name, language): a
  * template can be renamed in Meta, and matching on name would create a
@@ -390,12 +408,16 @@ export class WhatsappTemplateSyncService {
    *
    * Ordering. Meta may deliver late, twice, or out of order, and a pull may
    * race a push. Every write is therefore guarded IN THE UPDATE STATEMENT by
-   * `last_synced_at` — a row is only changed when the event is not older than
-   * what it already reflects, and the row's `last_synced_at` is moved to the
-   * event time. Consequences:
+   * the clock of ITS KIND (`status_event_at`, `category_event_at`,
+   * `components_event_at`, `quality_score_at`) — a row is only changed when the
+   * event is not older than the last write of the same kind, and that clock is
+   * moved to the event time. Consequences:
    *   - a duplicate is a no-op (same status written again);
    *   - APPROVED arriving before the earlier PENDING leaves APPROVED in place;
-   *   - a pull that already saw the newer state is not regressed by a late event.
+   *   - a pull that already saw the newer state is not regressed by a late event
+   *     (a pull stamps every clock);
+   *   - a late status event is NOT dropped because a newer category or text
+   *     event arrived first (and vice versa).
    * Comparison is at second resolution (Meta's `time` is Unix seconds): an
    * event stamped in the same second as the row is applied, since a no-op
    * rewrite is harmless and dropping a real one is not.
@@ -429,7 +451,8 @@ export class WhatsappTemplateSyncService {
       const res = await this.guardedUpdate(
         rows,
         notNewerThan,
-        { quality_score: ev.qualityScore, quality_score_at: at },
+        at,
+        { quality_score: ev.qualityScore },
         'quality_score_at',
       );
       return res > 0
@@ -446,26 +469,37 @@ export class WhatsappTemplateSyncService {
         // Announced, not applied: the template keeps its category (and price)
         // until Meta switches it; the clinic is shown what is coming.
         if (!ev.correctCategory) return { applied: false, reason: 'ignored' };
-        const res = await this.guardedUpdate(rows, notNewerThan, {
-          pending_category: ev.correctCategory,
-          pending_category_at: ev.categoryUpdateAt
-            ? new Date(ev.categoryUpdateAt * 1000)
-            : null,
-        });
+        const res = await this.guardedUpdate(
+          rows,
+          notNewerThan,
+          at,
+          {
+            pending_category: ev.correctCategory,
+            pending_category_at: ev.categoryUpdateAt
+              ? new Date(ev.categoryUpdateAt * 1000)
+              : null,
+          },
+          'category_event_at',
+        );
         return res > 0
           ? { applied: true, rows: res }
           : { applied: false, reason: 'stale' };
       }
       if (!ev.category) return { applied: false, reason: 'ignored' };
-      const res = await this.guardedUpdate(rows, notNewerThan, {
-        category: ev.category,
-        ...(ev.previousCategory
-          ? { previous_category: ev.previousCategory }
-          : {}),
-        pending_category: null,
-        pending_category_at: null,
-        last_synced_at: at,
-      });
+      const res = await this.guardedUpdate(
+        rows,
+        notNewerThan,
+        at,
+        {
+          category: ev.category,
+          ...(ev.previousCategory
+            ? { previous_category: ev.previousCategory }
+            : {}),
+          pending_category: null,
+          pending_category_at: null,
+        },
+        'category_event_at',
+      );
       return res > 0
         ? { applied: true, rows: res }
         : { applied: false, reason: 'stale' };
@@ -477,9 +511,10 @@ export class WhatsappTemplateSyncService {
     if (event === 'DELETED') {
       let removed = 0;
       for (const row of rows) {
+        // A deletion is a review-state change: ordered on the status clock.
+        const clock = row.status_event_at ?? row.last_synced_at;
         const newer =
-          row.last_synced_at &&
-          new Date(row.last_synced_at).getTime() >= notNewerThan.getTime();
+          clock && new Date(clock).getTime() >= notNewerThan.getTime();
         if (newer) continue;
         await this.templates.softRemove(row);
         removed++;
@@ -492,11 +527,16 @@ export class WhatsappTemplateSyncService {
     if (event === 'FLAGGED') {
       // A quality warning on a template that stays APPROVED (sendable): kept
       // as Meta's word, the review status is untouched.
-      const res = await this.guardedUpdate(rows, notNewerThan, {
-        meta_status: 'FLAGGED',
-        meta_status_detail: ev.statusDetail ?? null,
-        last_synced_at: at,
-      });
+      const res = await this.guardedUpdate(
+        rows,
+        notNewerThan,
+        at,
+        {
+          meta_status: 'FLAGGED',
+          meta_status_detail: ev.statusDetail ?? null,
+        },
+        'status_event_at',
+      );
       return res > 0
         ? { applied: true, rows: res }
         : { applied: false, reason: 'stale' };
@@ -517,14 +557,29 @@ export class WhatsappTemplateSyncService {
         ? `${base}: ${ev.rejectionRecommendation}`
         : base;
 
-    const res = await this.guardedUpdate(rows, notNewerThan, {
-      status,
-      meta_status: event.slice(0, 30),
-      meta_status_detail: ev.statusDetail ?? null,
-      rejected_reason: (reason ?? null) as unknown as string,
-      ...(ev.category ? { category: ev.category } : {}),
-      last_synced_at: at,
-    });
+    const res = await this.guardedUpdate(
+      rows,
+      notNewerThan,
+      at,
+      {
+        status,
+        meta_status: event.slice(0, 30),
+        meta_status_detail: ev.statusDetail ?? null,
+        rejected_reason: (reason ?? null) as unknown as string,
+      },
+      'status_event_at',
+    );
+    // The category a status event carries is ordered on the CATEGORY clock: a
+    // newer recategorisation that arrived first must not be undone by it.
+    if (ev.category) {
+      await this.guardedUpdate(
+        rows,
+        notNewerThan,
+        at,
+        { category: ev.category },
+        'category_event_at',
+      );
+    }
     if (res === 0) return { applied: false, reason: 'stale' };
     this.logger.log(
       `Template ${ev.templateId} on waba=${ev.wabaId} → ${status} (webhook event ${event})`,
@@ -533,24 +588,36 @@ export class WhatsappTemplateSyncService {
   }
 
   /**
-   * Writes `patch` on the rows not already written by something NEWER, judged
-   * on `clock` (`last_synced_at` for the review state; a field with its own
-   * clock — the quality rating — passes its own column).
+   * Writes `patch` on the rows not already written by something NEWER OF THE
+   * SAME KIND, judged on that kind's own `clock` (review status, category,
+   * component texts, quality rating), and moves the clock to `at`.
+   *
+   * Per-kind clocks: a late but valid event of one kind is never dropped
+   * because a newer event of another kind arrived first. A full read from Meta
+   * stamps every clock (`stampMetaClocks`), so no webhook older than that read
+   * can overwrite it. A NULL clock (a row never written by Meta) accepts.
+   * `last_synced_at` keeps meaning "last write from Meta" and only moves
+   * forward.
    */
   private async guardedUpdate(
     rows: WhatsappTemplate[],
     notNewerThan: Date,
+    at: Date,
     patch: Partial<WhatsappTemplate>,
-    clock: 'last_synced_at' | 'quality_score_at' = 'last_synced_at',
+    clock: TemplateEventClock,
   ): Promise<number> {
+    const set: Record<string, unknown> = { ...patch, [clock]: at };
+    if (clock !== 'quality_score_at') {
+      set.last_synced_at = () =>
+        'GREATEST(COALESCE("last_synced_at", :at), :at)';
+    }
     const result = await this.templates
       .createQueryBuilder()
       .update(WhatsappTemplate)
-      .set(patch as never)
+      .set(set as never)
       .where('id IN (:...ids)', { ids: rows.map((r) => r.id) })
-      .andWhere(`(${clock} IS NULL OR ${clock} < :bound)`, {
-        bound: notNewerThan,
-      })
+      .andWhere(TEMPLATE_CLOCK_GUARD[clock], { bound: notNewerThan })
+      .setParameter('at', at)
       .execute();
     return result.affected ?? 0;
   }
@@ -591,10 +658,13 @@ export class WhatsappTemplateSyncService {
         )
           c.text = texts.header;
       }
-      applied += await this.guardedUpdate([row], notNewerThan, {
-        components: { ...envelope, components: list },
-        last_synced_at: at,
-      });
+      applied += await this.guardedUpdate(
+        [row],
+        notNewerThan,
+        at,
+        { components: { ...envelope, components: list } },
+        'components_event_at',
+      );
     }
     return applied > 0
       ? { applied: true, rows: applied }

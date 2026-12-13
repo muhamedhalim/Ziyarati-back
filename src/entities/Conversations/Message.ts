@@ -52,6 +52,17 @@ export class Message {
   @Column({ type: 'varchar', length: 128, nullable: true })
   client_key?: string | null;
 
+  /**
+   * When the PROVIDER says the message was sent (WhatsApp: the message's own
+   * signed `timestamp`), when known. `created_at` is when this row was
+   * written, which for a delayed or redelivered webhook (Meta retries for up
+   * to 7 days; a Coexistence backlog) can be hours or days later. Meta's 24 h
+   * customer-service window runs from the send time, so the window check
+   * reads this first.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  provider_sent_at?: Date | null;
+
   @CreateDateColumn()
   created_at!: Date;
 }

@@ -112,6 +112,23 @@ export class WhatsappTemplate {
   last_synced_at?: Date;
 
   /**
+   * Per-kind ordering clocks of Meta's word on this row. A webhook of one kind
+   * (review status, category, component texts) is applied only when it is not
+   * older than the last write of the SAME kind, so a late event is never
+   * dropped because a newer event of another kind arrived first. A full read
+   * from Meta (pull, refresh, submit) stamps all three. `last_synced_at` stays
+   * "last time anything from Meta was written" and is not an ordering guard.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  status_event_at?: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  category_event_at?: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  components_event_at?: Date | null;
+
+  /**
    * Meta's OWN last status/event word for this copy (APPROVED, PAUSED,
    * LIMIT_EXCEEDED, LOCKED, IN_APPEAL, FLAGGED…), kept verbatim next to the
    * mapped `status`: several Meta states collapse into one local status, and

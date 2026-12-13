@@ -6,6 +6,7 @@ import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { NotificationTemplate } from '../../entities/Notifications/NotificationTemplate';
 import { MetaGraphClient } from './meta/meta-graph.client';
+import { WhatsappTemplateCreateBudgetService } from './template-create-budget.service';
 import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { WHATSAPP_TEMPLATE_STATUS } from './whatsapp.constants';
@@ -63,8 +64,10 @@ describe('WhatsappTemplateService', () => {
     deleteTemplate: jest.Mock;
   };
   let resolver: { byId: jest.Mock; forTenant: jest.Mock };
+  let createBudget: { reserve: jest.Mock };
 
   beforeEach(async () => {
+    createBudget = { reserve: jest.fn().mockResolvedValue(undefined) };
     templates = createMockRepository();
     accounts = createMockRepository();
     accounts.exists.mockResolvedValue(true);
@@ -108,6 +111,10 @@ describe('WhatsappTemplateService', () => {
           useValue: notificationTemplates,
         },
         { provide: MetaGraphClient, useValue: graph },
+        {
+          provide: WhatsappTemplateCreateBudgetService,
+          useValue: createBudget,
+        },
         { provide: WhatsappAccountResolver, useValue: resolver },
         {
           provide: ActivityAuditService,

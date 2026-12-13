@@ -275,9 +275,26 @@ export class WhatsappAccount {
   @Column({ type: 'varchar', length: 50, nullable: true })
   meta_ban_date?: string | null;
 
-  /** Time of the last `account_update` applied — later events only (ordering guard). */
+  /**
+   * Time of the newest `account_update` applied, of ANY kind. Display only:
+   * the ordering guard is per kind (the three columns below), so a late
+   * event of one kind is never dropped because a newer event of ANOTHER kind
+   * arrived first.
+   */
   @Column({ type: 'timestamptz', nullable: true })
   meta_account_event_at?: Date | null;
+
+  /** Ordering clock of ACCOUNT_RESTRICTION events (`meta_restrictions`). */
+  @Column({ type: 'timestamptz', nullable: true })
+  meta_restriction_event_at?: Date | null;
+
+  /** Ordering clock of ACCOUNT_VIOLATION events (`meta_violation_type`). */
+  @Column({ type: 'timestamptz', nullable: true })
+  meta_violation_event_at?: Date | null;
+
+  /** Ordering clock of DISABLED_UPDATE events (`meta_ban_state`, `meta_ban_date`). */
+  @Column({ type: 'timestamptz', nullable: true })
+  meta_ban_event_at?: Date | null;
 
   /**
    * The tenant's preferred number when no branch-specific one applies. At most

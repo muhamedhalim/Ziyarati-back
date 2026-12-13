@@ -210,7 +210,7 @@ export class ConversationExecutionService {
     >,
     content: string,
     manager?: EntityManager,
-    origin?: { waMessageId?: string; messageType?: string },
+    origin?: { waMessageId?: string; messageType?: string; sentAt?: Date },
   ): Promise<Message | null> {
     const { message } = await this.recordChannelMessageOnce(
       tenantId,
@@ -249,7 +249,7 @@ export class ConversationExecutionService {
     >,
     content: string,
     manager?: EntityManager,
-    origin?: { waMessageId?: string; messageType?: string },
+    origin?: { waMessageId?: string; messageType?: string; sentAt?: Date },
   ): Promise<{ message: Message | null; created: boolean }> {
     const exec = async (
       m: EntityManager,
@@ -284,6 +284,7 @@ export class ConversationExecutionService {
           content,
           message_type: origin?.messageType ?? MESSAGE_TYPE.TEXT,
           wa_message_id: origin?.waMessageId,
+          provider_sent_at: origin?.sentAt ?? null,
         }),
       );
 
