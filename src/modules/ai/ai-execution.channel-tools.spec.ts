@@ -11,6 +11,7 @@ import {
   DEFAULT_WHATSAPP_SYSTEM_PROMPT,
 } from './prompt/default-system-prompt';
 import { BOOKING_CONTEXT_MUTATING_TOOLS } from './tools/ai-public-booking-tools.constants';
+import { AI_WHATSAPP_BOOKING_TOOL } from './tools/ai-whatsapp-booking-tools.constants';
 
 /**
  * Focused coverage for the channel matrix `availableTools()` /
@@ -83,26 +84,24 @@ describe('AiExecutionService — availableTools() / defaultSystemPrompt() channe
       expect(toolNames).not.toContain(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY);
     });
 
-    it('INCLUDES the own-clinic discovery tools and book_appointment, regardless of permissions', () => {
+    it('INCLUDES the booking_* steps and the own-clinic facts, regardless of permissions', () => {
       // Deliberately no permissions on this principal — WHATSAPP_CHANNEL_TOOL_NAMES
       // is not permission-filtered the way the staff branch is; the bot
       // actor's real RBAC permissions gate EXECUTION (AiToolDispatchService),
       // not advertisement.
       const toolNames = names('WHATSAPP');
+      const bookingSteps = Object.values(AI_WHATSAPP_BOOKING_TOOL);
       expect(toolNames).toEqual(
         expect.arrayContaining([
-          AI_TOOL.LIST_CLINIC_BRANCHES,
-          AI_TOOL.LIST_CLINIC_DOCTORS,
-          AI_TOOL.LIST_CLINIC_SERVICES,
+          // NEW bookings: only the server-enforced step machine.
+          ...bookingSteps,
           // Own-clinic FACTS: where the branch is, when it is open, and which
-          // days a doctor works. Tenant-bound from `ctx.tenantId` exactly like
-          // the three above, so they widen what a patient can ask about
-          // without widening which clinic they can reach.
+          // days a doctor works. Tenant-bound from `ctx.tenantId`, so they
+          // widen what a patient can ask about without widening which clinic
+          // they can reach.
           AI_TOOL.GET_BRANCH_INFO,
           AI_TOOL.GET_DOCTOR_SCHEDULE,
           AI_TOOL.CHECK_AVAILABILITY,
-          AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
-          AI_TOOL.BOOK_APPOINTMENT,
           AI_TOOL.RESCHEDULE_APPOINTMENT,
           AI_TOOL.CANCEL_APPOINTMENT,
           // F-27: the patient's own appointments — the only source of a cancel/reschedule id.
@@ -111,7 +110,28 @@ describe('AiExecutionService — availableTools() / defaultSystemPrompt() channe
         ]),
       );
       // And NOTHING else — the admin/dashboard toolset is not offered either.
-      expect(toolNames).toHaveLength(12);
+      expect(toolNames).toHaveLength(bookingSteps.length + 7);
+      // The booking steps come first: they are how a WhatsApp patient books.
+      expect(toolNames[0]).toBe(AI_WHATSAPP_BOOKING_TOOL.GET_OPTIONS);
+    });
+
+    it('EXCLUDES book_appointment (model-chosen ids) and the whole-clinic lists (no category step)', () => {
+      const toolNames = names('WHATSAPP');
+      for (const gone of [
+        AI_TOOL.BOOK_APPOINTMENT,
+        AI_TOOL.LIST_CLINIC_BRANCHES,
+        AI_TOOL.LIST_CLINIC_DOCTORS,
+        AI_TOOL.LIST_CLINIC_SERVICES,
+        AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
+      ]) {
+        expect(toolNames).not.toContain(gone);
+      }
+    });
+
+    it('every booking step that changes the selection rebuilds the pinned block', () => {
+      for (const name of Object.values(AI_WHATSAPP_BOOKING_TOOL)) {
+        expect(BOOKING_CONTEXT_MUTATING_TOOLS.has(name)).toBe(true);
+      }
     });
 
     it('uses the WhatsApp system prompt', () => {
@@ -174,6 +194,10 @@ describe('AiExecutionService — availableTools() / defaultSystemPrompt() channe
         expect(toolNames).not.toContain(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY);
         // Needs a customer bound to the conversation — a WhatsApp contact has one, staff do not.
         expect(toolNames).not.toContain(AI_TOOL.LIST_MY_APPOINTMENTS);
+        // The WhatsApp booking steps are that channel's alone.
+        for (const step of Object.values(AI_WHATSAPP_BOOKING_TOOL)) {
+          expect(toolNames).not.toContain(step);
+        }
       }
     });
 

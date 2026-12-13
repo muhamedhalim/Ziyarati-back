@@ -464,8 +464,15 @@ export const AI_TOOLS: AiToolDefinition[] = [
 ];
 
 /**
- * The toolset offered to an inbound WhatsApp turn: own-clinic discovery
- * (never cross-tenant search) + the tenant-bound booking tools + handover.
+ * The `AI_TOOLS` offered to an inbound WhatsApp turn: own-clinic facts (never
+ * cross-tenant search), the patient's own appointments (list / move / cancel)
+ * and handover. NEW bookings are not here: they go only through the `booking_*`
+ * state machine (`AI_WHATSAPP_BOOKING_TOOLS`), which `availableTools()` adds.
+ * `book_appointment` (model-supplied ids, model-kept step order) and the
+ * whole-clinic `list_clinic_*` lists (every service at once, no category step)
+ * were removed from this channel for that reason; `book_appointment` is also
+ * refused at dispatch on WhatsApp, because it carries a permission and is
+ * therefore not covered by the "not offered" check.
  *
  * Deliberately EXCLUDES `search_clinics` / `get_clinic_details` /
  * `search_public_availability` — those are cross-tenant discovery, safe only
@@ -480,17 +487,14 @@ export const AI_TOOLS: AiToolDefinition[] = [
  * the tool catalogue and its channel matrix stay in one file.
  */
 export const WHATSAPP_CHANNEL_TOOL_NAMES: string[] = [
-  AI_TOOL.LIST_CLINIC_BRANCHES,
-  AI_TOOL.LIST_CLINIC_DOCTORS,
-  AI_TOOL.LIST_CLINIC_SERVICES,
   // Own-clinic facts (address / hours / roster). Tenant-bound exactly like
   // every other tool on this channel — `ctx.tenantId`, never an argument — so
   // a patient on Clinic A's number can only ever read Clinic A.
   AI_TOOL.GET_BRANCH_INFO,
   AI_TOOL.GET_DOCTOR_SCHEDULE,
+  // Free times for MOVING an existing appointment (reschedule_appointment);
+  // a new booking's times come from booking_get_options.
   AI_TOOL.CHECK_AVAILABILITY,
-  AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
-  AI_TOOL.BOOK_APPOINTMENT,
   AI_TOOL.RESCHEDULE_APPOINTMENT,
   AI_TOOL.CANCEL_APPOINTMENT,
   // The patient's own appointments, from the server-bound customer of this

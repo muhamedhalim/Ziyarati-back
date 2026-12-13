@@ -1033,6 +1033,12 @@ export class StaffService {
       callerPermissions,
       actorUserId,
     );
+    this.assertOwnerCareToggleBySelf(
+      profile,
+      dto,
+      heldRoles.map((r) => r.slug),
+      actorUserId,
+    );
     const medical = await this.planMedicalProfileUpdate(
       tenantId,
       profile,
@@ -1173,6 +1179,30 @@ export class StaffService {
       });
     }
     return roles;
+  }
+
+  /**
+   * "I provide care myself" belongs to the owner alone. `PUT /staff/me/medical-
+   * profile` already checks the caller; this closes the other door, where a
+   * manager with `staff.update` sends `isMedicalProvider` for the owner's row.
+   * Grade and classifications stay editable by staff managers, as for any
+   * provider; only switching care on or off is the owner's own decision.
+   */
+  private assertOwnerCareToggleBySelf(
+    profile: StaffProfile,
+    dto: UpdateStaffDto,
+    heldSlugs: readonly string[],
+    actorUserId?: string,
+  ): void {
+    if (dto.isMedicalProvider === undefined) return;
+    if (!heldSlugs.includes(ROLE.OWNER) || heldSlugs.includes(ROLE.DOCTOR)) {
+      return;
+    }
+    if (actorUserId && actorUserId === profile.user?.id) return;
+    throw new AppError(ErrorCode.FORBIDDEN, {
+      message: 'Only the clinic owner turns their own care profile on or off',
+      publicContext: { reason: 'OWNER_PROFILE_SELF_ONLY' },
+    });
   }
 
   private async planMedicalProfileUpdate(

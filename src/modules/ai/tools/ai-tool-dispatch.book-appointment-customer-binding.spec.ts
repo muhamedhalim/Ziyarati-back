@@ -184,8 +184,10 @@ describe('WhatsApp turn with NO bound customer (Step 8)', () => {
       call(AI_TOOL.BOOK_APPOINTMENT, bookArgs),
     );
 
+    // On WhatsApp the tool itself is refused (bookings go through booking_*
+    // only), so a model-supplied customerId can never reach a booking there.
     expect(result.success).toBe(false);
-    expect(String(result.error)).toContain('No patient is identified');
+    expect(String(result.error)).toContain('booking_* steps');
     expect(appointments.create).not.toHaveBeenCalled();
   });
 

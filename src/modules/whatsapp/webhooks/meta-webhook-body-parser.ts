@@ -34,11 +34,12 @@ export const META_WEBHOOK_BODY_LIMIT = '10mb';
  * signature verifier hashes those bytes, never the parsed object.
  *
  * MUST NOT be registered under the name `jsonParser` (what body-parser's
- * `json()` returns). Nest's ExpressAdapter skips its own global JSON parser
- * when any router layer already has a handler with that name
- * (`isMiddlewareApplied('jsonParser')`), which — regression 2026-12-13 — left
- * every other route with `req.body = {}` and every required DTO field failing
- * validation (e.g. `POST /auth/register-owner`). The wrapper below carries a
+ * `json()` returns). Nest's `registerParserMiddleware` (ExpressAdapter) skips
+ * its own global JSON parser when any router layer already has a handler with
+ * that name (`isMiddlewareApplied('jsonParser')`), path-scoped or not. Returned
+ * bare, it (regression 2026-12-13) left every other route without a parsed JSON
+ * body, so every required DTO field failed validation (e.g. login with `email
+ * must be an email`, `POST /auth/register-owner`). The wrapper below carries a
  * distinct name so Nest still installs the global parser.
  */
 export function metaWebhookBodyParser(): RequestHandler {

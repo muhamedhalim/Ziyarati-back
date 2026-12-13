@@ -65,7 +65,12 @@ export class AiToolConfirmationGate {
    * and the turn it was proposed in, so a LATER turn's identical call can be
    * independently verified. Returns the token for callers that still carry one.
    */
-  async issue(ctx: ToolContext, key: string): Promise<string> {
+  async issue(
+    ctx: ToolContext,
+    key: string,
+    /** How long the proposal stays confirmable; cancel/move keep the 5-minute default. */
+    ttlMs: number = CONFIRMATION_TTL_MS,
+  ): Promise<string> {
     const token = randomUUID();
     const session = await this.sessions.get(ctx.tenantId, ctx.aiConversationId);
     await this.sessions.patch(ctx.tenantId, ctx.aiConversationId, {
@@ -73,7 +78,7 @@ export class AiToolConfirmationGate {
         ...(session.pendingConfirmations ?? {}),
         [key]: {
           token,
-          expiresAt: new Date(Date.now() + CONFIRMATION_TTL_MS).toISOString(),
+          expiresAt: new Date(Date.now() + ttlMs).toISOString(),
           turnId: ctx.turnId,
         },
       },

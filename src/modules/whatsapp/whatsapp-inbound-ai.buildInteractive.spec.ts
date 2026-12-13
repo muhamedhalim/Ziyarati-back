@@ -182,3 +182,80 @@ describe('buildInteractive — list_clinic_services', () => {
     ]);
   });
 });
+
+describe('buildInteractive — booking_* steps', () => {
+  const rowsOf = (r: ReturnType<typeof buildInteractive>) =>
+    (r?.list?.sections[0] as { rows: { id: string; title: string; description?: string }[] })
+      .rows;
+
+  it('renders booking_get_options’ own options (categories)', () => {
+    const result = buildInteractive({
+      name: 'booking_get_options',
+      result: {
+        success: true,
+        step: 'CATEGORY',
+        options: [
+          { id: 'cat-1', name: 'Dental', detail: '2 services' },
+          { id: 'uncategorized', name: 'Other services', detail: '1 service' },
+        ],
+      },
+    });
+    expect(result?.list?.buttonText).toBe('Choose a category');
+    expect(rowsOf(result)).toEqual([
+      { id: 'cat-1', title: 'Dental', description: '2 services' },
+      { id: 'uncategorized', title: 'Other services', description: '1 service' },
+    ]);
+  });
+
+  it('renders the NEXT step after a recorded choice (doctors after a service)', () => {
+    const result = buildInteractive({
+      name: 'booking_select_service',
+      result: {
+        success: true,
+        recorded: { service: 'Cleaning' },
+        next: { success: true, step: 'DOCTOR', options: [{ id: 'd-1', name: 'Dr. Omar' }] },
+      },
+    });
+    expect(result?.list?.buttonText).toBe('Choose a doctor');
+    expect(rowsOf(result).map((r) => r.id)).toEqual(['d-1']);
+  });
+
+  it('renders the step to do NOW from a refusal, so the patient can still tap a valid option', () => {
+    const result = buildInteractive({
+      name: 'booking_select_doctor',
+      result: {
+        success: false,
+        errorCode: 'STEP_OUT_OF_ORDER',
+        current: { success: true, step: 'SERVICE', options: [{ id: 's-1', name: 'Cleaning' }] },
+      },
+    });
+    expect(result?.list?.buttonText).toBe('Choose a service');
+  });
+
+  it('renders the slot step as times', () => {
+    const startAt = '2026-12-20T07:00:00.000Z';
+    const result = buildInteractive({
+      name: 'booking_select_doctor',
+      result: {
+        success: true,
+        next: {
+          success: true,
+          step: 'SLOT',
+          days: [{ date: '2026-12-20', slots: [{ startAt, localTime: '10:00' }] }],
+          nextAvailable: [],
+        },
+      },
+    });
+    expect(result?.list?.buttonText).toBe('Choose a time');
+    expect(rowsOf(result)[0]).toMatchObject({ id: startAt, title: 'Sun 20 Dec 10:00' });
+  });
+
+  it('renders nothing for the review (it is a summary, not a choice)', () => {
+    expect(
+      buildInteractive({
+        name: 'booking_set_insurance',
+        result: { success: true, next: { success: true, step: 'REVIEW', review: {} } },
+      }),
+    ).toBeUndefined();
+  });
+});

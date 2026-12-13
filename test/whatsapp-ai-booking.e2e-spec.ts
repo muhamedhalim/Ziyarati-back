@@ -42,6 +42,7 @@ import { Service } from '../src/entities/Services/Service';
 import { ServicePrice } from '../src/entities/Services/ServicePrice';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
 import { PHYSICIAN_PROFILE } from './utils/medical-profile';
+import { publicBookingDate, publicBookingIso } from './utils/public-booking-window';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { User } from '../src/entities/Auth&RBAC/User';
 import {
@@ -50,14 +51,14 @@ import {
   AppointmentStatus,
 } from '../src/entities/enums';
 import type { AuthenticatedUser } from '../src/modules/auth/interfaces/authenticated-user.interface';
-import { publicBookingDate } from './utils/public-booking-window';
 
 const SUITE = `wab-${randomUUID().slice(0, 8)}`;
 // The WhatsApp assistant books under the same rule as the website one: only what a patient-facing
-// slot list would offer, i.e. inside PUBLIC_AVAILABILITY_HORIZON_DAYS. A fixed far-future date is
-// refused as outside working availability (and would start failing with the calendar anyway).
+// slot list would offer, i.e. inside PUBLIC_AVAILABILITY_HORIZON_DAYS (the 14-day AI booking horizon,
+// GAP-05). A fixed far-future date is refused as outside working availability (and would start
+// failing with the calendar anyway).
 const SLOT_DATE = publicBookingDate(7);
-const SLOT_START = `${SLOT_DATE}T12:00:00.000Z`;
+const SLOT_START = publicBookingIso(7, 12);
 
 interface Clinic {
   tenantId: string;
@@ -362,7 +363,7 @@ describe('WhatsApp AI booking — own-clinic discovery + server-bound customer, 
     const booked = (await call(AI_TOOL.BOOK_APPOINTMENT, {
       branchId: clinicA.branchId,
       staffId: clinicA.staffId,
-      startAt: `${SLOT_DATE}T13:00:00.000Z`,
+      startAt: publicBookingIso(7, 13),
       serviceIds: [clinicA.serviceId],
       hasInsurance: false,
       // A model that hallucinated, or was prompt-injected via patient text,

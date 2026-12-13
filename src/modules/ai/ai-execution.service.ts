@@ -39,6 +39,7 @@ import {
   WHATSAPP_CHANNEL_TOOL_NAMES,
   WHATSAPP_ONLY_TOOL_NAMES,
 } from './tools/ai-tools.constants';
+import { AI_WHATSAPP_BOOKING_TOOLS } from './tools/ai-whatsapp-booking-tools.constants';
 import {
   AI_PUBLIC_BOOKING_TOOLS,
   BOOKING_CONTEXT_MUTATING_TOOLS,
@@ -2005,9 +2006,11 @@ export class AiExecutionService {
     // why the toolset is tenant-scoped discovery + booking, not a filtered
     // AI_TOOLS.
     if (channel === AI_CHANNEL.WHATSAPP) {
-      return AI_TOOLS.filter((t) =>
-        WHATSAPP_CHANNEL_TOOL_NAMES.includes(t.name),
-      );
+      // The booking steps first: they are how a WhatsApp patient books.
+      return [
+        ...AI_WHATSAPP_BOOKING_TOOLS,
+        ...AI_TOOLS.filter((t) => WHATSAPP_CHANNEL_TOOL_NAMES.includes(t.name)),
+      ];
     }
 
     // Authenticated principals: the own-clinic and booking tools, each advertised

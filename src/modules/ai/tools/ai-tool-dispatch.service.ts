@@ -5,7 +5,6 @@ import { AppointmentSource } from '../../../entities/enums';
 import { AppointmentsService } from '../../appointment/appointment.service';
 import { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
 import { AvailabilityService } from '../../scheduling/availability.service';
-import { promptLine } from '../prompt/untrusted-text';
 import { DashboardMetricService } from '../../analytics/dashboard-metric.service';
 import { SubscriptionService } from '../../subscription-billing/subscription.service';
 import { UsageService } from '../../subscription-billing/usage.service';
@@ -39,6 +38,11 @@ import {
   PublicBookingToolHandler,
 } from './ai-tool-public-booking.handler';
 import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
+import {
+  AI_WHATSAPP_BOOKING_TOOL,
+  WHATSAPP_BOOKING_TOOL_NAMES,
+} from './ai-whatsapp-booking-tools.constants';
+import { WhatsappBookingToolHandler } from './ai-tool-whatsapp-booking.handler';
 import { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
 import { ConversationSessionService } from '../../ai-orchestrator/conversation-session.service';
 import { WhatsappBotActorService } from '../../whatsapp/whatsapp-bot-actor.service';
@@ -111,6 +115,7 @@ const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   ...Object.values(AI_TOOL),
   ...Object.values(AI_PUBLIC_TOOL),
   ...Object.values(AI_ADMIN_TOOL),
+  ...WHATSAPP_BOOKING_TOOL_NAMES,
 ]);
 
 
@@ -154,6 +159,8 @@ export class AiToolDispatchService {
   private readonly ownClinic: OwnClinicToolHandler;
   /** THE availability tool, behind both `check_availability` and `search_public_availability`. */
   private readonly availabilityTool: AvailabilityToolHandler;
+  /** The WhatsApp booking state machine (`booking_*` tools). */
+  private readonly whatsappBooking: WhatsappBookingToolHandler;
 
   constructor(
     private readonly appointments: AppointmentsService,
@@ -211,18 +218,22 @@ export class AiToolDispatchService {
     this.appointmentChange = new AppointmentChangeToolHandler(deps);
     this.ownClinic = new OwnClinicToolHandler(deps);
     this.availabilityTool = new AvailabilityToolHandler(deps);
+    this.whatsappBooking = new WhatsappBookingToolHandler(
+      deps,
+      this.availabilityTool,
+    );
   }
 
   /**
-   * The ESTABLISHED BOOKING CONTEXT block for a WHATSAPP turn — see
-   * `OwnClinicToolHandler.describeOwnClinicContext`. Public because
+   * The pinned booking-state block for a WHATSAPP turn — see
+   * `WhatsappBookingToolHandler.describeState`. Public because
    * `AiExecutionService` builds the prompt with it.
    */
   describeOwnClinicContext(
     tenantId: string,
     aiConversationId: string,
   ): Promise<string> {
-    return this.ownClinic.describeOwnClinicContext(tenantId, aiConversationId);
+    return this.whatsappBooking.describeState(tenantId, aiConversationId);
   }
 
   /** Parse + route one tool call. Never throws — returns a result for the model. */
@@ -262,52 +273,31 @@ export class AiToolDispatchService {
             'pub_avail',
             args,
           );
-        case AI_TOOL.GET_BRANCH_INFO: {
-          const scoped = await this.ownClinic.withOnlyBranch(ctx, args);
-          return await this.ownClinic.remembered(
+        // Informational and staff tools never write the booking selection:
+        // on WhatsApp it belongs to the booking_* state machine alone, whose
+        // every choice is validated and cascades (the old "working set" wrote
+        // a branch/doctor from any successful lookup, with no cascade).
+        case AI_TOOL.GET_BRANCH_INFO:
+          return await this.getBranchInfo(
             ctx,
-            scoped,
-            await this.getBranchInfo(ctx, scoped),
+            await this.ownClinic.withOnlyBranch(ctx, args),
           );
-        }
         case AI_TOOL.GET_DOCTOR_SCHEDULE:
-          return await this.ownClinic.remembered(
-            ctx,
-            args,
-            await this.getDoctorSchedule(ctx, args),
-          );
-        case AI_TOOL.LIST_CLINIC_BRANCHES: {
-          const branchList = await this.ownClinic.listClinicBranches(ctx);
-          // A clinic with ONE branch has no choice to make: that branch is the
-          // working branch from the first call on.
-          const only =
-            Array.isArray(branchList.branches) &&
-            branchList.branches.length === 1
-              ? (branchList.branches[0] as { id?: string }).id
-              : undefined;
-          return await this.ownClinic.remembered(ctx, { branchId: only }, branchList);
-        }
+          return await this.getDoctorSchedule(ctx, args);
+        case AI_TOOL.LIST_CLINIC_BRANCHES:
+          return await this.ownClinic.listClinicBranches(ctx);
         case AI_TOOL.LIST_CLINIC_DOCTORS:
-          return await this.ownClinic.remembered(
-            ctx,
-            args,
-            await this.ownClinic.listClinicDoctors(ctx, args),
-          );
+          return await this.ownClinic.listClinicDoctors(ctx, args);
         case AI_TOOL.LIST_CLINIC_SERVICES:
-          return await this.ownClinic.remembered(
-            ctx,
-            args,
-            await this.ownClinic.listClinicServices(ctx, args),
-          );
+          return await this.ownClinic.listClinicServices(ctx, args);
         case AI_TOOL.CHECK_AVAILABILITY:
-          return await this.ownClinic.remembered(
-            ctx,
-            args,
-            await this.checkAvailability(ctx, args),
-          );
+          return await this.checkAvailability(ctx, args);
         case AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS:
           return await this.getCustomerInsuranceStatus(ctx, args);
         case AI_TOOL.BOOK_APPOINTMENT:
+          if (ctx.channel === AI_CHANNEL.WHATSAPP) {
+            return await this.refuseWhatsappDirectBooking(ctx, args);
+          }
           return await this.bookAppointment(ctx, args);
         case AI_TOOL.RESCHEDULE_APPOINTMENT:
           return await this.appointmentChange.rescheduleAppointment(ctx, args);
@@ -359,6 +349,51 @@ export class AiToolDispatchService {
           );
         case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
           return await this.publicBooking.bookPublicAppointment(ctx, args);
+        // ── WhatsApp booking state machine ─────────────────────────────────
+        // Session-state steps record one attempt row each (like the public
+        // select_* tools); booking_confirm claims a real idempotency key.
+        case AI_WHATSAPP_BOOKING_TOOL.GET_OPTIONS:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.getOptions(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SET_LOCATION:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.setLocation(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SELECT_BRANCH:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.selectBranch(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SELECT_CATEGORY:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.selectCategory(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SELECT_SERVICE:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.selectService(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SELECT_DOCTOR:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.selectDoctor(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SELECT_SLOT:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.selectSlot(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.SET_INSURANCE:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.setInsurance(ctx, args),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.REVIEW:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.review(ctx),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.START_OVER:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.whatsappBooking.startOver(ctx),
+          );
+        case AI_WHATSAPP_BOOKING_TOOL.CONFIRM:
+          return await this.whatsappBooking.confirm(ctx, args);
         case AI_ADMIN_TOOL.GET_DASHBOARD_KPIS:
         case AI_ADMIN_TOOL.GET_SUBSCRIPTION_STATUS:
         case AI_ADMIN_TOOL.GET_USAGE_QUOTA:
@@ -757,30 +792,6 @@ export class AiToolDispatchService {
     }
   }
 
-  // ───────────────── WhatsApp booking working set (F-28) ───────────────── //
-  //
-  // Tool results live for one turn: only user and assistant messages are replayed,
-  // so on the patient's next message the model had no branch id, no doctor id and
-  // no price, and re-ran discovery from the top — five calls before it could book,
-  // against a loop that allowed four. The public widget solved this with a pinned,
-  // server-verified block built from `selected*` session keys; this is the same
-  // mechanism for the own-clinic toolset.
-  //
-  // What is stored is ONLY two ids (the branch and the doctor a successful call
-  // last used), in the existing server-write-only `selectedBranchId` /
-  // `selectedDoctorId` keys. Everything the model is shown is re-read from the
-  // database each turn (`describeOwnClinicContext`), so a branch closed or a
-  // doctor removed since simply drops out instead of being pinned stale.
-
-  /**
-   * Clinic-owned text (a branch, service or doctor name) placed in a SYSTEM
-   * message: collapsed to one short line so a name can neither break the block's
-   * structure nor carry a paragraph of instructions into it.
-   */
-  private oneLine(text: string | null | undefined): string {
-    return promptLine(text, 60);
-  }
-
   // ───────────────────────── Own-clinic discovery (WhatsApp) ─────────────── //
   //
   // Tenant-bound equivalent of the guest discovery tools above, for a channel
@@ -1036,6 +1047,27 @@ export class AiToolDispatchService {
         },
       };
     });
+  }
+
+  /**
+   * `book_appointment` on WhatsApp. That tool takes branch, doctor, service and
+   * time as model arguments, so the step order and every scoping rule were the
+   * model's to keep. WhatsApp books only through the `booking_*` state machine
+   * (`WhatsappBookingToolHandler`), whose confirm takes no ids at all. The tool
+   * is no longer offered there; this refuses it even when a model emits it
+   * anyway (it carries a permission, so `notOffered` leaves it to the handler).
+   */
+  private async refuseWhatsappDirectBooking(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const reason =
+      'Forbidden: on WhatsApp, appointments are booked only through the booking_* steps.';
+    await this.recordAttempt(ctx, AI_TOOL.BOOK_APPOINTMENT, args, 'DENIED', reason);
+    return {
+      success: false,
+      error: `${reason} Call booking_get_options to continue the booking.`,
+    };
   }
 
   /**

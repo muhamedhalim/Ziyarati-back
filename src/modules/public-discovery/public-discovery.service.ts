@@ -1013,6 +1013,89 @@ export class PublicDiscoveryService {
   }
 
   /**
+   * The BOOKABLE catalogue of a branch, grouped by MAIN category — what the
+   * WhatsApp booking state machine offers at its category and service steps.
+   *
+   * A service is listed only when the booking write would accept it right now
+   * with at least one doctor of this branch, using the predicates the rest of
+   * this service already applies (nothing here is a second rule):
+   *  - offered at the branch (`BRANCH_OFFERS_SERVICE`, the branch price wins);
+   *  - its category (and that category's main) is selected by the clinic
+   *    (`categorySelectedSql`, same as `listBranchServices`);
+   *  - fixed price — a VARIABLE service is refused by `AppointmentsService`
+   *    (`VARIABLE_PRICING_UNSUPPORTED`), so offering it would only fail later;
+   *  - a real duration — without one no bookable time can be computed;
+   *  - not under a soft-deleted category (its name must never reach a patient);
+   *  - at least one doctor with an active shift at THIS branch who is
+   *    bookable and CONFIGURED for it — the exact `listBranchDoctors(...,
+   *    { configuredOnly: true })` predicate the doctor step then lists, so a
+   *    category or service is never shown that leads to an empty doctor list.
+   *
+   * `mainCategoryId` is the parent when the service sits in a subcategory, the
+   * category itself when it sits in a main one, and `null` for a service the
+   * clinic never categorised. `tenantId` is always the caller's own clinic.
+   */
+  async listBranchBookableCatalog(
+    tenantId: string,
+    branchId: string,
+  ): Promise<
+    {
+      id: string;
+      name: string;
+      description: string | null;
+      durationMinutes: number;
+      price: number | null;
+      mainCategoryId: string | null;
+      mainCategoryName: string | null;
+      subcategoryName: string | null;
+    }[]
+  > {
+    const rows: Record<string, unknown>[] = await this.dataSource.query(
+      `SELECT s.id, s.name, s.description, s.duration_minutes,
+              COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
+              COALESCE(p.id, c.id) AS main_category_id,
+              COALESCE(p.name, c.name) AS main_category_name,
+              COALESCE(p.sort_order, c.sort_order) AS main_category_sort,
+              CASE WHEN p.id IS NOT NULL THEN c.name END AS subcategory_name
+         FROM services s
+         LEFT JOIN service_prices sp
+                ON sp."serviceId" = s.id AND sp."branchId" = $2 AND sp.is_active = true
+         ${SERVICE_CATEGORY_JOINS}
+        WHERE s."tenantId" = $1
+          AND s.is_active = true
+          AND s.deleted_at IS NULL
+          AND s.pricing_type <> 'VARIABLE'
+          AND s.duration_minutes > 0
+          AND ${categorySelectedSql()}
+          AND (c.id IS NULL OR c.deleted_at IS NULL)
+          AND (p.id IS NULL OR p.deleted_at IS NULL)
+          AND ${BRANCH_OFFERS_SERVICE}
+          AND EXISTS (
+            SELECT 1 FROM staff_profiles cat_sp
+              JOIN staff_schedules cat_ss
+                ON cat_ss."staffId" = cat_sp.id AND cat_ss."branchId" = $2 AND cat_ss.is_active = true
+             WHERE cat_sp."tenantId" = $1
+               AND cat_sp.deleted_at IS NULL
+               AND cat_sp.is_available_for_booking = true
+               AND ${eligibleProviderSql('cat_sp')}
+               AND ${configuredServicesSql('cat_sp', 'ARRAY[s.id]')})
+        ORDER BY main_category_sort NULLS LAST, main_category_name NULLS LAST, s.name
+        LIMIT 200`,
+      [tenantId, branchId],
+    );
+    return rows.map((r) => ({
+      id: r.id as string,
+      name: r.name as string,
+      description: (r.description as string) ?? null,
+      durationMinutes: n(r.duration_minutes),
+      price: r.price == null ? null : n(r.price),
+      mainCategoryId: (r.main_category_id as string) ?? null,
+      mainCategoryName: (r.main_category_name as string) ?? null,
+      subcategoryName: (r.subcategory_name as string) ?? null,
+    }));
+  }
+
+  /**
    * THE length of one booking for a set of selected services at a branch — the
    * size every offered slot must have, because it is exactly the window
    * `AppointmentsService.create` will write (`computeWindowAndTotal` sums the

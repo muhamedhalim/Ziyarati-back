@@ -1210,7 +1210,14 @@ export class WhatsappInboundAiService {
   private buildInteractive(
     lastTool: { name: string; result: Record<string, unknown> } | undefined,
   ): WhatsappSessionPayload['interactive'] | undefined {
-    if (!lastTool || lastTool.result?.success === false) return undefined;
+    if (!lastTool) return undefined;
+    // The booking steps render their options even from a refusal: a step that
+    // was out of order or a choice that was invalid comes back WITH the valid
+    // options (`current`), which is exactly what the patient should tap next.
+    if (lastTool.name.startsWith('booking_')) {
+      return this.bookingInteractive(lastTool.result);
+    }
+    if (lastTool.result?.success === false) return undefined;
 
     switch (lastTool.name) {
       case 'search_clinics': {
@@ -1297,6 +1304,46 @@ export class WhatsappInboundAiService {
       default:
         return undefined;
     }
+  }
+
+  /**
+   * A `booking_*` result as a tappable list. The step's options sit on the
+   * result itself (`booking_get_options`), under `next` (a recorded choice
+   * answers with the next step) or under `current` (a refusal answers with the
+   * step to do now). A tapped row reaches the next turn as its title, which the
+   * pinned WHATSAPP BOOKING STATE block maps back to the option's id.
+   */
+  private bookingInteractive(
+    result: Record<string, unknown> | undefined,
+  ): WhatsappSessionPayload['interactive'] | undefined {
+    const view = [result?.next, result?.current, result].find(
+      (v): v is Record<string, unknown> =>
+        !!v && typeof v === 'object' && typeof (v as Record<string, unknown>).step === 'string',
+    );
+    if (!view) return undefined;
+    if (view.step === 'SLOT') {
+      return this.list('Choose a time', this.slotRows(view).slice(0, 10), 'Available times');
+    }
+    const labels: Record<string, [string, string]> = {
+      LOCATION: ['Choose a city', 'Cities'],
+      BRANCH: ['Choose a branch', 'Branches'],
+      CATEGORY: ['Choose a category', 'Categories'],
+      SERVICE: ['Choose a service', 'Services'],
+      DOCTOR: ['Choose a doctor', 'Doctors'],
+      INSURANCE: ['Choose', 'Health insurance'],
+    };
+    const label = labels[String(view.step)];
+    const options = Array.isArray(view.options) ? view.options : [];
+    if (!label || !options.length) return undefined;
+    const rows = (options as Record<string, unknown>[])
+      .slice(0, 10)
+      .map((o) => ({
+        id: String(o.id ?? ''),
+        title: this.clip(String(o.name ?? ''), 24),
+        description: o.detail ? this.clip(String(o.detail), 72) : undefined,
+      }))
+      .filter((r) => r.id && r.title);
+    return this.list(label[0], rows, label[1]);
   }
 
   private slotRows(

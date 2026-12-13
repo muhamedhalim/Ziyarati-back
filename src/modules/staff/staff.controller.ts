@@ -961,7 +961,7 @@ required to change the role).
   })
   @ApiForbiddenResponse({
     description:
-      'Caller lacks `staff.update` (or `staff.manage` when changing the role), attempted a privileged role, or clinic inactive.',
+      "Caller lacks `staff.update` (or `staff.manage` when changing the role), attempted a privileged role, sent `isMedicalProvider` for the owner's row without being the owner (`OWNER_PROFILE_SELF_ONLY`), or clinic inactive.",
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({

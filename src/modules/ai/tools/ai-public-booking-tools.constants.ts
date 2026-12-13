@@ -1,6 +1,7 @@
 import { AiToolDefinition } from '../providers/ai-provider.interface';
 import { AI_TOOL } from './ai-tools.constants';
 import { PROVIDER_FILTER_PARAMETERS } from './provider-filter-args';
+import { WHATSAPP_BOOKING_MUTATING_TOOLS } from './ai-whatsapp-booking-tools.constants';
 
 /**
  * Tools for the PUBLIC (anonymous) booking assistant.
@@ -230,4 +231,6 @@ export const BOOKING_CONTEXT_MUTATING_TOOLS = new Set<string>([
   AI_PUBLIC_TOOL.SELECT_SERVICE,
   AI_PUBLIC_TOOL.SELECT_DOCTOR,
   AI_PUBLIC_TOOL.SELECT_SLOT,
+  // WhatsApp booking steps: the pinned state block (step + options) is rebuilt.
+  ...WHATSAPP_BOOKING_MUTATING_TOOLS,
 ]);

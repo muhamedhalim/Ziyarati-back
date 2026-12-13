@@ -304,6 +304,9 @@ export class PublicBookingContextService {
       | 'selectedServiceIds'
       | 'selectedStartAt'
       | 'bookingCustomerId'
+      | 'selectedCategoryId'
+      | 'bookingHasInsurance'
+      | 'lastBooking'
     >,
   ): Promise<AiSession> {
     return this.sessions.patch(conversationTenantId, aiConversationId, patch);

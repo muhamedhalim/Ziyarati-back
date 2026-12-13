@@ -152,8 +152,12 @@ export abstract class AiToolHandlerBase {
     return this.gate.verify(ctx, key);
   }
 
-  protected issueConfirmation(ctx: ToolContext, key: string): Promise<string> {
-    return this.gate.issue(ctx, key);
+  protected issueConfirmation(
+    ctx: ToolContext,
+    key: string,
+    ttlMs?: number,
+  ): Promise<string> {
+    return this.gate.issue(ctx, key, ttlMs);
   }
 
   // ── Shared by more than one handler (moved verbatim) ──────────────────────── //

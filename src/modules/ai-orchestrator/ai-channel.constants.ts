@@ -66,6 +66,25 @@ export interface AiSession {
   /** Chosen slot start, ISO-8601 with offset. Re-validated before it is used. */
   selectedStartAt?: string;
   /**
+   * WhatsApp booking state machine — the MAIN service category the patient
+   * chose (a `service_categories` id with no parent), or `'uncategorized'` for
+   * the services the clinic never categorised. Written only by the validated
+   * `booking_select_category` tool; a later service must belong to it.
+   */
+  selectedCategoryId?: string;
+  /**
+   * WhatsApp booking state machine — the patient's health-insurance answer for
+   * the booking being assembled. A fact about the patient, so a later change of
+   * time or doctor keeps it; cleared when the booking starts over.
+   */
+  bookingHasInsurance?: boolean;
+  /**
+   * WhatsApp booking state machine — the booking this conversation last
+   * created, so a repeated "yes" (a re-sent message, a double tap) is answered
+   * with that booking instead of creating a second one.
+   */
+  lastBooking?: { appointmentId: string; startAt: string; at: string };
+  /**
    * The customer resolved/created inside the SELECTED clinic's tenant. Bound
    * server-side so the dispatcher can prefer it over any model-supplied id.
    */

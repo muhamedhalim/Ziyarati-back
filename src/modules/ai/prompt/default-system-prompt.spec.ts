@@ -149,14 +149,42 @@ describe('default system prompts', () => {
       );
     });
 
-    it('states the single-clinic boundary and the own-clinic discovery order', () => {
+    it('states the single-clinic boundary and the server-enforced booking order', () => {
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
         'You represent ONLY this clinic',
       );
-      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
-        'list_clinic_branches',
-      );
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain('Never invent an id');
+      // The ten steps, in order, and the tool that starts them.
+      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
+        '3 branch > 4 main category',
+      );
+      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
+        '> 5 service > 6 doctor > 7 time > 8 insurance > 9 review > 10 confirm',
+      );
+      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain('booking_get_options');
+    });
+
+    it('never names a tool the WhatsApp channel no longer has for booking', () => {
+      // book_appointment takes model-chosen ids and is refused on WhatsApp;
+      // the whole-clinic lists skip the category step.
+      for (const gone of [
+        'book_appointment',
+        'list_clinic_branches',
+        'list_clinic_services',
+        'list_clinic_doctors',
+        'get_customer_insurance_status',
+      ]) {
+        expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).not.toContain(gone);
+      }
+    });
+
+    it('confirm only after the patient answers the review in a later message', () => {
+      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
+        'booking_review returns the summary; nothing is booked yet',
+      );
+      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
+        'call booking_confirm. Never say it is booked before it returns success.',
+      );
     });
 
     it('F-26: forbids stating a price, time, address or doctor no tool returned this turn, and names the unpriced state', () => {
@@ -170,9 +198,9 @@ describe('default system prompts', () => {
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain('is NOT free and has no number');
     });
 
-    it('F-28: tells the model how to use the pinned ESTABLISHED BOOKING CONTEXT block', () => {
+    it('F-28: tells the model how to use the pinned WHATSAPP BOOKING STATE block', () => {
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
-        'ESTABLISHED BOOKING CONTEXT',
+        'WHATSAPP BOOKING STATE',
       );
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
         'skip any',
