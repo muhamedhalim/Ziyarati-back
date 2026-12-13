@@ -15,6 +15,8 @@
  */
 // MUST be the first import — sets Meta env vars before AppModule loads.
 import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
+// Link buttons need an https APP_URL; CI has none (see the setup file). Also before AppModule.
+import './utils/whatsapp-library-e2e-app-url.setup';
 
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
