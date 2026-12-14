@@ -195,6 +195,18 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
     return endsAt;
   }
 
+  /** A 30-day paid period with `daysUsed` days gone: the clinic is that far into what it has paid for. */
+  async function midCycle(subscriptionId: string, daysUsed: number) {
+    const startsAt = new Date(Date.now() - daysUsed * DAY);
+    await subs().update(
+      { id: subscriptionId },
+      {
+        starts_at: startsAt,
+        ends_at: new Date(startsAt.getTime() + 30 * DAY),
+      },
+    );
+  }
+
   /** One subscription's renewal turn — exactly what the daily job does per row. */
   async function renew(subscriptionId: string) {
     const sub = await subs().findOneOrFail({
@@ -755,9 +767,239 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
 
   // ═════════════════ C. D4 — upgrade / downgrade ═════════════════ //
 
+  describe('C2. prorated upgrade (pay the difference, switch on payment, keep the renewal date)', () => {
+    const upgrade = (clinic: OwnerFixture, planId = planPro.id) =>
+      api.post(clinic.token, '/subscriptions/change-plan', { planId });
+
+    it.each([
+      ['mid-cycle (15 of 30 days left)', 15, '100.00'],
+      ['one day before the period ends (1 of 30 days left)', 29, '6.67'],
+      ['on the first day of the period', 0, '200.00'],
+    ])('%s: invoices %s, never the plan price', async (_label, daysUsed, amount) => {
+      const { clinic, subscriptionId } = await activeClinic(
+        `c2-${daysUsed}`,
+        planBasic,
+      );
+      await midCycle(subscriptionId, daysUsed);
+      const before = await sub(subscriptionId);
+
+      const res = await upgrade(clinic);
+
+      expect(res.body.mode).toBe('checkout');
+      const q = await inv(res.body.invoiceId);
+      expect(q.amount).toBe(amount);
+      expect(q.period_end).toEqual(before.ends_at);
+      await openCheckout(clinic, q.id);
+      await payByWebhook();
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planPro.id);
+      expect(s.starts_at).toEqual(before.starts_at);
+      expect(s.ends_at).toEqual(before.ends_at);
+    });
+
+    it('the read-only quote shows the same amount the invoice is then issued for', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2q', planBasic);
+      await midCycle(subscriptionId, 15);
+
+      const quote = await api.get(
+        clinic.token,
+        `/subscriptions/upgrade-quote?planId=${planPro.id}`,
+      );
+      expect(quote.status).toBe(200);
+      expect(quote.body).toMatchObject({
+        mode: 'prorated',
+        amountMinor: 10000,
+        creditMinor: 4950, // 99.00 * 15/30
+        chargeMinor: 14950, // 299.00 * 15/30
+        nextRenewalPriceMinor: 29900,
+        currency: 'SAR',
+      });
+      expect(await invoicesOf(subscriptionId)).toHaveLength(1); // read-only: nothing issued
+
+      const res = await upgrade(clinic);
+      expect(Number((await inv(res.body.invoiceId)).amount) * 100).toBe(
+        quote.body.amountMinor,
+      );
+    });
+
+    it('a clinic does NOT get the new plan before the payment is confirmed (quote, open checkout, declined card)', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2n', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await upgrade(clinic);
+      expect((await sub(subscriptionId)).plan.id).toBe(planBasic.id);
+      expect((await current(clinic)).subscription.plan.id).toBe(planBasic.id);
+
+      await openCheckout(clinic, res.body.invoiceId);
+      expect((await sub(subscriptionId)).plan.id).toBe(planBasic.id); // checkout open, not paid
+
+      await tap.deliver(e2e.app, tap.decline(tap.lastCharge().id, 'DECLINED'));
+      await settle();
+      expect((await sub(subscriptionId)).plan.id).toBe(planBasic.id);
+    });
+
+    it('PAYMENT FAILURE: the invoice stays OPEN, the subscription is untouched, and a retry can still be paid', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2f', planBasic);
+      await midCycle(subscriptionId, 15);
+      const before = await sub(subscriptionId);
+      const res = await upgrade(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+
+      await tap.deliver(e2e.app, tap.decline(tap.lastCharge().id, 'DECLINED'));
+      await settle();
+
+      const row = await inv(res.body.invoiceId);
+      expect(row.status).toBe(InvoiceStatus.OPEN);
+      expect(row.amount).toBe('100.00');
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planBasic.id);
+      expect(s.ends_at).toEqual(before.ends_at);
+      expect(s.status).toBe(SubscriptionStatus.ACTIVE);
+
+      // the retry is a NEW hosted charge for the SAME invoice (one obligation, one invoice)
+      expect((await openCheckout(clinic, row.id)).status).toBe(200);
+      await payByWebhook();
+      expect((await sub(subscriptionId)).plan.id).toBe(planPro.id);
+      const rows = (await invoicesOf(subscriptionId)).filter(
+        (r) => r.kind === SubscriptionInvoiceKind.UPGRADE,
+      );
+      expect(rows).toHaveLength(1);
+    });
+
+    it('PAYMENT CANCELLATION (abandoned page): nothing changes and the checkout is freed', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2c', planBasic);
+      await midCycle(subscriptionId, 15);
+      const before = await sub(subscriptionId);
+      const res = await upgrade(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      const charge = tap.decline(tap.lastCharge().id, 'ABANDONED');
+
+      const verify = await api.post(clinic.token, '/billing/checkout/verify', {
+        chargeId: charge.id,
+      });
+
+      expect(verify.body.status).toBe('failed');
+      const row = await inv(res.body.invoiceId);
+      expect(row.status).toBe(InvoiceStatus.OPEN);
+      expect(row.checkout_started_at).toBeNull();
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planBasic.id);
+      expect(s.ends_at).toEqual(before.ends_at);
+    });
+
+    it('DUPLICATE WEBHOOK: delivering the same capture twice applies the upgrade once and charges once', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2w', planBasic);
+      await midCycle(subscriptionId, 15);
+      const before = await sub(subscriptionId);
+      const res = await upgrade(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      const charge = tap.capture(tap.lastCharge().id);
+
+      expect((await tap.deliver(e2e.app, charge)).status).toBe(200);
+      await settle();
+      const afterFirst = await sub(subscriptionId);
+      expect((await tap.deliver(e2e.app, charge)).status).toBe(200);
+      await settle();
+
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planPro.id);
+      expect(s.ends_at).toEqual(before.ends_at);
+      expect(s.updated_at).toEqual(afterFirst.updated_at); // the replay wrote nothing
+      const paid = (await invoicesOf(subscriptionId)).filter(
+        (r) => r.status === InvoiceStatus.PAID,
+      );
+      expect(paid).toHaveLength(2); // the first subscription invoice + the ONE upgrade
+    });
+
+    it('DUPLICATE REQUEST: two upgrade requests (even concurrent) leave ONE open invoice and one amount', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2d', planBasic);
+      await midCycle(subscriptionId, 15);
+
+      const [a, b] = await Promise.all([upgrade(clinic), upgrade(clinic)]);
+
+      const ok = [a, b].filter((r) => r.status === 200);
+      expect(ok.length).toBeGreaterThanOrEqual(1);
+      const open = (await invoicesOf(subscriptionId)).filter(
+        (r) =>
+          r.kind === SubscriptionInvoiceKind.UPGRADE &&
+          r.status === InvoiceStatus.OPEN,
+      );
+      expect(open).toHaveLength(1);
+      expect(open[0].amount).toBe('100.00');
+      for (const r of ok) expect(r.body.invoiceId).toBe(open[0].id);
+    });
+
+    it('AFTER the upgrade the clinic keeps its renewal date; once the period ends it renews at the new plan FULL price', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2r', planBasic);
+      await midCycle(subscriptionId, 15);
+      const before = await sub(subscriptionId);
+      const res = await upgrade(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      await payByWebhook();
+      const upgraded = await sub(subscriptionId);
+      expect(upgraded.plan.id).toBe(planPro.id);
+      expect(upgraded.ends_at).toEqual(before.ends_at); // same renewal date as Basic's
+
+      // The period ends (the 02:00 sweep leaves it PAST_DUE) and the renewal runs.
+      const oldEnd = await lapse(subscriptionId);
+      tap.chargeRequests.length = 0;
+      expect(await renew(subscriptionId)).toBe('settled');
+
+      const renewal = (await invoicesOf(subscriptionId)).find(
+        (r) => r.kind === SubscriptionInvoiceKind.RENEWAL,
+      )!;
+      expect(renewal).toMatchObject({
+        status: InvoiceStatus.PAID,
+        target_plan_id: planPro.id,
+        amount: '299.00', // Pro's FULL price, not the difference and not Basic's 99
+      });
+      expect(renewal.period_start).toEqual(oldEnd);
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planPro.id);
+      expect(s.ends_at).toEqual(computeNextPeriodEnd(oldEnd, planPro));
+    });
+
+    it('a quote that no longer holds (the period moved on) is refused at checkout: no charge is opened', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2s', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await upgrade(clinic);
+      // the period renews before the clinic pays
+      await subs().update(
+        { id: subscriptionId },
+        { ends_at: new Date(Date.now() + 40 * DAY) },
+      );
+      tap.chargeRequests.length = 0;
+
+      const checkout = await openCheckout(clinic, res.body.invoiceId);
+
+      expect(checkout.status).toBe(409);
+      expect(tap.chargeRequests).toHaveLength(0);
+      expect((await sub(subscriptionId)).plan.id).toBe(planBasic.id);
+    });
+
+    it('a capture that arrives for a quote that no longer holds is booked but NOT applied (no free Pro time)', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c2t', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await upgrade(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      const charge = tap.capture(tap.lastCharge().id);
+      // the subscription moved to a new period while the clinic was paying
+      const moved = new Date(Date.now() + 40 * DAY);
+      await subs().update({ id: subscriptionId }, { ends_at: moved });
+
+      expect((await tap.deliver(e2e.app, charge)).status).toBe(200);
+      await settle();
+
+      expect((await inv(res.body.invoiceId)).status).toBe(InvoiceStatus.PAID);
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planBasic.id); // not applied
+      expect(s.ends_at).toEqual(moved);
+    });
+  });
+
   describe('C. plan changes (D4)', () => {
-    it('UPGRADE: an UPGRADE invoice is issued and NOTHING changes until it is paid; paying switches the plan with a fresh period', async () => {
+    it('UPGRADE (prorated): the invoice is the price DIFFERENCE for the time left and NOTHING changes until it is paid; paying switches the plan and keeps the renewal date', async () => {
       const { clinic, subscriptionId } = await activeClinic('c1', planBasic);
+      await midCycle(subscriptionId, 15); // 15 of 30 days used
       const before = await sub(subscriptionId);
 
       const res = await api.post(clinic.token, '/subscriptions/change-plan', {
@@ -771,8 +1013,10 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
         status: InvoiceStatus.OPEN,
         kind: SubscriptionInvoiceKind.UPGRADE,
         target_plan_id: planPro.id,
-        amount: '299.00',
+        // (299 - 99) * 15/30 = 100.00 — never the 299.00 plan price
+        amount: '100.00',
       });
+      expect(upgradeInvoice.period_end).toEqual(before.ends_at); // it bills up to the UNCHANGED renewal date
       // nothing switched, nothing charged
       let s = await sub(subscriptionId);
       expect(s.plan.id).toBe(planBasic.id);
@@ -786,17 +1030,19 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
       expect(again.body.invoiceId).toBe(upgradeInvoice.id);
 
       await openCheckout(clinic, upgradeInvoice.id);
-      const paidAt = Date.now();
+      // Tap is asked for the difference, in minor units
+      expect(tap.chargeRequests.at(-1)).toMatchObject({ amount: 100 });
       await payByWebhook();
 
       s = await sub(subscriptionId);
       expect(s.plan.id).toBe(planPro.id);
       expect(s.status).toBe(SubscriptionStatus.ACTIVE);
-      expect(s.starts_at.getTime()).toBeGreaterThanOrEqual(paidAt - 1_000); // a FRESH period from the payment
-      expect(s.ends_at).toEqual(computeNextPeriodEnd(s.starts_at, planPro));
+      // the period did NOT restart: same start, same renewal date
+      expect(s.starts_at).toEqual(before.starts_at);
+      expect(s.ends_at).toEqual(before.ends_at);
       const paid = await inv(upgradeInvoice.id);
       expect(paid.status).toBe(InvoiceStatus.PAID);
-      expect(paid.period_start).toEqual(s.starts_at);
+      expect(paid.period_end).toEqual(before.ends_at);
     });
 
     it('trial → paid: a TRIAL clinic pays an UPGRADE invoice and becomes ACTIVE on the paid plan', async () => {

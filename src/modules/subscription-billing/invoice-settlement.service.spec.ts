@@ -754,7 +754,7 @@ describe('InvoiceSettlementService', () => {
     });
   });
 
-  describe('UPGRADE — the plan switches ONLY on payment, with a fresh period (no proration)', () => {
+  describe('UPGRADE (fresh period) — the plan switches ONLY on payment, a full period from the payment (trial / lapsed / free / other cycle)', () => {
     it('switches to the plan paid for, ACTIVE, a fresh period from the payment, and clears a scheduled downgrade', async () => {
       const inv = invoice({
         kind: SubscriptionInvoiceKind.UPGRADE,
@@ -842,6 +842,227 @@ describe('InvoiceSettlementService', () => {
         expect(sub.status).toBe(status);
       },
     );
+  });
+
+  describe('UPGRADE (prorated, mid-period) — the plan switches on payment, the period and renewal date do NOT move', () => {
+    // Pinned clock: the subscription's period is Oct 1 -> Nov 1 2026 and the quote is for Oct 16 -> Nov 1.
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: new Date('2026-10-16T12:00:00.000Z'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    const RENEWS = new Date('2026-11-01T00:00:00.000Z');
+    const prorated = (over: Record<string, unknown> = {}) =>
+      invoice({
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'plan-b',
+        amount: '100.00', // the difference for half a period: (300 - 100) / 2
+        period_start: new Date('2026-10-16T00:00:00.000Z'),
+        period_end: RENEWS,
+        ...over,
+      });
+    const running = (over: Record<string, unknown> = {}) =>
+      subscription({
+        status: SubscriptionStatus.ACTIVE,
+        plan: PLAN_A,
+        starts_at: new Date('2026-10-01T00:00:00.000Z'),
+        ends_at: RENEWS,
+        grace_started_at: null,
+        ...over,
+      });
+
+    it('switches the plan, keeps starts_at / ends_at and the invoice period, clears a scheduled downgrade', async () => {
+      const inv = prorated();
+      const sub = running({ pending_plan: PLAN_A });
+      const startsAt = sub.starts_at;
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValueOnce(PLAN_B);
+
+      const res = await service.settleInvoicePaid('inv-1', evidence());
+
+      expect(res.outcome).toBe('settled');
+      expect(sub.plan).toBe(PLAN_B);
+      expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(sub.pending_plan).toBeNull();
+      // the original renewal date is untouched
+      expect(sub.ends_at).toBe(RENEWS);
+      expect(sub.starts_at).toBe(startsAt);
+      expect(inv.period_start).toEqual(new Date('2026-10-16T00:00:00.000Z'));
+      expect(inv.period_end).toBe(RENEWS);
+      expect(inv.status).toBe(InvoiceStatus.PAID);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(1);
+      expect(access.invalidate).toHaveBeenCalledWith(TENANT);
+    });
+
+    it('a duplicate webhook for the same charge changes nothing the second time', async () => {
+      const inv = prorated();
+      const sub = running();
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_B);
+
+      const first = await service.settleInvoicePaid('inv-1', evidence());
+      const second = await service.settleInvoicePaid('inv-1', evidence());
+
+      expect(first.outcome).toBe('settled');
+      expect(second.outcome).toBe('already_paid');
+      expect(sub.ends_at).toBe(RENEWS);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(1);
+      expect(exceptions.raiseQuietly).not.toHaveBeenCalled();
+    });
+
+    it('a second charge captured for the same paid invoice is flagged, never applied again', async () => {
+      const inv = prorated();
+      arrange(inv, running());
+      planRepo.findOne.mockResolvedValue(PLAN_B);
+      await service.settleInvoicePaid('inv-1', evidence());
+
+      const res = await service.settleInvoicePaid(
+        'inv-1',
+        evidence({ reference: 'chg_2', webhookEventId: 'tap:chg_2:CAPTURED' }),
+      );
+
+      expect(res.outcome).toBe('already_paid');
+      expect(exceptions.raiseQuietly).toHaveBeenCalledTimes(1);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(1);
+    });
+
+    it('a capture for the FULL new price (not the difference) is rejected: nothing booked, nothing applied', async () => {
+      const inv = prorated();
+      const sub = running();
+      arrange(inv, sub);
+      const res = await service.settleInvoicePaid(
+        'inv-1',
+        evidence({ capturedMinorUnits: 30000 }),
+      );
+      expect(res.outcome).toBe('rejected');
+      expect(res.reason).toBe('amount_mismatch');
+      expect(inv.status).toBe(InvoiceStatus.OPEN);
+      expect(sub.plan).toBe(PLAN_A);
+    });
+
+    it.each([
+      [
+        'the subscription renewed since the quote (ends_at moved)',
+        { starts_at: RENEWS, ends_at: new Date('2026-12-01T00:00:00.000Z') },
+      ],
+      ['the subscription went PAST_DUE', { status: SubscriptionStatus.PAST_DUE }],
+      [
+        'the period ended before the payment landed',
+        { ends_at: new Date('2026-10-16T06:00:00.000Z') },
+      ],
+    ])(
+      'is booked but NOT applied when %s (no free Silver time on an unpriced period)',
+      async (_l, change) => {
+        const inv = prorated();
+        const sub = running(change);
+        const before = { plan: sub.plan, ends: sub.ends_at, starts: sub.starts_at };
+        arrange(inv, sub);
+        planRepo.findOne.mockResolvedValue(PLAN_B);
+
+        const res = await service.settleInvoicePaid('inv-1', evidence());
+
+        expect(res.outcome).toBe('settled_unapplied');
+        expect(res.reason).toBe('upgrade_period_stale');
+        expect(inv.status).toBe(InvoiceStatus.PAID);
+        expect(sub.plan).toBe(before.plan);
+        expect(sub.ends_at).toBe(before.ends);
+        expect(sub.starts_at).toBe(before.starts);
+        expect((inv as { held_at?: Date | null }).held_at ?? null).toBeNull(); // a refund case, not a held one
+        expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(0);
+        // flagged for an operator to refund
+        expect(exceptions.raiseQuietly).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('is HELD (not applied) while usage exceeds the new plan, and the period is still untouched', async () => {
+      planFit.exceeded.mockResolvedValue([{ resource: 'branches' }]);
+      const inv = prorated() as ReturnType<typeof invoice> & {
+        held_at?: Date | null;
+      };
+      const sub = running();
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_B);
+
+      const res = await service.settleInvoicePaid('inv-1', evidence());
+
+      expect(res.outcome).toBe('settled_unapplied');
+      expect(inv.held_at).toBeInstanceOf(Date);
+      expect(sub.plan).toBe(PLAN_A);
+      expect(sub.ends_at).toBe(RENEWS);
+    });
+
+    it('a held prorated payment applies later while its period still runs, keeping the renewal date', async () => {
+      const inv = {
+        ...prorated({ status: InvoiceStatus.PAID }),
+        held_at: new Date('2026-10-16T01:00:00.000Z'),
+      } as ReturnType<typeof invoice> & { held_at: Date | null };
+      const sub = running();
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_B);
+
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe(
+        'applied',
+      );
+      expect(sub.plan).toBe(PLAN_B);
+      expect(sub.ends_at).toBe(RENEWS);
+      expect(inv.held_at).toBeNull();
+    });
+
+    it('a held prorated payment whose period has moved on releases the hold (it must not block the clinic forever) and is never applied', async () => {
+      const inv = {
+        ...prorated({ status: InvoiceStatus.PAID }),
+        held_at: new Date('2026-10-16T01:00:00.000Z'),
+      } as ReturnType<typeof invoice> & { held_at: Date | null };
+      const sub = running({
+        starts_at: RENEWS,
+        ends_at: new Date('2026-12-01T00:00:00.000Z'),
+      });
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_B);
+
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe(
+        'not_held',
+      );
+      expect(inv.held_at).toBeNull();
+      expect(sub.plan).toBe(PLAN_A);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(0);
+    });
+
+    it('a quote that bills a FULL cycle (trial / lapsed / free / other cycle) still starts a fresh period from the payment', async () => {
+      const sub = running({ status: SubscriptionStatus.PAST_DUE });
+      const inv = invoice({
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'plan-b',
+        amount: '300.00',
+        period_start: new Date('2026-10-16T00:00:00.000Z'),
+        period_end: new Date('2026-11-16T00:00:00.000Z'),
+      });
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_B);
+
+      const res = await service.settleInvoicePaid(
+        'inv-1',
+        evidence({ capturedMinorUnits: 30000 }),
+      );
+
+      expect(res.outcome).toBe('settled');
+      expect(sub.plan).toBe(PLAN_B);
+      expect(sub.starts_at.getTime()).toBe(Date.now());
+      expect(sub.ends_at).toEqual(
+        computeNextPeriodEnd(sub.starts_at, PLAN_B as never),
+      );
+    });
   });
 
   describe('RENEWAL — the next period, plan = what the invoice billed', () => {

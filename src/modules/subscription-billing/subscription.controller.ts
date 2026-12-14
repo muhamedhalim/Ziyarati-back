@@ -440,6 +440,33 @@ have no active price in the platform's currency: they are shown, not billed.
   }
 
   @ApiOperation({
+    summary: 'What does upgrading to a plan cost right now?',
+    description: `
+**Protected — requires \`subscription.read\`.**
+
+Read-only preview of a plan change. For an upgrade of a paid, ACTIVE plan in the
+middle of its period, \`mode\` is \`prorated\`: the clinic pays only the price
+difference for the time left, the plan switches when the payment is confirmed, and
+the renewal date (\`renewsAt\`) is kept — the next renewal bills the new plan's
+full price. \`full\` = the new plan's full price for a fresh period (trial,
+lapsed, free plan, different billing cycle). \`none\` = not an upgrade.
+
+The amount is the one \`POST /subscriptions/change-plan\` invoices (the same
+computation, to the cent, at the moment the invoice is issued).
+
+**Tenant scoping:** Always the caller's own subscription.`,
+  })
+  @ApiOkResponse({ description: 'The quote.' })
+  @Get('upgrade-quote')
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
+  getUpgradeQuote(@Query() query: ActivationQuoteQueryDto) {
+    return this.subscriptions.getUpgradeQuote(
+      this.ctx.requireTenantId(),
+      query.planId,
+    );
+  }
+
+  @ApiOperation({
     summary: "Does the clinic's current usage fit a plan?",
     description: `
 **Protected — requires \`subscription.read\`.**
@@ -675,11 +702,16 @@ the locked ones.
 **Protected — requires \`subscription.manage\`.**
 
 Moves the current subscription to a different active plan. Direction is
-implied by price; nothing is prorated. The response carries \`mode\`:
+implied by price. The response carries \`mode\`:
 
-- \`checkout\` — an **upgrade** (or trial → paid). An invoice for the full new
-  price was issued (\`invoiceId\`); the plan switches, with a fresh period
-  from the payment, ONLY when it is paid. Nothing changes before that.
+- \`checkout\` — an **upgrade** (or trial → paid). An invoice was issued
+  (\`invoiceId\`); the plan switches ONLY when it is paid. Nothing changes
+  before that. In the middle of a paid, ACTIVE period (same billing cycle) the
+  invoice is PRORATED: only the price difference for the time left, and the
+  period is kept — the renewal date does not move, so the next renewal bills the
+  new plan's full price. Otherwise (trial, lapsed, free plan, different cycle)
+  it is the full new price for a fresh period from the payment. \`GET
+  /subscriptions/upgrade-quote\` previews the amount.
 - \`scheduled\` — a **downgrade**. No charge now; it takes effect at the next
   renewal (\`effectiveAt\`), which is billed at the lower price. Re-selecting
   the current plan withdraws it (\`mode: 'cleared'\`).

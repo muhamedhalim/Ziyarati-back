@@ -39,6 +39,11 @@ import {
   type LedgerMetric,
 } from './tenant-entitlement-ledger.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
+import {
+  UPGRADE_QUOTE_STALE_REASON,
+  isProratedUpgradeInvoice,
+  proratedQuoteIsCurrent,
+} from './upgrade-proration';
 import type { SavedPaymentMethodInfo } from './payment/payment-provider.interface';
 
 /** Statuses an invoice can still be paid from — the same set `payInvoice` may claim. */
@@ -120,7 +125,8 @@ export type ApplyHeldOutcome =
  *
  * What settling does, by what the invoice BUYS (`invoice.kind`):
  *   INITIAL / REACTIVATION  PENDING_PAYMENT (or a lapsed one) -> ACTIVE, period counted from the payment
- *   UPGRADE                 plan switches to the one paid for, ACTIVE, fresh period from the payment
+ *   UPGRADE (prorated)      mid-period, ACTIVE -> plan switches to the one paid for, period UNCHANGED (renewal date kept)
+ *   UPGRADE (otherwise)     plan switches to the one paid for, ACTIVE, fresh period from the payment
  *   RENEWAL                 the next period, plan = what the invoice billed, scheduled downgrade applied
  *   NULL (legacy)           only marks the invoice PAID, as it always did
  *
@@ -236,6 +242,17 @@ export class InvoiceSettlementService {
       const lifecycle = await this.applyLifecycle(manager, inv, new Date());
       if (lifecycle.unappliedReason === PLAN_FIT_HELD_REASON) {
         return { outcome: 'misfit' as const };
+      }
+      if (lifecycle.unappliedReason === UPGRADE_QUOTE_STALE_REASON) {
+        // The period this prorated payment was priced for is over: it can never
+        // be applied. Release the hold (it would block the clinic's plan changes
+        // for good) and leave the money for a refund, flagged for an operator.
+        inv.held_at = null;
+        await repo.save(inv);
+        this.logger.error(
+          `ALERT: held prorated upgrade ${inv.id} (tenant ${inv.tenant_id}) is stale — its period moved on; refund it`,
+        );
+        return { outcome: 'not_held' as const };
       }
       if (lifecycle.unappliedReason || !lifecycle.applied) {
         return { outcome: 'not_held' as const };
@@ -548,10 +565,21 @@ export class InvoiceSettlementService {
         if (!paymentApplies(inv.kind, status)) {
           return unapplied(`subscription_${status.toLowerCase()}`);
         }
+        const prorated = isProratedUpgradeInvoice(inv, plan);
+        // A prorated quote was priced against ONE period. If the subscription has
+        // moved on (renewed, lapsed, re-planned) the amount no longer means
+        // anything: the money is booked and flagged, never applied for free time.
+        if (prorated && !proratedQuoteIsCurrent(inv, sub, paidAt)) {
+          return unapplied(UPGRADE_QUOTE_STALE_REASON);
+        }
         if (!(await this.fitsUnderLock(manager, inv, plan))) {
           return unapplied(PLAN_FIT_HELD_REASON);
         }
-        this.startFreshPeriod(sub, plan, paidAt, inv);
+        if (prorated) {
+          this.switchPlanKeepingPeriod(sub, plan);
+        } else {
+          this.startFreshPeriod(sub, plan, paidAt, inv);
+        }
         break;
       }
       case SubscriptionInvoiceKind.RENEWAL: {
@@ -681,7 +709,23 @@ export class InvoiceSettlementService {
     }
   }
 
-  /** A fresh, full period counted from the payment (no proration — decision D4). */
+  /**
+   * A prorated upgrade: the plan switches NOW, the period stays. `starts_at` and
+   * `ends_at` are not touched (the renewal date is preserved), and the invoice
+   * keeps the `[quote time, ends_at)` window it was issued for. The next renewal
+   * bills `sub.plan` — the new plan — at its full price from that date.
+   */
+  private switchPlanKeepingPeriod(
+    sub: Subscription,
+    plan: SubscriptionPlan,
+  ): void {
+    sub.plan = plan;
+    sub.status = SubscriptionStatus.ACTIVE;
+    // Any scheduled downgrade is moot once the clinic has just paid for a plan.
+    sub.pending_plan = null;
+  }
+
+  /** A fresh, full period counted from the payment (trial/lapsed/free -> paid, or an upgrade that cannot be prorated). */
   private startFreshPeriod(
     sub: Subscription,
     plan: SubscriptionPlan,

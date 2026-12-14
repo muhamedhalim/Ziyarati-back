@@ -33,6 +33,7 @@ import {
 import { PaymentMethodService } from './payment-method.service';
 import { chargeClaimBlocks, chargeClaimFree } from './charge-claim';
 import { PlanFitService } from './plan-fit.service';
+import { assertProratedQuoteCurrent } from './upgrade-proration';
 import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** Optional fields a caller sets when it issues an invoice (all NULL on a legacy invoice). */
@@ -446,8 +447,10 @@ export class BillingService {
     }
 
     // The activation gate (renewals pass: they bill the plan already in force).
-    // Refused the same way: claim handed back, nothing sent to the provider.
+    // Refused the same way: claim handed back, nothing sent to the provider. A
+    // prorated upgrade quote that has moved on is refused here too.
     try {
+      await assertProratedQuoteCurrent(this.subscriptions.manager, invoice, sub);
       await this.planFit.assertInvoiceActivatable(tenantId, invoice);
     } catch (err) {
       await this.invoices.update({ id }, { charge_started_at: null });

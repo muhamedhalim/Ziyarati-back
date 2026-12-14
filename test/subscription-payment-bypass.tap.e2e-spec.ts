@@ -529,7 +529,8 @@ describe('Payment bypass — no paid subscription without a confirmed payment (r
         .getRepository(Subscription)
         .findOneOrFail({ where: { id: a.subscriptionId }, relations: { plan: true } });
       expect(s.plan.id).toBe(planLite.id);
-      expect(Number((await inv(r.body.invoiceId)).amount)).toBe(299);
+      // the clinic has just paid Lite (49): the upgrade is the DIFFERENCE for the (whole) period left
+      expect(Number((await inv(r.body.invoiceId)).amount)).toBe(250);
     });
 
     it('F3. pay-by-saved-card on a first invoice with no card, and on another clinic\'s invoice, never activates', async () => {
