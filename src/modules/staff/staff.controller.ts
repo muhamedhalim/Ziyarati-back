@@ -1146,7 +1146,8 @@ qualification business-rule hook (extend for licence/skill checks).
     schema: S_ERROR,
   })
   @ApiUnprocessableEntityResponse({
-    description: 'A service is inactive, missing, or from another clinic.',
+    description:
+      "A service is inactive, missing, from another clinic, or outside a medical provider's classifications (`PROVIDER_NOT_COMPATIBLE`, reason `CLASSIFICATION_MISMATCH`).",
     schema: S_ERROR,
   })
   @Put(':id/services')

@@ -57,7 +57,10 @@ import {
   type StaffClassification,
   touchesMedicalProfile,
 } from './staff-medical-profile';
-import { findProviderIds } from './provider-eligibility';
+import {
+  classificationUncoveredServiceIds,
+  findProviderIds,
+} from './provider-eligibility';
 import { containsPattern } from '../../common/utils/like.util';
 
 import {
@@ -1718,7 +1721,7 @@ export class StaffService {
     staffId: string,
     dto: AssignServicesDto,
   ): Promise<StaffProfile> {
-    await this.findOne(tenantId, staffId); // tenant ownership
+    const profile = await this.findOne(tenantId, staffId); // tenant ownership
 
     await this.dataSource.transaction(async (manager) => {
       if (dto.serviceIds.length) {
@@ -1753,6 +1756,31 @@ export class StaffService {
               serviceIds: blocked,
             },
           });
+        }
+
+        // A medical provider is booked for a service only when their
+        // classifications cover it AND (once any is ticked) it is ticked. A
+        // tick outside the classifications would be stored but never offered,
+        // and it would hide every service the classifications DO cover, so the
+        // provider silently drops out of the booking picker. Refused here so
+        // what is saved is always what booking honours.
+        if (profile.is_medical_provider) {
+          const uncovered = await classificationUncoveredServiceIds(
+            manager,
+            tenantId,
+            staffId,
+            dto.serviceIds,
+          );
+          if (uncovered.length) {
+            throw new AppError(ErrorCode.PROVIDER_NOT_COMPATIBLE, {
+              message:
+                "One or more services are outside this provider's classifications, so they could never be booked with them",
+              publicContext: {
+                reason: 'CLASSIFICATION_MISMATCH',
+                serviceIds: uncovered,
+              },
+            });
+          }
         }
       }
 

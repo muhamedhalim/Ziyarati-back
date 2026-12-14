@@ -94,6 +94,31 @@ export async function compatibleServiceIds(
   return rows.map((r) => r.id);
 }
 
+/**
+ * The subset of `serviceIds` a MEDICAL provider's classifications do not cover
+ * (`classificationCoversSql`, the booking rule's first half). Such a service can
+ * be ticked but never booked: the picker and the booking write refuse it with
+ * `CLASSIFICATION_MISMATCH`. Empty for a non-medical provider, who is not
+ * classified.
+ */
+export async function classificationUncoveredServiceIds(
+  manager: EntityManager,
+  tenantId: string,
+  staffId: string,
+  serviceIds: readonly string[],
+): Promise<string[]> {
+  if (!serviceIds.length) return [];
+  const rows: { id: string }[] = await manager.query(
+    `SELECT pe_t.id
+       FROM staff_profiles sp
+       CROSS JOIN unnest($3::uuid[]) AS pe_t(id)
+      WHERE sp.id = $1 AND sp."tenantId" = $2 AND sp.is_medical_provider = true
+        AND NOT ${classificationCoversSql('sp', 'ARRAY[pe_t.id]')}`,
+    [staffId, tenantId, [...serviceIds]],
+  );
+  return rows.map((r) => r.id);
+}
+
 /** Ids of the clinic's bookable providers, narrowed to the services / classification asked for. */
 export async function findProviderIds(
   manager: EntityManager,
