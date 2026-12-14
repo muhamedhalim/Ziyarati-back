@@ -133,7 +133,7 @@ Every environment is the same architecture at a different size. The architecture
 
 | Component | Constraint | Pinned / tested |
 |---|---|---|
-| Terraform | `required_version = ">= 1.10.0"` (needed for the native S3 lockfile) | CI: **1.16.4** (`TF_VERSION` in `terraform.yml`) |
+| Terraform | `required_version = "~> 1.16.4"` in every root (1.16.x only, so a newer local binary cannot upgrade the state format; >= 1.10 is needed for the native S3 lockfile) | CI: **1.16.5** (`TF_VERSION` in `terraform.yml`), same as the operator laptop |
 | `hashicorp/aws` | `~> 6.0` | Exact version recorded in each root's committed `.terraform.lock.hcl` |
 | `hashicorp/random` | `~> 3.6` | Lock file |
 | Trivy (IaC scan in CI) | n/a | `aquasec/trivy:0.57.1` |
@@ -357,6 +357,13 @@ terraform plan -out tfplan
 - With a **read-only** role (like CI), add `-lock=false`, because taking the lock writes a lock object to the state bucket.
 - `terraform plan -detailed-exitcode` returns `2` when there are changes. The nightly drift check uses this.
 - Review every `destroy` or `replace` action in the plan. RDS, Valkey, KMS and S3 replacements mean data loss or downtime.
+- Run the destructive-change guard on the saved plan (specs/023 P0-2). It exits 1 on any delete/replace of a protected resource type, or on an update that weakens a safeguard (deletion protection off, backup retention 0, `force_destroy` on), and lists high-impact in-place changes (`multi_az`, instance class, NAT routes) for review. It never prints sensitive values:
+  ```bash
+  terraform show -json tfplan | node ../../../scripts/tf-plan-guard.cjs -               # from environments/<env>
+  terraform show -json tfplan | node ../../../scripts/tf-plan-guard.cjs - --allow "<exact address>"   # reviewed exception only
+  ```
+  Offline test: `node --test infra/scripts/tests/tf-plan-guard.test.cjs`.
+- **Resilience switches built off (specs/023 P1, each needs the owner's go before `true`):** `nat_route_mode` (`spread` | `first`, with `nat_gateway_count`: add NATs with `first`, update partner allow-lists, then `spread`); `enable_ecs_deployment_alarms` (API deployment rolls back on the 5xx-rate or unhealthy-target alarm; rehearse on staging first); `enable_restore_validation` (data checks on the monthly restore test; needs `enable_backup_restore_testing`; Lambda test: `node --test infra/terraform/modules/backup/restore-validator/index.test.mjs`). Terraform `prevent_destroy` cannot do this job: `lifecycle` accepts literals only, and the modules are shared with staging, whose power script destroys resources on purpose.
 
 ### 9.4 Apply 🔴 (changes infrastructure)
 
@@ -573,7 +580,7 @@ Valkey holds only queues, sessions and rate-limit counters, so after a start eve
 | AWS identity in the shared account | Allowed to manage the staging stack: RDS, ECS, ELB, EC2/NAT, ElastiCache, WAF, Route 53, SSM parameter `/ziyaratech/staging/*`, the staging state bucket and key, ECR push to `ziyaratech-staging/backend`, Secrets Manager `zt/staging/*`. **Today that is the MFA operator role** (see `bootstrap`); a least-privilege staging role is still to be built. |
 | Region approval | `eu-central-1` is in `approved_regions` of `environments/staging/terraform.tfvars` (approved 2026-11-10) |
 | AWS CLI v2 | Configured with a profile that can assume the operator role with MFA (`../scripts/operator-session.sh`) |
-| Terraform | `>= 1.10` (CI uses **1.16.4**); providers `hashicorp/aws ~> 6.0`, `hashicorp/random ~> 3.6`, locked by `environments/staging/.terraform.lock.hcl` |
+| Terraform | `~> 1.16.4` in the roots (CI uses **1.16.5**); providers `hashicorp/aws ~> 6.0`, `hashicorp/random ~> 3.6`, locked by `environments/staging/.terraform.lock.hcl` |
 | bash, `jq`, `curl` | Required by `staging-power.sh` and `ecs-deploy.sh`. On Windows use Git Bash and set `MSYS2_ARG_CONV_EXCL="/ziyaratech"` so the SSM parameter path is not rewritten. |
 | Docker | To build and push the backend image |
 | Node.js 24.22.1 | Only to build or test locally (`.nvmrc` in both repositories) |

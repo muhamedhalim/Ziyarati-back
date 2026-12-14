@@ -14,6 +14,10 @@
  *        // contract-phase: <ticket or reason>
  *      (DROP TABLE/COLUMN/CONSTRAINT/INDEX-of-live-table, RENAME, ALTER COLUMN ... TYPE, SET NOT NULL,
  *       TRUNCATE, DELETE FROM / UPDATE without WHERE is not detectable and is out of scope)
+ *   1b. (infra readiness P1-5, 2026-12-14) contains a LOCK-HOLDING statement in `up()` on a table it did not
+ *      create, without `// lock-ok: <reason>`: CREATE INDEX without CONCURRENTLY, FOREIGN KEY / CHECK without
+ *      NOT VALID, DELETE / UPDATE without WHERE. The runner bounds the lock WAIT (5 s lock_timeout, see
+ *      config/run-migrations-with-lock.ts); this bounds what happens once the lock is HELD.
  *   2. is a NEW file whose timestamp is not newer than the newest migration already on the base (it would
  *      sort before migrations production has applied; the review of 1730058000000 is the live example).
  *
@@ -38,6 +42,41 @@ const DESTRUCTIVE = [
 ];
 const OPT_IN = /\/\/[ \t]*contract-phase:[ \t]*\S+/;
 
+// Infra readiness P1-5 (specs/023 §13): statements that are additive but hold a table lock for a scan or a
+// rewrite, so a busy table stalls the API while they run (each migration is one transaction). Not judged on
+// a table the same migration creates (it is empty). Opt-in for a reviewed case, e.g. a table known to hold
+// a few hundred rows:   // lock-ok: <reason>
+const LOCK_OPT_IN = /\/\/[ \t]*lock-ok:[ \t]*\S+/;
+const IDENT = String.raw`(?:"?\w+"?\.)?"?(\w+)"?`;
+// The rest of ONE statement: identifiers ("x") and literals ('x') occur inside it; it ends at a backtick (end
+// of the template string), a semicolon, or a quote that closes the query argument.
+const STMT_REST = String.raw`[^;\x60]*?(?=[;\x60]|'\s*[),]|$)`;
+
+function lockProblems(code) {
+  const sql = code.replace(/\s+/g, ' ');
+  const created = new Set(
+    [...sql.matchAll(new RegExp(String.raw`\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?${IDENT}`, 'gi'))].map((m) => m[1].toLowerCase()),
+  );
+  const hits = [];
+  const idx = new RegExp(String.raw`\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:"?\w+"?\s+)?ON\s+(?:ONLY\s+)?${IDENT}`, 'gi');
+  for (const m of sql.matchAll(idx)) {
+    if (!m[1] && !created.has(m[2].toLowerCase())) hits.push(`CREATE INDEX on existing table ${m[2]} without CONCURRENTLY (blocks writes; use CONCURRENTLY with transaction = false)`);
+  }
+  const con = new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${IDENT}\s+ADD\s+CONSTRAINT\s+"?\w+"?\s+(FOREIGN\s+KEY|CHECK)\b(${STMT_REST})`, 'gi');
+  for (const m of sql.matchAll(con)) {
+    if (!created.has(m[1].toLowerCase()) && !/\bNOT\s+VALID\b/i.test(m[3])) {
+      hits.push(`${m[2].toUpperCase()} constraint on existing table ${m[1]} without NOT VALID (validating scan under lock; add NOT VALID, VALIDATE in a later statement)`);
+    }
+  }
+  for (const m of sql.matchAll(new RegExp(String.raw`\bDELETE\s+FROM\s+${IDENT}(${STMT_REST})`, 'gi'))) {
+    if (!/\bWHERE\b/i.test(m[2])) hits.push(`DELETE FROM ${m[1]} without WHERE (whole table in one transaction; batch it in a job)`);
+  }
+  for (const m of sql.matchAll(new RegExp(String.raw`\bUPDATE\s+${IDENT}\s+SET\b(${STMT_REST})`, 'gi'))) {
+    if (!/\bWHERE\b/i.test(m[2])) hits.push(`UPDATE ${m[1]} without WHERE (whole-table rewrite in one transaction; batch it in a job)`);
+  }
+  return hits;
+}
+
 /** The text of `up()` only: `down()` is allowed to be destructive (it reverses the expand). */
 function upBody(source) {
   const up = source.search(/\basync\s+up\s*\(/);
@@ -59,6 +98,12 @@ function analyze(source) {
     problems.push(
       `destructive statement(s) in up(): ${hits.join(', ')}. Ship the expand step now and the contract step in a later release, ` +
         `or annotate with "// contract-phase: <ticket/reason>" once the previous image no longer needs the old shape.`,
+    );
+  }
+  const locks = lockProblems(code);
+  if (locks.length > 0 && !LOCK_OPT_IN.test(source)) {
+    problems.push(
+      `lock-holding statement(s) in up(): ${locks.join('; ')}. Or, for a table known to be small, annotate with "// lock-ok: <reason>".`,
     );
   }
   return problems;
@@ -97,6 +142,20 @@ function selfTest() {
     analyze('// contract-phase:\n' + migration('await q.query(`ALTER TABLE a DROP COLUMN b`)')).length === 1,
   );
   t('a comment that merely mentions DROP COLUMN is ignored', analyze(migration('// previously did DROP COLUMN b\n await q.query(`SELECT 1`)')).length === 0);
+  // P1-5 lock rules
+  t('plain CREATE INDEX on an existing table fails', analyze(migration('await q.query(`CREATE INDEX "IDX_a" ON "users" ("a")`)')).length === 1);
+  t('CREATE INDEX CONCURRENTLY passes', analyze(migration('await q.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_a" ON "users" ("a")`)')).length === 0);
+  t(
+    'a new table may get plain indexes and validated FKs',
+    analyze(migration('await q.query(`CREATE TABLE "jobs" ("id" uuid, "c" uuid)`); await q.query(`CREATE INDEX "IDX_j" ON "jobs" ("c")`); await q.query(`ALTER TABLE "jobs" ADD CONSTRAINT "FK_j" FOREIGN KEY ("c") REFERENCES "clinics"("id")`)')).length === 0,
+  );
+  t('FK on an existing table without NOT VALID fails', analyze(migration('await q.query(`ALTER TABLE "orders" ADD CONSTRAINT "FK_o" FOREIGN KEY ("c") REFERENCES "clinics"("id")`)')).length === 1);
+  t('FK with NOT VALID passes (quoted identifiers inside the statement)', analyze(migration('await q.query(`ALTER TABLE "orders" ADD CONSTRAINT "FK_o" FOREIGN KEY ("c") REFERENCES "clinics"("id") NOT VALID`)')).length === 0);
+  t('UPDATE without WHERE fails', analyze(migration('await q.query(`UPDATE "users" SET "flag" = true`)')).length === 1);
+  t('UPDATE with WHERE passes', analyze(migration('await q.query(`UPDATE "orders" SET "status" = \'x\' WHERE "id" = $1`, [id])')).length === 0);
+  t('DELETE without WHERE fails', analyze(migration('await q.query(`DELETE FROM "sessions"`)')).length === 1);
+  t('lock-ok with a reason passes', analyze('// lock-ok: whatsapp_accounts holds one row per clinic\n' + migration('await q.query(`UPDATE "whatsapp_accounts" SET "x" = now()`)')).length === 0);
+  t('lock-ok does not waive a destructive statement', analyze('// lock-ok: small\n' + migration('await q.query(`ALTER TABLE a DROP COLUMN b`)')).length === 1);
   t('timestamp parsing', timestampOf('src/migrations/1730160100000-Foo.ts') === 1730160100000 && timestampOf('x/readme.md') === null);
   if (failed > 0) {
     console.error(`${failed} self-test case(s) failed`);

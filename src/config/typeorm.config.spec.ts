@@ -70,6 +70,57 @@ describe('typeOrmFactory', () => {
     expect(extra.max).toBe(15); // unchanged existing default
   });
 
+  // P0-3 (infrastructure readiness review 2026-12-14): statement_timeout is enforced by the
+  // SERVER, so it cannot fire when the server is gone (RDS host / AZ loss, a failover that
+  // never resets the socket). These client-side bounds stop a request from hanging on a dead
+  // TCP connection.
+  describe('client-side bounds for a database that has gone away (P0-3)', () => {
+    const extraOf = async (
+      env: Record<string, unknown>,
+      role: 'api' | 'worker' = 'api',
+    ): Promise<Record<string, unknown>> =>
+      (
+        (await typeOrmFactory(
+          createMockConfigService({ ...baseEnv, ...env }) as any,
+          role,
+        )) as { extra: Record<string, unknown> }
+      ).extra;
+
+    it('turns TCP keepalive on with a 10 s idle delay by default', async () => {
+      const extra = await extraOf({});
+      expect(extra.keepAlive).toBe(true);
+      expect(extra.keepAliveInitialDelayMillis).toBe(10_000);
+    });
+
+    it('sets query_timeout 5 s above the role statement_timeout, so the server-side cancel fires first', async () => {
+      const api = await extraOf({}, 'api');
+      const worker = await extraOf({}, 'worker');
+      expect(api.statement_timeout).toBe(30_000);
+      expect(api.query_timeout).toBe(35_000);
+      expect(worker.statement_timeout).toBe(120_000);
+      expect(worker.query_timeout).toBe(125_000);
+    });
+
+    it('follows an overridden statement_timeout, and is off when statement_timeout is off (0)', async () => {
+      expect((await extraOf({ API_DB_STATEMENT_TIMEOUT: 20_000 })).query_timeout).toBe(25_000);
+      expect((await extraOf({ DB_STATEMENT_TIMEOUT: 0 })).query_timeout).toBe(0);
+    });
+
+    it('honours explicit query timeout overrides, role-specific first', async () => {
+      expect((await extraOf({ DB_QUERY_TIMEOUT: 40_000 })).query_timeout).toBe(40_000);
+      expect(
+        (await extraOf({ DB_QUERY_TIMEOUT: 40_000, WORKER_DB_QUERY_TIMEOUT: 200_000 }, 'worker'))
+          .query_timeout,
+      ).toBe(200_000);
+    });
+
+    it('accepts the keepalive delay as an environment string and ignores an unusable value', async () => {
+      expect((await extraOf({ DB_KEEPALIVE_INITIAL_DELAY: '5000' })).keepAliveInitialDelayMillis).toBe(5_000);
+      expect((await extraOf({ DB_KEEPALIVE_INITIAL_DELAY: 'soon' })).keepAliveInitialDelayMillis).toBe(10_000);
+      expect((await extraOf({ DB_KEEPALIVE_INITIAL_DELAY: -1 })).keepAliveInitialDelayMillis).toBe(10_000);
+    });
+  });
+
   // ── 015-db-api-efficiency-audit — P10/T062/T063 (spec §21.2 gap) ──────────
 
   it('wires a MetricsAwareTypeOrmLogger (not the plain `logging` array) when a MetricsService is supplied', async () => {

@@ -278,6 +278,18 @@ locals {
         op   = "GreaterThanThreshold", threshold = 5, period = 300, evals = 3, missing = "notBreaching"
         desc = "S-10: DB disk queue depth > 5 for 15 min — storage IOPS throttled"
       }
+      # Infra readiness P0-6 (2026-12-14): storage latency is what users feel first when the volume or the
+      # (Multi-AZ) standby is slow; CPU and queue depth can look normal meanwhile. RDS publishes percentiles.
+      "warning-rds-read-latency" = {
+        ns   = "AWS/RDS", metric = "ReadLatency", stat = "p90", dims = local.rds_dims
+        op   = "GreaterThanThreshold", threshold = var.rds_read_latency_threshold_seconds, period = 60, evals = 5, missing = "notBreaching"
+        desc = "DB read latency p90 > ${var.rds_read_latency_threshold_seconds * 1000} ms for 5 min — storage slow or throttled; check DiskQueueDepth, IOPS and RDS events"
+      }
+      "warning-rds-write-latency" = {
+        ns   = "AWS/RDS", metric = "WriteLatency", stat = "p90", dims = local.rds_dims
+        op   = "GreaterThanThreshold", threshold = var.rds_write_latency_threshold_seconds, period = 60, evals = 5, missing = "notBreaching"
+        desc = "DB write latency p90 > ${var.rds_write_latency_threshold_seconds * 1000} ms for 5 min — storage slow, or a Multi-AZ standby still loading after a conversion/failover; check RDS events"
+      }
       # ── Payments (Tap) — runbook: infra/runbooks/tap-payments-rollout.md §7 ──
       "critical-payments-alert" = {
         ns   = "ZiyaraTech/${var.environment}", metric = "PaymentsAlerts", stat = "Sum", dims = {}
@@ -751,6 +763,7 @@ resource "aws_cloudwatch_metric_alarm" "backup_freshness" {
   namespace           = "AWS/Backup"
   metric_name         = "NumberOfBackupJobsCompleted"
   statistic           = "Sum"
+  dimensions          = length(var.backup_freshness_dimensions) > 0 ? var.backup_freshness_dimensions : null
   period              = 3600
   evaluation_periods  = 26
   datapoints_to_alarm = 26

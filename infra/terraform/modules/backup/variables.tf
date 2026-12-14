@@ -14,9 +14,12 @@ variable "rds_arn" {
 }
 
 variable "schedule" {
-  description = "Backup cron (UTC). 00:30 UTC = 03:30 KSA."
+  # Infra readiness P0-6 (2026-12-14): was cron(30 0 ...), inside the RDS maintenance window (Fri 00:00-01:00 UTC).
+  # AWS Backup RDS jobs that start within ~1 h of the maintenance or automated-backup window (22:00-23:00 UTC)
+  # are skipped or delayed. 03:30 UTC is 2.5 h clear of both (start_window 60 min, so it ends by 04:30).
+  description = "Backup cron (UTC). 03:30 UTC = 06:30 KSA; keep >= 1 h clear of the RDS backup and maintenance windows."
   type        = string
-  default     = "cron(30 0 * * ? *)"
+  default     = "cron(30 3 * * ? *)"
 }
 
 variable "retention_days" {
@@ -104,4 +107,56 @@ variable "vault_lock_min_retention_days" {
 variable "tags" {
   type    = map(string)
   default = {}
+}
+
+# ── P1-4 (specs/023): restore-test data checks (restore-validation.tf) ──
+variable "enable_restore_validation" {
+  description = "Validate each restore test's data with the restore-validator ECS task. Needs enable_restore_testing and the restore_validator_* inputs."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.enable_restore_validation || (var.restore_validator_task_definition_arn != "" && var.restore_validator_cluster_arn != "" && var.restore_validator_execution_role_arn != "" && length(var.restore_validator_subnet_ids) > 0 && length(var.restore_validator_security_group_ids) > 0)
+    error_message = "enable_restore_validation needs the restore-validator task definition, cluster, execution role, subnets and security groups."
+  }
+}
+
+variable "restore_validator_task_definition_arn" {
+  type    = string
+  default = ""
+}
+
+variable "restore_validator_cluster_arn" {
+  type    = string
+  default = ""
+}
+
+variable "restore_validator_execution_role_arn" {
+  description = "The ops execution role the validator task uses (the Lambda may pass only this role, only to ECS)."
+  type        = string
+  default     = ""
+}
+
+variable "restore_validator_subnet_ids" {
+  description = "App subnets: the restored instance sits in the data subnets behind the RDS security group."
+  type        = list(string)
+  default     = []
+}
+
+variable "restore_validator_security_group_ids" {
+  description = "A security group the RDS security group admits (the worker's)."
+  type        = list(string)
+  default     = []
+}
+
+variable "restore_validator_log_group_name" {
+  description = "Where the validator task logs (shown in the validation message)."
+  type        = string
+  default     = ""
+}
+
+variable "restore_validation_alarm_topic_arn" {
+  description = "SNS topic the restore-validation-failed alarm notifies (the alarm exists whenever validation is on)."
+  type        = string
+  default     = ""
 }

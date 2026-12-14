@@ -214,6 +214,14 @@ export async function typeOrmFactory(
     }
   }
 
+  // Computed once: the client-side `query_timeout` below is derived from it (P0-3).
+  const statementTimeout = timeoutMs(
+    config,
+    poolRole,
+    'DB_STATEMENT_TIMEOUT',
+    poolRole === 'worker' ? 120_000 : 30_000,
+  );
+
   return {
     type: 'postgres',
     url: databaseUrl,
@@ -313,17 +321,37 @@ export async function typeOrmFactory(
       // bulk statements (campaign recipient expansion, analytics aggregation,
       // retention sweeps) that the API never issues. Set either to `0` to
       // disable, which is Postgres's own "no limit" value.
-      statement_timeout: timeoutMs(
-        config,
-        poolRole,
-        'DB_STATEMENT_TIMEOUT',
-        poolRole === 'worker' ? 120_000 : 30_000,
-      ),
+      statement_timeout: statementTimeout,
       idle_in_transaction_session_timeout: timeoutMs(
         config,
         poolRole,
         'DB_IDLE_IN_TRANSACTION_TIMEOUT',
         poolRole === 'worker' ? 120_000 : 60_000,
+      ),
+      // ── Client-side bounds for a database that has gone away (P0-3) ──────
+      //
+      // Both backstops above are enforced BY THE SERVER, so neither can fire
+      // when the server itself is gone. An RDS host or Availability Zone loss,
+      // or a Multi-AZ failover whose old primary never resets the socket,
+      // leaves a query waiting on a dead TCP connection until the kernel gives
+      // up (~15 min of retransmissions), holding one of the pool's slots long
+      // after the new primary is serving. Two client-side bounds close that:
+      //   - `keepAlive`: TCP keepalive probes on pooled sockets, so a dead peer
+      //     eventually raises a socket error; TypeORM then releases that client
+      //     WITH the error and pg-pool discards it instead of reusing it.
+      //   - `query_timeout`: node-postgres's own per-query timer. It rejects the
+      //     query so the request fails fast; it does NOT cancel anything on the
+      //     server, so it sits ABOVE statement_timeout (default: that + 5 s) and,
+      //     on a healthy server, the server-side cancel always fires first.
+      //     It follows statement_timeout: `0` there means no client timer either.
+      // Migrations are not affected (their DataSource sets no `extra`, see above).
+      keepAlive: true,
+      keepAliveInitialDelayMillis: keepAliveDelayMs(config),
+      query_timeout: timeoutMs(
+        config,
+        poolRole,
+        'DB_QUERY_TIMEOUT',
+        statementTimeout > 0 ? statementTimeout + 5_000 : 0,
       ),
     },
   } as TypeOrmModuleOptions;
@@ -539,6 +567,17 @@ function timeoutMs(
   if (prefixed !== undefined && prefixed !== null) return Number(prefixed);
   const shared = config.get<number>(name);
   return shared !== undefined && shared !== null ? Number(shared) : fallback;
+}
+
+/**
+ * TCP keepalive idle delay for pooled sockets, ms (P0-3). `DB_KEEPALIVE_INITIAL_DELAY`,
+ * default 10 s. Environment values arrive as strings (not in the Joi schema), so coerce;
+ * anything that is not a non-negative number falls back to the default.
+ */
+function keepAliveDelayMs(config: ConfigService): number {
+  const raw = config.get<number | string>('DB_KEEPALIVE_INITIAL_DELAY');
+  const value = raw === undefined || raw === null || raw === '' ? NaN : Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : 10_000;
 }
 
 /** Role-specific pool size, falling back to the shared `DB_POOL_MAX` (default 15) when unset. */

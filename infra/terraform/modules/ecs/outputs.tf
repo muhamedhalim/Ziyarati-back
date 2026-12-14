@@ -40,3 +40,11 @@ output "log_group_names" {
 output "log_group_arns" {
   value = { for k, g in aws_cloudwatch_log_group.this : k => g.arn }
 }
+
+output "restore_validator" {
+  description = "P1-4: task definition and the role ECS needs to pass for it (null when off). Not in role_arns: the CI deploy role must never be able to pass the ops role."
+  value = var.enable_restore_validator ? {
+    task_definition_arn = aws_ecs_task_definition.restore_validator[0].arn
+    execution_role_arn  = aws_iam_role.ops_execution.arn
+  } : null
+}

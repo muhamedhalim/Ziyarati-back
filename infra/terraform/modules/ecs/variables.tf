@@ -100,6 +100,19 @@ variable "api" {
   })
 }
 
+# P1-3 (specs/023): CloudWatch alarms that roll a deployment back when they go to ALARM during the
+# rollout (second net behind the circuit breaker and ecs-deploy.sh's own rollback). Empty = off.
+# ECS ignores an alarm that is already in ALARM when the deployment starts. Try it on staging first:
+# the bake time it adds interacts with infra/scripts/wait-ecs-rollout.sh.
+variable "deployment_alarm_names" {
+  description = "Alarm names per service that roll back a deployment. Empty lists = no alarms block."
+  type = object({
+    api    = optional(list(string), [])
+    worker = optional(list(string), [])
+  })
+  default = {}
+}
+
 variable "worker" {
   description = "Worker sizing and scaling"
   type = object({
@@ -273,4 +286,23 @@ variable "field_encryption_key_arn" {
   description = "F-20: ARN of the patient-identifier KMS key. When set, the API and worker task roles may GenerateDataKey/Decrypt with it (encryption context purpose=patient-identifiers only)."
   type        = string
   default     = null
+}
+
+# P1-4 (specs/023): task definition the backup module's restore-validation Lambda runs against the
+# instance AWS Backup restore testing creates. Off by default.
+variable "enable_restore_validator" {
+  description = "Register the restore-validator task definition (read-only data checks on a restored RDS instance)."
+  type        = bool
+  default     = false
+}
+
+variable "restore_validator_max_data_age_hours" {
+  description = "Fail validation when the newest appointment/user row in the restored copy is older than this. 0 = check off (before launch there may be no recent rows)."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.restore_validator_max_data_age_hours >= 0 && floor(var.restore_validator_max_data_age_hours) == var.restore_validator_max_data_age_hours
+    error_message = "restore_validator_max_data_age_hours must be a whole number >= 0."
+  }
 }

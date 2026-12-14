@@ -29,12 +29,27 @@ variable "availability_zone_ids" {
 }
 
 variable "nat_gateway_count" {
-  description = "Number of NAT gateways (1 = staging, 2 = production)"
+  description = "Number of NAT gateways (production: 1 since 2026-10-16, owner-accepted egress SPOF; staging: 1)"
   type        = number
 
   validation {
     condition     = var.nat_gateway_count >= 1 && var.nat_gateway_count <= 3
     error_message = "nat_gateway_count must be 1-3."
+  }
+}
+
+# P1-1 (specs/023): adding NATs is done in two applies so partner allow-lists (Geoapify, Unifonic,
+# NPHIES) can take the new IPs BEFORE any traffic moves. Phase 1: raise nat_gateway_count with
+# nat_route_mode = "first" (new NATs + EIPs only, every app subnet still leaves through NAT 0).
+# Phase 2: nat_route_mode = "spread" (app subnet i -> NAT i mod count; one NAT per AZ when count = AZs).
+variable "nat_route_mode" {
+  description = "spread: app subnet i routes to NAT (i mod nat_gateway_count). first: every app subnet routes to NAT 0 (phase 1 of adding NATs)."
+  type        = string
+  default     = "spread"
+
+  validation {
+    condition     = contains(["spread", "first"], var.nat_route_mode)
+    error_message = "nat_route_mode must be spread or first."
   }
 }
 

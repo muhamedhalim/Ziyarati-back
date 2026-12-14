@@ -140,8 +140,10 @@ locals {
         desc = "A8 / MON-03: a subscription renewal charge was declined or errored. Check the subscription in Platform billing."
       }
     },
-    # A11: Valkey replicas lagging (replicas only; the first node is the primary at creation).
-    merge([for node in slice(local.redis_nodes, min(1, length(local.redis_nodes)), length(local.redis_nodes)) : {
+    # A11: Valkey replicas lagging. Every node, not only the replicas at creation (infra readiness P0-6): after a
+    # failover the original primary IS the replica, and an alarm on the old replica alone would watch the new
+    # primary, which publishes no ReplicationLag (missing = notBreaching, so a primary simply stays OK).
+    merge([for node in local.redis_nodes : {
       "warning-redis-replication-lag-${node}" = {
         ns   = "AWS/ElastiCache", metric = "ReplicationLag", stat = "Maximum", dims = { CacheClusterId = node }
         op   = "GreaterThanThreshold", threshold = 30, period = 60, evals = 3, missing = "notBreaching"

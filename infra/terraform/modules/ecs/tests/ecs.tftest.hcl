@@ -198,6 +198,70 @@ run "log_groups_are_retained_and_encrypted" {
 }
 
 # Perf/cost audit P1-1: Container Insights (~$18-20/month) is off by default and opt-in.
+run "deployment_alarms_are_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_ecs_service.api.alarms) == 0 && length(aws_ecs_service.worker.alarms) == 0
+    error_message = "No deployment alarms unless asked for (P1-3 is opt-in, staging first)"
+  }
+}
+
+run "deployment_alarms_roll_back_the_api" {
+  command = plan
+
+  variables {
+    deployment_alarm_names = { api = ["zt-test-critical-api-5xx-rate"] }
+  }
+
+  assert {
+    condition = (
+      one(aws_ecs_service.api.alarms).rollback == true &&
+      one(aws_ecs_service.api.alarms).enable == true &&
+      contains(one(aws_ecs_service.api.alarms).alarm_names, "zt-test-critical-api-5xx-rate") &&
+      length(aws_ecs_service.worker.alarms) == 0
+    )
+    error_message = "API alarms block must enable rollback; worker stays without one"
+  }
+}
+
+run "restore_validator_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_ecs_task_definition.restore_validator) == 0 && output.restore_validator == null
+    error_message = "The restore-validator task is opt-in (P1-4)"
+  }
+}
+
+run "restore_validator_targets_only_a_restored_copy" {
+  command = plan
+
+  variables {
+    enable_restore_validator             = true
+    restore_validator_max_data_age_hours = 192
+  }
+
+  assert {
+    condition = (
+      one([for e in jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].environment : e.value if e.name == "PGHOST"]) == "" &&
+      one([for e in jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].environment : e.value if e.name == "PRODUCTION_HOST"]) == "zt-test-pg.abc.me-central-1.rds.amazonaws.com" &&
+      one([for e in jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].environment : e.value if e.name == "MAX_DATA_AGE_HOURS"]) == "192"
+    )
+    error_message = "PGHOST must be empty (the Lambda sets the restored endpoint) and the production endpoint must be known so the script can refuse it"
+  }
+
+  assert {
+    condition     = strcontains(jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].command[0], "refusing to run against the production endpoint")
+    error_message = "The validator script must refuse the production endpoint"
+  }
+
+  assert {
+    condition     = toset([for x in jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].secrets : x.valueFrom]) == toset(["arn:aws:secretsmanager:me-central-1:123456789012:secret:rds!db-mock-AbCdEf:password:AWSCURRENT:", "arn:aws:secretsmanager:me-central-1:123456789012:secret:rds!db-mock-AbCdEf:password:AWSPREVIOUS:"])
+    error_message = "The validator reads the master password as of the snapshot: current, then previous version"
+  }
+}
+
 run "container_insights_is_off_by_default_and_opt_in" {
   command = plan
 

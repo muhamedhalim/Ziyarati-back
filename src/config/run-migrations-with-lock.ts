@@ -102,6 +102,75 @@ export async function acquireMigrationLock(
 }
 
 /**
+ * Infra readiness P1-5 (2026-12-14) - a DDL lock wait must fail the deploy, not stall production.
+ *
+ * `ALTER TABLE` needs an ACCESS EXCLUSIVE lock. While it waits for one (behind a long query or an
+ * open transaction), every new query on that table queues behind it: a migration that cannot get its
+ * lock takes the table, and so the API, down with it. `lock_timeout` turns that wait into an error
+ * after a few seconds; the migration's transaction rolls back, the deploy stops before any service
+ * rolls (`ecs-deploy.sh`), and it can simply be retried at a quieter moment.
+ *
+ * Scope, deliberately narrow:
+ *  - Only migrations that run in their OWN transaction (TypeORM `migrationsTransactionMode: 'each'`
+ *    opens it immediately before `up()`), via `SET LOCAL`, so the setting dies with that transaction.
+ *  - NOT `transaction = false` migrations: those are the `CREATE INDEX CONCURRENTLY` ones, and a lock
+ *    timeout during CONCURRENTLY's wait phases leaves an INVALID index behind (which a later
+ *    `IF NOT EXISTS` would then silently skip). They manage their own waits.
+ *  - A migration can still override it: its own `SET LOCAL lock_timeout` comes later and wins.
+ * `MIGRATION_DDL_LOCK_TIMEOUT` (Postgres interval: `5s`, `500ms`, `1min`) changes it; `0` or `off` disables.
+ */
+export const DEFAULT_MIGRATION_DDL_LOCK_TIMEOUT = '5s';
+const WRAPPED = Symbol('ddlLockTimeoutWrapped');
+
+/** The configured DDL lock timeout as a safe SQL literal, or null when disabled. Junk falls back to the default. */
+export function resolveDdlLockTimeout(raw: string | undefined): string | null {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === '') return DEFAULT_MIGRATION_DDL_LOCK_TIMEOUT;
+  if (value === '0' || value === 'off') return null;
+  return /^[1-9][0-9]{0,6}(ms|s|min)?$/.test(value)
+    ? value
+    : DEFAULT_MIGRATION_DDL_LOCK_TIMEOUT;
+}
+
+type MigrationInstance = {
+  transaction?: boolean;
+  up: (q: QueryRunner) => Promise<unknown>;
+  down: (q: QueryRunner) => Promise<unknown>;
+  [WRAPPED]?: true;
+};
+
+/**
+ * Prefixes `up`/`down` of every transactional migration of an initialised `DataSource` with
+ * `SET LOCAL lock_timeout` (see above). Idempotent; returns how many migrations it wrapped now.
+ */
+export function applyDdlLockTimeout(
+  dataSource: DataSource,
+  timeout: string | null = resolveDdlLockTimeout(
+    process.env.MIGRATION_DDL_LOCK_TIMEOUT,
+  ),
+): number {
+  if (timeout === null) return 0;
+  let wrapped = 0;
+  const migrations = (dataSource.migrations ?? []) as unknown as MigrationInstance[];
+  for (const migration of migrations) {
+    if (migration.transaction === false || migration[WRAPPED]) continue;
+    for (const method of ['up', 'down'] as const) {
+      const original = migration[method].bind(migration);
+      migration[method] = async (queryRunner: QueryRunner) => {
+        // Outside a transaction SET LOCAL does nothing (bar a WARNING), so only inside one.
+        if (queryRunner.isTransactionActive) {
+          await queryRunner.query(`SET LOCAL lock_timeout = '${timeout}'`);
+        }
+        return original(queryRunner);
+      };
+    }
+    migration[WRAPPED] = true;
+    wrapped++;
+  }
+  return wrapped;
+}
+
+/**
  * Runs `fn` while holding the migration advisory lock on a DEDICATED connection of an already
  * initialised `DataSource`. Used by the standalone migrator (CR-11): the boot-time runner above
  * serialises on this lock, but `migrate.js run` used to call `runMigrations()` bare, so a deploy's
@@ -114,6 +183,7 @@ export async function withMigrationAdvisoryLock<T>(
   fn: () => Promise<T>,
   options: Partial<LockWaitOptions> = {},
 ): Promise<T> {
+  applyDdlLockTimeout(dataSource); // P1-5: bounded DDL lock waits for run and revert alike
   const queryRunner = dataSource.createQueryRunner();
   await queryRunner.connect();
   try {
@@ -179,6 +249,7 @@ export async function runMigrationsWithAdvisoryLock(
   });
 
   await migrationDataSource.initialize();
+  applyDdlLockTimeout(migrationDataSource); // P1-5: bounded DDL lock waits
   const queryRunner = migrationDataSource.createQueryRunner();
   await queryRunner.connect();
   try {

@@ -7,6 +7,14 @@ locals {
   api_domain = "${var.api_subdomain}.${var.domain}"
   tags       = var.tags
 
+  # P1-4: restore validation needs the backup module and its restore testing plan.
+  restore_validation = var.enable_restore_validation && var.enable_backup_restore_testing && var.db.backup_enabled
+
+  # P1-3: names match modules/monitoring (alb_5xx_rate "critical", simple_alarms key).
+  ecs_deployment_alarm_names = {
+    api = var.enable_ecs_deployment_alarms ? ["${local.name}-critical-api-5xx-rate", "${local.name}-warning-alb-unhealthy-targets"] : []
+  }
+
   # ── Fixed runtime contract (DEPLOYMENT.md §4). tfvars cannot override these:
   #    they encode decisions (TLS CA, IaC-verified Redis policy, S3/SES
   #    providers, logging posture) rather than tuning.
@@ -102,6 +110,7 @@ module "network" {
   vpc_cidr                     = var.vpc_cidr
   availability_zone_ids        = var.availability_zone_ids
   nat_gateway_count            = var.nat_gateway_count
+  nat_route_mode               = var.nat_route_mode
   api_container_port           = var.container_port
   allow_worker_egress_any_port = var.allow_worker_egress_any_port
   enable_interface_endpoints   = var.enable_interface_endpoints
@@ -241,21 +250,24 @@ module "secrets" {
 }
 
 module "ecs" {
-  source                     = "../ecs"
-  restrict_api_version_purge = var.restrict_api_version_purge
-  worker_health_requires_200 = var.worker_health_requires_200
-  api_container_health_check = var.api_container_health_check
-  name                       = local.name
-  environment                = var.environment
-  region                     = var.aws_region
-  repository_url             = module.ecr.repository_url
-  image_tag                  = var.image_tag
-  cpu_architecture           = var.cpu_architecture
-  container_port             = var.container_port
-  app_subnet_ids             = module.network.app_subnet_ids
-  api_security_group_id      = module.network.security_group_ids.api
-  worker_security_group_id   = module.network.security_group_ids.worker
-  target_group_arn           = module.alb.target_group_arn
+  source                               = "../ecs"
+  enable_restore_validator             = local.restore_validation
+  restore_validator_max_data_age_hours = var.restore_validation_max_data_age_hours
+  deployment_alarm_names               = local.ecs_deployment_alarm_names
+  restrict_api_version_purge           = var.restrict_api_version_purge
+  worker_health_requires_200           = var.worker_health_requires_200
+  api_container_health_check           = var.api_container_health_check
+  name                                 = local.name
+  environment                          = var.environment
+  region                               = var.aws_region
+  repository_url                       = module.ecr.repository_url
+  image_tag                            = var.image_tag
+  cpu_architecture                     = var.cpu_architecture
+  container_port                       = var.container_port
+  app_subnet_ids                       = module.network.app_subnet_ids
+  api_security_group_id                = module.network.security_group_ids.api
+  worker_security_group_id             = module.network.security_group_ids.worker
+  target_group_arn                     = module.alb.target_group_arn
   # RL-03: scale the API on ALB requests per target as well as CPU.
   alb_request_count_resource_label = "${module.alb.alb_arn_suffix}/${module.alb.target_group_arn_suffix}"
   api_requests_per_target_per_min  = var.api_requests_per_target_per_min
@@ -339,6 +351,9 @@ module "monitoring" {
   enable_security_event_rules     = var.enable_security_event_rules
   tags                            = local.tags
 
+  # Infra readiness P0-6: the series AWS Backup publishes for the daily RDS jobs (ResourceType + BackupVaultName).
+  backup_freshness_dimensions = var.db.backup_enabled ? { ResourceType = "RDS", BackupVaultName = module.backup[0].primary_vault_name } : {}
+
   # SIA-03: page on critical-*/sec-* alarms (and GuardDuty >= 7 via account_baseline).
   enable_paging    = var.enable_paging
   paging_endpoints = var.paging_endpoints
@@ -396,7 +411,17 @@ module "backup" {
   restore_testing_subnet_group_name  = "${local.name}-data"
   restore_testing_security_group_ids = [module.network.security_group_ids.rds]
   air_gapped_max_retention_days      = max(35, var.db.backup_retention_days)
-  tags                               = local.tags
+
+  # P1-4: restore-test data checks (off unless enable_restore_validation).
+  enable_restore_validation             = local.restore_validation
+  restore_validator_task_definition_arn = try(module.ecs.restore_validator.task_definition_arn, "")
+  restore_validator_execution_role_arn  = try(module.ecs.restore_validator.execution_role_arn, "")
+  restore_validator_cluster_arn         = module.ecs.cluster_arn
+  restore_validator_subnet_ids          = module.network.app_subnet_ids
+  restore_validator_security_group_ids  = [module.network.security_group_ids.worker]
+  restore_validator_log_group_name      = module.ecs.log_group_names["ops"]
+  restore_validation_alarm_topic_arn    = module.monitoring.alerts_topic_arn
+  tags                                  = local.tags
 }
 
 data "aws_caller_identity" "current" {}

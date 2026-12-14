@@ -15,6 +15,10 @@ terraform {
       version               = ">= 6.0"
       configuration_aliases = [aws.dr]
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = ">= 2.4"
+    }
   }
 }
 

@@ -270,6 +270,92 @@ resource "aws_ecs_task_definition" "psql" {
   tags = local.tags
 }
 
+# P1-4 (specs/023): data checks on the instance AWS Backup restore testing creates each month. The
+# backup module's validator Lambda runs this task with PGHOST set to the RESTORED instance and reports
+# the exit code to AWS Backup (PutRestoreValidationResult). Read-only queries; it refuses the
+# production endpoint. Uses the master password as of the snapshot: RDS rotates the managed secret
+# every 7 days, so the previous version is tried when the current one is newer than the snapshot.
+locals {
+  restore_validator_script = <<-SH
+    set -u
+    fail() { echo "RESTORE-VALIDATION FAILED: $*"; exit 1; }
+    [ -n "$PGHOST" ] || fail "PGHOST is empty (the validator Lambda passes the restored endpoint)"
+    [ "$PGHOST" != "$PRODUCTION_HOST" ] || fail "refusing to run against the production endpoint"
+    export PGCONNECT_TIMEOUT=15
+    if PGPASSWORD="$PGPASSWORD_CURRENT" psql -Atc 'select 1' >/dev/null 2>&1; then
+      export PGPASSWORD="$PGPASSWORD_CURRENT"
+    elif PGPASSWORD="$PGPASSWORD_PREVIOUS" psql -Atc 'select 1' >/dev/null 2>&1; then
+      export PGPASSWORD="$PGPASSWORD_PREVIOUS"
+    else
+      fail "cannot log in with the current or previous master password"
+    fi
+    unset PGPASSWORD_CURRENT PGPASSWORD_PREVIOUS
+    q() { psql -v ON_ERROR_STOP=1 -Atc "$1"; }
+    n=$(q 'select count(*) from migrations') || fail "cannot read the migrations table"
+    echo "migrations applied: $n"
+    [ "$n" -gt 0 ] || fail "migrations table is empty"
+    m=$(q 'select name from migrations order by "timestamp" desc limit 1') || fail "cannot read the latest migration"
+    echo "latest migration: $m"
+    for t in tenants users patients appointments; do
+      c=$(q "select count(*) from $t") || fail "cannot read table $t"
+      echo "rows in $t: $c"
+      [ "$c" -gt 0 ] || fail "table $t is empty"
+    done
+    if [ "$REQUIRE_DATA_KEYS" = "1" ]; then
+      k=$(q 'select count(*) from data_encryption_keys') || fail "cannot read data_encryption_keys"
+      echo "data encryption keys: $k"
+      [ "$k" -gt 0 ] || fail "no data_encryption_keys rows (patient identifiers could not be decrypted)"
+    fi
+    if [ "$MAX_DATA_AGE_HOURS" -gt 0 ]; then
+      age=$(q "select coalesce(floor(extract(epoch from now() - greatest((select max(created_at) from appointments), (select max(created_at) from users))) / 3600)::int, 999999)") || fail "cannot compute data age"
+      echo "hours since the newest appointment/user row: $age"
+      [ "$age" -le "$MAX_DATA_AGE_HOURS" ] || fail "newest data is $age h old (limit $MAX_DATA_AGE_HOURS h): stale recovery point"
+    fi
+    bad=$(q 'select count(*) from pg_index where not indisvalid') || bad="unknown"
+    echo "invalid indexes (reported, not failed): $bad"
+    echo "RESTORE-VALIDATION PASSED"
+  SH
+}
+
+resource "aws_ecs_task_definition" "restore_validator" {
+  count                    = var.enable_restore_validator ? 1 : 0
+  family                   = "${var.name}-restore-validator"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.ops_execution.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+
+  container_definitions = jsonencode([{
+    name       = "validator"
+    image      = var.psql_image
+    essential  = true
+    entryPoint = ["sh", "-c"]
+    command    = [local.restore_validator_script]
+    environment = [
+      { name = "PGHOST", value = "" },
+      { name = "PRODUCTION_HOST", value = var.rds_endpoint },
+      { name = "PGDATABASE", value = var.rds_database_name },
+      { name = "PGUSER", value = var.rds_master_username },
+      { name = "PGSSLMODE", value = "require" },
+      { name = "REQUIRE_DATA_KEYS", value = var.field_encryption_enabled ? "1" : "0" },
+      { name = "MAX_DATA_AGE_HOURS", value = tostring(var.restore_validator_max_data_age_hours) },
+    ]
+    secrets = [
+      { name = "PGPASSWORD_CURRENT", valueFrom = "${var.rds_master_secret_arn}:password:AWSCURRENT:" },
+      { name = "PGPASSWORD_PREVIOUS", valueFrom = "${var.rds_master_secret_arn}:password:AWSPREVIOUS:" },
+    ]
+    logConfiguration = local.log_options.ops
+  }])
+
+  tags = local.tags
+}
+
 # ── Services ─────────────────────────────────────────────────────────────────
 resource "aws_ecs_service" "api" {
   name                               = "${var.name}-api"
@@ -293,6 +379,15 @@ resource "aws_ecs_service" "api" {
   deployment_circuit_breaker {
     enable   = true
     rollback = true
+  }
+
+  dynamic "alarms" {
+    for_each = length(var.deployment_alarm_names.api) > 0 ? [1] : []
+    content {
+      alarm_names = var.deployment_alarm_names.api
+      enable      = true
+      rollback    = true
+    }
   }
 
   network_configuration {
@@ -336,6 +431,15 @@ resource "aws_ecs_service" "worker" {
   deployment_circuit_breaker {
     enable   = true
     rollback = true
+  }
+
+  dynamic "alarms" {
+    for_each = length(var.deployment_alarm_names.worker) > 0 ? [1] : []
+    content {
+      alarm_names = var.deployment_alarm_names.worker
+      enable      = true
+      rollback    = true
+    }
   }
 
   network_configuration {

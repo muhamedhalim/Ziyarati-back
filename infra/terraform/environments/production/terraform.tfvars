@@ -256,6 +256,10 @@ enable_synthetics_canary = true
 enable_uploads_backup         = true
 enable_backup_restore_testing = true
 
+# Infra readiness P0-6 (2026-12-14, specs/023): a backup that silently stops running must page. NOT live until the
+# reviewed apply; prerequisite for that apply: list-metrics (above, in variables.tf) shows the RDS/primary-vault series.
+enable_backup_freshness_alarm = true
+
 # P3-1 / COST-01 (2026-11-14): free; lets Cost Explorer group by Project / Environment / Component (new usage only).
 enable_cost_allocation_tags = true
 

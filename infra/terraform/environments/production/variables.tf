@@ -40,6 +40,13 @@ variable "nat_gateway_count" {
   type = number
 }
 
+# P1-1 (specs/023 REPORT §16): "first" while new NATs are added and partner allow-lists updated,
+# then "spread" for one NAT per AZ. Owner decision; the default changes nothing at today's count of 1.
+variable "nat_route_mode" {
+  type    = string
+  default = "spread"
+}
+
 variable "domain" {
   type = string
 }
@@ -310,6 +317,12 @@ variable "enable_backup_restore_testing" {
   default     = false
 }
 
+variable "enable_backup_freshness_alarm" {
+  description = "Infra readiness P0-6: alarm when no RDS backup job completed into the primary vault for 26 h. Before the apply that turns it on, `aws cloudwatch list-metrics --namespace AWS/Backup --metric-name NumberOfBackupJobsCompleted` must list ResourceType=RDS + BackupVaultName=zt-production-primary."
+  type        = bool
+  default     = false
+}
+
 variable "enable_detection_services" {
   description = "P2-8 / SEC-05"
   type        = bool
@@ -396,4 +409,17 @@ variable "waf_bot_control" {
   description = "SIA-13: Bot Control common (paid) on auth and public paths, Count only"
   type        = bool
   default     = false
+}
+
+# P1-4 (specs/023): read-only data checks on each monthly restore test. Owner approval before true.
+variable "enable_restore_validation" {
+  type    = bool
+  default = false
+}
+
+# P1-3 (specs/023): roll an API deployment back when the 5xx-rate or unhealthy-target alarm fires.
+# Rehearse on staging (interaction with wait-ecs-rollout.sh) before true.
+variable "enable_ecs_deployment_alarms" {
+  type    = bool
+  default = false
 }

@@ -1,5 +1,7 @@
 # ZiyaraTech — AWS RDS & Database Strategy Audit (2026-10-30)
 
+> **Status 2026-12-14 (infrastructure readiness review, specs/023-infrastructure-readiness-dr/REPORT.md).** Point-in-time snapshot of 2026-10-30; superseded where they differ by: backup retention **35 d** (was 14), AWS Backup daily + logically air-gapped copy + monthly restore test (2026-11-24 apply), and owner decision **V-1** (2026-11-16) keeping **Single-AZ**. The report recommends an **in-place** Multi-AZ conversion (`multi_az = true`, one change on its own, low-traffic window, staging rehearsal first; online, no reboot; about +USD 37.5/month) before launch, with client-side DB keepalive / query timeouts (P0-3) deployed first. Not applied; needs the owner's approval.
+
 Account `<account-id>`, `eu-central-1`. Tags: **[V]** verified live (AWS CLI / read-only SQL today), **[C]** derived from code, **[A]** assumption.
 No AWS resource was modified. One read-only `psql` ECS task (`zt-production-psql`, `default_transaction_read_only=on`) was run; it printed counts/sizes/names only, no row contents.
 No secret values appear here.

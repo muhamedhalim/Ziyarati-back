@@ -32,3 +32,8 @@ output "backup_role_arn" {
   description = "AWS Backup service role (the pre-deploy recovery point passes it to start-backup-job)"
   value       = aws_iam_role.backup.arn
 }
+
+output "restore_validator_function_name" {
+  description = "P1-4: null unless restore validation is on"
+  value       = try(aws_lambda_function.restore_validator[0].function_name, null)
+}

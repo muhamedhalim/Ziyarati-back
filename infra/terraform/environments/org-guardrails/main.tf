@@ -7,7 +7,7 @@
 # a wrong SCP locks a whole account out of its own APIs, so it goes to a test OU
 # first and the root last.
 terraform {
-  required_version = ">= 1.10.0"
+  required_version = "~> 1.16.4" # P2-3: 1.16.x only, so one newer laptop cannot upgrade the state format
 
   required_providers {
     aws = {

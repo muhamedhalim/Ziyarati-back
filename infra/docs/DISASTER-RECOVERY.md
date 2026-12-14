@@ -1,6 +1,8 @@
 # Disaster recovery (K, §19)
 
-> **Corrected 2026-11-14 (infra audit BDR-03).** This runbook now uses the names that exist in AWS today: region `eu-central-1`, DB instance `zt-production-pg`, subnet group `zt-production-data`, secrets under `zt/production/`, vault `zt-production-primary` and, once the P0-3 apply has run, the air-gapped vault `zt-production-isolated`. The earlier text assumed `me-central-1` and Multi-AZ failover as the baseline. **Multi-AZ is set back to `true` in code (P1-7) but was Single-AZ until that apply: check `aws rds describe-db-instances --db-instance-identifier zt-production-pg --query 'DBInstances[0].MultiAZ'` before relying on any failover row below.**
+> **Corrected 2026-11-14 (infra audit BDR-03).** This runbook now uses the names that exist in AWS today: region `eu-central-1`, DB instance `zt-production-pg`, subnet group `zt-production-data`, secrets under `zt/production/`, vault `zt-production-primary` and, once the P0-3 apply has run, the air-gapped vault `zt-production-isolated`. The earlier text assumed `me-central-1` and Multi-AZ failover as the baseline.
+
+> **Corrected 2026-12-14 (infrastructure readiness review, [specs/023 REPORT](../../../specs/023-infrastructure-readiness-dr/REPORT.md)).** Production RDS is **Single-AZ** in code and in AWS: `multi_az = false` since owner decision V-1 (2026-11-16). There is **no automatic database failover** today; every "Multi-AZ" cell below is the target after the in-place conversion (report §6, roadmap P0-5). Check `aws rds describe-db-instances --db-instance-identifier zt-production-pg --query 'DBInstances[0].MultiAZ'` before relying on any failover row. Even with Multi-AZ: a failover takes 60–120 s, a minor engine upgrade is still several minutes of downtime (both nodes upgrade together), and bad data replicates to the standby instantly. The report holds the full runbook (scenarios A–J), RPO/RTO targets (§9) and the database-recovery decision tree (§12); this file stays the short operational reference.
 
 > **Status of the numbers below (Ziyarati-back/infra/docs/INFRASTRUCTURE-AUDITS.md (Part C) REL-03/REL-04):** the **in-region database restore** has now been measured (2026-11-02, see "Measured restore drill" in §2). Every other RTO/RPO in §1 (Multi-AZ failover, region loss, DR copy) is still a DESIGN TARGET. Do not quote those externally until their own drill records a number.
 
@@ -14,7 +16,7 @@
 |---|---|---|---|---|
 | Single task/container failure | 0 | < 2 min (automatic) | same | same |
 | Bad deployment | 0 | 5–10 min (circuit-breaker rollback) | same | same |
-| One AZ lost | **0** with Multi-AZ (after the P1-7 apply); **Single-AZ: ≤ 5 min (PITR), manual** · Redis: seconds, DB-re-driven | **Multi-AZ: 1–2 min (automatic, not yet measured). Single-AZ: ≥ 13.5 min measured restore + repoint (≈ 5 min)** | same | same |
+| One AZ lost | **0** with Multi-AZ (NOT live: V-1 Single-AZ; target after report P0-5); **Single-AZ: ≤ 5 min (PITR), manual** · Redis: seconds, DB-re-driven | **Multi-AZ: 1–2 min (automatic, not yet measured). Single-AZ: ≥ 13.5 min measured restore + repoint (≈ 5 min)** | same | same |
 | Two AZs lost (March 2026 case) | 0 if the RDS standby is in the survivor, otherwise ≤ 5 min (PITR) | 15 min (automatic failover) to **1–3 h** (PITR restore into the surviving AZ) | same | same |
 | Accidental data deletion / bad migration | ≤ **5 min** (PITR log shipping) | **1–3 h** (restore to new instance + repoint secret) | same | same |
 | S3 object deleted/overwritten | 0 (versioning, 30 days; AWS Backup copy once the P2-4 apply has run) | minutes per object | same | same |
@@ -41,18 +43,18 @@ How to apply the decision (no other change is needed): set `dr_backup_region` in
 | Asset | Mechanism | Retention |
 |---|---|---|
 | RDS | automated backups + PITR (5-min log shipping), encrypted | **35 days** prod (raised from 14 on 2026-11-02) / 7 staging |
-| RDS | AWS Backup **isolated copy** (P0-3): logically air-gapped vault `zt-production-isolated`, same region and account, copy rule on the daily plan, 35 days. A credential that can delete from the primary vault cannot touch this one. | 35 days |
-| RDS | AWS Backup, **in-region** vault `zt-production-primary`, daily 00:30 UTC (03:30 KSA), vault lock in **governance** mode (min retention 7 d; reversible by an admin, compliance mode deferred until counsel decides on backups vs patient erasure) | 35 days |
+| RDS | AWS Backup **isolated copy** (P0-3): logically air-gapped vault `zt-production-isolated`, same region and account, copy rule on the daily plan, 35 days. A credential that can delete from the primary vault cannot touch this one. **Protects against a compromised account or deleted backups, NOT against losing the region:** AWS does not support cross-Region copy to/from a LAG vault for RDS, and PITR logs are never copied. RDS support for LAG vaults arrived 2026-11-16; **no restore from this vault has been drilled yet** (report P0-7). | 35 days |
+| RDS | AWS Backup, **in-region** vault `zt-production-primary`, daily **03:30 UTC** (06:30 KSA; was 00:30 UTC, inside the Friday 00:00–01:00 UTC RDS maintenance window, where AWS Backup RDS jobs are skipped or delayed — moved by report P0-6, live after its apply), vault lock in **governance** mode (min retention 7 d; reversible by an admin, compliance mode deferred until counsel decides on backups vs patient erasure) | 35 days |
 | RDS | final snapshot on delete; deletion protection on | until deleted by hand |
-| RDS (DR) | AWS Backup daily 00:30 UTC → copy to DR vault (when D-1 = yes) | 14 days |
-| S3 uploads | versioning; noncurrent versions 30 days; **AWS Backup continuous (PITR) of the uploads bucket** (P2-4, after the apply) | 30 days |
+| RDS (DR) | AWS Backup daily → copy to a normal vault in the DR region (when D-1 = yes; needs a DR-region KMS key AND a way to unwrap the field-encryption data keys there, report §8) | 14 days |
+| S3 uploads | versioning; noncurrent versions 30 days; **AWS Backup DAILY backup of the uploads bucket** (`cron(30 1 * * ? *)`, P2-4) — not continuous/PITR; continuous S3 backup is an option (report P2-5). No S3 restore has been drilled yet. | 30 days versions / 35 days backups |
 | S3 (DR) | Cross-Region Replication (Phase 2) | — |
 | ElastiCache | daily snapshot | 7 days — **convenience only; Postgres is authoritative** |
 | Terraform state | S3 versioning | 90 days noncurrent |
 | Secrets | Secrets Manager versions; **keep an offline sealed copy of `CREDENTIALS_ENCRYPTION_KEY`** — losing it makes stored tenant credentials unrecoverable even with a perfect DB restore | — |
 | Images | ECR, last 30 images | — |
 
-**Restore tests:** an AWS Backup restore-testing plan (P2-4) restores the latest RDS recovery point monthly into a throwaway instance, validates it and deletes it; in addition, quarterly, restore the latest snapshot into the **production account** (never staging — patient data), run `P0.3_PRODUCTION_VERIFICATION.sql`, record duration = measured RTO, delete. An untested backup isn't a backup.
+**Restore tests:** an AWS Backup restore-testing plan (P2-4) restores the latest RDS recovery point monthly into a throwaway instance and deletes it. **It does not check the data:** AWS only records a validation result when something calls `PutRestoreValidationResult` (nothing does until `enable_restore_validation = true` is applied: report P1-4, built 2026-12-14, off), so until then a "successful" restore test proves only that an instance started. With it on, the `zt-<env>-restore-validator` Lambda runs read-only data checks on the restored copy and pages on failure (`critical-restore-validation-failed`); the result shows as `ValidationStatus` in `aws backup list-restore-jobs`. Freshness: nothing alarms today when no backup job completes; the 26 h freshness alarm (report P0-6) goes live with its apply; in addition, quarterly, restore the latest snapshot into the **production account** (never staging — patient data), run `P0.3_PRODUCTION_VERIFICATION.sql`, record duration = measured RTO, delete. An untested backup isn't a backup.
 
 **Measured restore drill — 2026-11-02** (production account, db.t3.small single-AZ, 21 MB database, instances tagged/named `zt-production-pg-drill-20261102-{a,b}`, deleted afterwards):
 

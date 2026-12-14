@@ -8,7 +8,7 @@
 #   terraform init && terraform apply -var region=<approved> -var 'approved_regions=["<approved>"]'
 #   terraform output   # -> bucket, kms_key_arn: put them in the staging backend.hcl / GitHub variables
 terraform {
-  required_version = ">= 1.10.0"
+  required_version = "~> 1.16.4" # P2-3: 1.16.x only, so one newer laptop cannot upgrade the state format
   required_providers {
     aws = {
       source  = "hashicorp/aws"

@@ -241,6 +241,70 @@ run "review_fixes_are_wired" {
   }
 }
 
+# P1-3 (specs/023): the deployment-rollback alarm names are strings, so they must keep matching
+# the monitoring catalogue or ECS would watch alarms that do not exist.
+run "ecs_deployment_alarms_name_real_alarms" {
+  command = plan
+
+  variables {
+    enable_ecs_deployment_alarms = true
+  }
+
+  assert {
+    condition = alltrue([
+      contains(module.monitoring.alarm_names, "zt-production-critical-api-5xx-rate"),
+      contains(module.monitoring.alarm_names, "zt-production-warning-alb-unhealthy-targets"),
+    ])
+    error_message = "The alarms P1-3 attaches to the API deployment must exist in the monitoring catalogue"
+  }
+}
+
+run "ecs_deployment_alarms_refuse_minimal_alarms" {
+  command = plan
+
+  variables {
+    enable_ecs_deployment_alarms = true
+    minimal_alarms               = true
+  }
+
+  expect_failures = [var.enable_ecs_deployment_alarms]
+}
+
+# P1-4 (specs/023): restore-test data checks are opt-in and need the restore test itself.
+run "restore_validation_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = module.backup[0].restore_validator_function_name == null && module.ecs.restore_validator == null
+    error_message = "Restore validation must stay off unless enable_restore_validation is set"
+  }
+}
+
+run "restore_validation_wires_the_task_into_the_backup_module" {
+  command = plan
+
+  variables {
+    enable_backup_restore_testing = true
+    enable_restore_validation     = true
+  }
+
+  assert {
+    condition     = module.backup[0].restore_validator_function_name == "zt-production-restore-validator" && module.ecs.restore_validator != null
+    error_message = "The validator Lambda and its ECS task must both exist when enabled"
+  }
+}
+
+run "restore_validation_refuses_without_restore_testing" {
+  command = plan
+
+  variables {
+    enable_backup_restore_testing = false
+    enable_restore_validation     = true
+  }
+
+  expect_failures = [var.enable_restore_validation]
+}
+
 # Cookie scope (residency plan P9). The API validates COOKIE_DOMAIN with Joi
 # hostname(), which REJECTS a leading dot — the previous ".<domain>" value would
 # have failed the task's env validation at boot, so a regression here is a boot

@@ -25,6 +25,8 @@ import {
   MIGRATION_LOCK_ID,
   MigrationLockTimeoutError,
   acquireMigrationLock,
+  applyDdlLockTimeout,
+  resolveDdlLockTimeout,
   migrationsOnBoot,
   resolveLockTimeoutMs,
   runMigrationsWithAdvisoryLock,
@@ -269,5 +271,89 @@ describe('MIGRATIONS_ON_BOOT (P3-03)', () => {
     expect(migrationsOnBoot('0')).toBe(true); // only the exact word disables - no surprising truthiness
     expect(migrationsOnBoot('false')).toBe(false);
     expect(migrationsOnBoot(' FALSE ')).toBe(false);
+  });
+});
+
+describe('DDL lock timeout for transactional migrations (infra readiness P1-5)', () => {
+  const runner = (inTransaction: boolean) => ({
+    isTransactionActive: inTransaction,
+    query: jest.fn().mockResolvedValue(undefined),
+  });
+  const migration = (transaction?: boolean) => ({
+    transaction,
+    up: jest.fn().mockResolvedValue('up-done'),
+    down: jest.fn().mockResolvedValue('down-done'),
+  });
+
+  it('defaults to 5s, accepts Postgres intervals, and treats 0/off as disabled', () => {
+    expect(resolveDdlLockTimeout(undefined)).toBe('5s');
+    expect(resolveDdlLockTimeout(' 10S ')).toBe('10s');
+    expect(resolveDdlLockTimeout('500ms')).toBe('500ms');
+    expect(resolveDdlLockTimeout('2min')).toBe('2min');
+    expect(resolveDdlLockTimeout('0')).toBeNull();
+    expect(resolveDdlLockTimeout('off')).toBeNull();
+  });
+
+  it('never lets an env value inject SQL - junk falls back to the default', () => {
+    expect(resolveDdlLockTimeout("5s'; DROP TABLE users; --")).toBe('5s');
+    expect(resolveDdlLockTimeout('-1')).toBe('5s');
+    expect(resolveDdlLockTimeout('5 hours')).toBe('5s');
+  });
+
+  it('runs SET LOCAL lock_timeout first inside the migration transaction, for up and down', async () => {
+    const m = migration(); // undefined = TypeORM 'each' mode default: own transaction
+    const originalUp = m.up;
+    applyDdlLockTimeout({ migrations: [m] } as never, '5s');
+    const q = runner(true);
+
+    await expect(m.up(q as never)).resolves.toBe('up-done');
+    expect(q.query).toHaveBeenCalledWith(`SET LOCAL lock_timeout = '5s'`);
+    expect(originalUp).toHaveBeenCalledWith(q);
+    expect(q.query.mock.invocationCallOrder[0]).toBeLessThan(
+      originalUp.mock.invocationCallOrder[0],
+    );
+
+    const q2 = runner(true);
+    await expect(m.down(q2 as never)).resolves.toBe('down-done');
+    expect(q2.query).toHaveBeenCalledWith(`SET LOCAL lock_timeout = '5s'`);
+  });
+
+  it('leaves transaction=false (CREATE INDEX CONCURRENTLY) migrations untouched - a timeout there leaves an INVALID index', async () => {
+    const m = migration(false);
+    const originalUp = m.up;
+    expect(applyDdlLockTimeout({ migrations: [m] } as never, '5s')).toBe(0);
+    expect(m.up).toBe(originalUp);
+  });
+
+  it('does nothing outside a transaction, is idempotent, and can be switched off', async () => {
+    const m = migration(true);
+    const ds = { migrations: [m] } as never;
+    expect(applyDdlLockTimeout(ds, '5s')).toBe(1);
+    expect(applyDdlLockTimeout(ds, '5s')).toBe(0); // already wrapped: no double SET
+    const q = runner(false);
+    await m.up(q as never);
+    expect(q.query).not.toHaveBeenCalled();
+
+    const off = migration();
+    const originalUp = off.up;
+    expect(applyDdlLockTimeout({ migrations: [off] } as never, null)).toBe(0);
+    expect(off.up).toBe(originalUp);
+  });
+
+  it('is applied by both runners before any migration runs', async () => {
+    const m = migration();
+    Object.assign(dataSourceInstance, { migrations: [m] });
+    queryRunner.query.mockResolvedValue([{ locked: true }]);
+    await runMigrationsWithAdvisoryLock('postgres://localhost/db', false);
+    const q = runner(true);
+    await m.up(q as never);
+    expect(q.query).toHaveBeenCalledWith(`SET LOCAL lock_timeout = '5s'`);
+
+    const m2 = migration();
+    await withMigrationAdvisoryLock({ ...dataSourceInstance, migrations: [m2] } as never, async () => 1);
+    const q2 = runner(true);
+    await m2.up(q2 as never);
+    expect(q2.query).toHaveBeenCalledWith(`SET LOCAL lock_timeout = '5s'`);
+    Object.assign(dataSourceInstance, { migrations: undefined });
   });
 });

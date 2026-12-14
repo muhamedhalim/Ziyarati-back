@@ -25,6 +25,13 @@ on:
         type: choice
         options: [production]
         required: true
+      # P0-2 destructive-change guard (infra/scripts/tf-plan-guard.cjs): a plan that deletes or replaces a
+      # protected resource, or weakens a deletion safeguard, is refused unless its exact address is listed here.
+      allow_destroy:
+        description: "Leave EMPTY. Only for a reviewed change that must delete/replace protected resources: their exact Terraform addresses, comma-separated."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -35,7 +42,7 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   # Single-region platform: infra/scripts/region-gate.sh refuses any other region.
   PLATFORM_REGION: eu-central-1
-  TF_VERSION: "1.16.4"
+  TF_VERSION: "1.16.5" # P2-3: same patch as the operator laptop; roots require ~> 1.16.4
 
 jobs:
   static:
@@ -135,6 +142,10 @@ jobs:
 
       - name: workflow guard (shared provider plugin cache, so inits cannot fill the runner disk)
         run: node --test infra/scripts/tests/terraform-workflow-plugin-cache.test.cjs
+      - name: Offline test - destructive-change guard (tf-plan-guard.cjs, P0-2)
+        run: node --test infra/scripts/tests/tf-plan-guard.test.cjs
+      - name: Offline test - restore-validation Lambda (P1-4)
+        run: node --test infra/terraform/modules/backup/restore-validator/index.test.mjs
 
       # A PR / push hygiene check. Not run on a manual apply: preview and apply `need` this job, and a
       # defect in a deferred legal item's record must not block them. They run `enforce`, which still
@@ -207,6 +218,10 @@ jobs:
           echo "drift=$([ "$RC" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           grep -E '^  # .* (will be|must be)' plan.txt | sed 's/^  # //' | head -100 > drift.txt || true
         id: plan
+      # P0-2: visibility only on push / nightly (nothing is applied here); preview and apply enforce it.
+      - name: destructive-change guard (report only)
+        working-directory: infra/terraform/environments/${{ matrix.environment }}
+        run: terraform show -json tfplan | node "$GITHUB_WORKSPACE/infra/scripts/tf-plan-guard.cjs" - --mode report --summary "$GITHUB_STEP_SUMMARY"
       # SIA-04 / R2-15: the nightly run turns pending changes (code not applied, or console drift) into
       # a tracked issue and a red run, instead of an unnoticed gap between Terraform and production.
       - name: report drift (scheduled run only)
@@ -298,6 +313,13 @@ jobs:
             grep -E '^  [#~+-]|^Plan:|^No changes|must be replaced|will be destroyed' plan.txt | head -200 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # P0-2: refuse before anyone is asked to approve. The plan JSON holds secret values, so it is piped,
+      # never written to disk. allow_destroy goes through env, never into the script text.
+      - name: destructive-change guard (blocks delete/replace of protected resources)
+        working-directory: infra/terraform/environments/${{ inputs.environment }}
+        env:
+          ALLOW_DESTROY: ${{ inputs.allow_destroy }}
+        run: terraform show -json preview.tfplan | node "$GITHUB_WORKSPACE/infra/scripts/tf-plan-guard.cjs" - --mode enforce --allow "$ALLOW_DESTROY" --summary "$GITHUB_STEP_SUMMARY"
 
   apply:
     needs: [static, preview]
@@ -343,6 +365,7 @@ jobs:
           TF_VAR_account_id: ${{ steps.acct.outputs.id }}
           REVIEWED: ${{ needs.preview.outputs.summary }}
           REVIEWED_CHANGES: ${{ needs.preview.outputs.changes }}
+          ALLOW_DESTROY: ${{ inputs.allow_destroy }}
         run: |
           terraform init -input=false -backend-config="bucket=zt-${{ inputs.environment }}-tfstate-${{ steps.acct.outputs.id }}" \
             -backend-config="region=${{ env.AWS_REGION }}" \
@@ -358,4 +381,6 @@ jobs:
             echo "::error::The resources being changed differ from the reviewed preview (same counts, different changes). Re-run the workflow and review again."
             exit 1
           fi
+          # P0-2: same guard on the fresh plan, immediately before apply (defence in depth).
+          terraform show -json tfplan | node "$GITHUB_WORKSPACE/infra/scripts/tf-plan-guard.cjs" - --mode enforce --allow "$ALLOW_DESTROY"
           terraform apply -input=false tfplan

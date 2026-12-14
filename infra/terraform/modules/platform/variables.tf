@@ -38,8 +38,14 @@ variable "vpc_cidr" {
 }
 
 variable "nat_gateway_count" {
-  description = "1 (staging) / 2 (production)"
+  description = "1 in both environments today (production since 2026-10-16, owner-accepted)"
   type        = number
+}
+
+variable "nat_route_mode" {
+  description = "spread (default) or first. See modules/network: P1-1 adds NATs with first, then switches to spread."
+  type        = string
+  default     = "spread"
 }
 
 # ── Naming / DNS ─────────────────────────────────────────────────────────────
@@ -294,6 +300,20 @@ variable "worker_health_requires_200" {
   description = "P3-02: worker container health check needs a real 200 from /healthz. Default false; set true only after the image with the /healthz route is the running one."
   type        = bool
   default     = false
+}
+
+# P1-3 (specs/023): roll an API deployment back when the 5xx-rate or unhealthy-target alarm fires
+# during the rollout. Names are built as strings (no resource reference, so no module cycle);
+# both alarms exist only when minimal_alarms = false. Off until rehearsed on staging.
+variable "enable_ecs_deployment_alarms" {
+  description = "Attach critical-api-5xx-rate and warning-alb-unhealthy-targets to the API deployment (rollback = true)."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !(var.enable_ecs_deployment_alarms && var.minimal_alarms)
+    error_message = "enable_ecs_deployment_alarms needs minimal_alarms = false (the alarms it names are not created otherwise)."
+  }
 }
 
 variable "minimal_alarms" {
@@ -558,6 +578,25 @@ variable "enable_backup_restore_testing" {
   description = "P2-4 / BDR-02: monthly AWS Backup restore test of the latest RDS recovery point."
   type        = bool
   default     = false
+}
+
+# P1-4 (specs/023): data checks on each restore test (modules/backup/restore-validation.tf and the
+# restore-validator task in modules/ecs). Off until the owner approves the apply.
+variable "enable_restore_validation" {
+  description = "Run read-only data checks on the instance each monthly restore test creates and report them to AWS Backup."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.enable_restore_validation || var.enable_backup_restore_testing
+    error_message = "enable_restore_validation needs enable_backup_restore_testing = true."
+  }
+}
+
+variable "restore_validation_max_data_age_hours" {
+  description = "Fail when the restored copy's newest appointment/user row is older than this many hours. 0 = off (pre-launch). After launch: 192 (7-day selection window + a day)."
+  type        = number
+  default     = 0
 }
 
 variable "enable_detection_services" {

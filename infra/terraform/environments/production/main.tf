@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.10.0"
+  required_version = "~> 1.16.4" # P2-3: 1.16.x only, so one newer laptop cannot upgrade the state format
 
   required_providers {
     aws = {
@@ -77,6 +77,7 @@ module "platform" {
   availability_zone_ids    = var.availability_zone_ids
   vpc_cidr                 = var.vpc_cidr
   nat_gateway_count        = var.nat_gateway_count
+  nat_route_mode           = var.nat_route_mode
 
   domain       = var.domain
   email_domain = var.domain
@@ -138,6 +139,9 @@ module "platform" {
   enable_detection_services     = var.enable_detection_services
   enable_uploads_backup         = var.enable_uploads_backup
   enable_backup_restore_testing = var.enable_backup_restore_testing
+  enable_backup_freshness_alarm = var.enable_backup_freshness_alarm
+  enable_restore_validation     = var.enable_restore_validation
+  enable_ecs_deployment_alarms  = var.enable_ecs_deployment_alarms
   enable_synthetics_canary      = var.enable_synthetics_canary
 
   # SIA-21: 90 days of app, WAF, RDS and ElastiCache logs (was 30) so an intrusion found late can

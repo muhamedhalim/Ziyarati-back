@@ -253,6 +253,24 @@ variable "enable_backup_freshness_alarm" {
   default     = false
 }
 
+variable "backup_freshness_dimensions" {
+  description = "Infra readiness P0-6: dimensions of the freshness alarm's metric. AWS Backup publishes NumberOfBackupJobsCompleted per ResourceType and BackupVaultName (AWS Backup devguide, cloudwatch.html); a dimension set AWS does not publish is a missing metric, which this alarm treats as breaching. Must match `aws cloudwatch list-metrics --namespace AWS/Backup --metric-name NumberOfBackupJobsCompleted` exactly. Empty = the old dimensionless form."
+  type        = map(string)
+  default     = {}
+}
+
+variable "rds_read_latency_threshold_seconds" {
+  description = "Infra readiness P0-6: warn when RDS ReadLatency p90 stays above this for 5 minutes. 0.02 s is AWS's recommended-alarm starting point; tune it from the 14-day baseline."
+  type        = number
+  default     = 0.02
+}
+
+variable "rds_write_latency_threshold_seconds" {
+  description = "Infra readiness P0-6: warn when RDS WriteLatency p90 stays above this for 5 minutes. 0.02 s is AWS's recommended-alarm starting point; tune it from the 14-day baseline. Expect it to fire while a Multi-AZ conversion loads the standby."
+  type        = number
+  default     = 0.02
+}
+
 # ── P1 additions (infra audit 2026-11-13) ───────────────────────────────────
 variable "enable_renewal_alarms" {
   description = "P1-4 / MON-03: alarm when the daily subscription renewal run is missing and on declined renewals. Enable together with TAP_RECURRING_ENABLED, AFTER the image that emits subscription.renewal.* is live (a missing event is treated as breaching)."

@@ -82,8 +82,9 @@ resource "aws_route_table_association" "public" {
 
 # ── NAT (egress for OpenAI / Meta / Tap / AWS APIs) ─────────────────────
 # nat_gateway_count NATs in the first N AZs; app subnet i routes to NAT
-# (i mod N). Production uses 2 so one AZ loss cannot stop new tasks pulling
-# images or reading secrets; staging uses 1.
+# (i mod N), or to NAT 0 while nat_route_mode = "first" (P1-1 phase 1).
+# Production and staging run 1 today (2026-10-16 owner decision): losing that
+# NAT's AZ stops outbound calls and new task launches everywhere (specs/023 R-02).
 resource "aws_eip" "nat" {
   count  = var.nat_gateway_count
   domain = "vpc"
@@ -109,7 +110,7 @@ resource "aws_route" "app_default" {
   count                  = local.az_count
   route_table_id         = aws_route_table.app[count.index].id
   destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = aws_nat_gateway.this[count.index % var.nat_gateway_count].id
+  nat_gateway_id         = aws_nat_gateway.this[var.nat_route_mode == "first" ? 0 : count.index % var.nat_gateway_count].id
 }
 
 resource "aws_route_table_association" "app" {

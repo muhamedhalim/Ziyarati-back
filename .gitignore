@@ -156,6 +156,7 @@ scripts/perf/load/*.txt
 /infra/**/backend.hcl
 # Built by archive_file in modules/monitoring/p1-canary.tf on every plan.
 /infra/**/.canary.zip
+/infra/**/.restore-validator.zip
 /infra/**/__pycache__/
 # Terraform plan renderings and SQL transcripts from a past review: working artefacts, not documentation.
 /infra/docs/db-access-review/

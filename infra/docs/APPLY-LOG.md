@@ -16,8 +16,14 @@ same pull request or commit as any tfvars change it needed. Never paste plan out
 
 Rules:
 - Applies come from a reviewed plan only (`terraform.yml` dispatch, or the operator session in
-  `infra/scripts/operator-session.*`). Keep `multi_az = false` (accepted risk V-1).
+  `infra/scripts/operator-session.*`). Keep `multi_az = false` (accepted risk V-1) until the reviewed in-place
+  Multi-AZ change (specs/023 report §6, P0-5) is approved on its own.
 - `destroy` > 0 on a data resource (RDS, S3 documents, backup vault, KMS key) stops the apply: re-plan and
-  get a second review.
+  get a second review. Since specs/023 P0-2 this is enforced by `infra/scripts/tf-plan-guard.cjs`: it refuses a
+  plan that deletes or replaces a protected resource (data stores, KMS, backups, secrets, network anchors,
+  ALB/WAF, ECS services) or weakens a safeguard (deletion protection off, backup retention 0, `force_destroy`
+  on, ...). A reviewed exception lists the exact addresses in the dispatch input `allow_destroy`, and is
+  recorded here. Operator-session applies run it by hand first:
+  `terraform show -json tfplan | node infra/scripts/tf-plan-guard.cjs -`.
 - The nightly drift job (`terraform.yml` schedule) opens an issue "Terraform drift: production" when the live
   account and the code diverge; an apply that closes drift references that issue here.

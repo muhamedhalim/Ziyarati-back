@@ -86,6 +86,44 @@ run "backup_freshness_alarm_covers_26_hours_and_breaches_on_silence" {
   }
 }
 
+# Infra readiness P0-6: AWS publishes NumberOfBackupJobsCompleted per ResourceType + BackupVaultName; the alarm
+# must watch exactly the series it is given (a series AWS never publishes = missing = permanent ALARM).
+run "backup_freshness_alarm_watches_the_published_series" {
+  command = plan
+
+  variables {
+    enable_backup_freshness_alarm = true
+    backup_freshness_dimensions   = { ResourceType = "RDS", BackupVaultName = "zt-test-primary" }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.backup_freshness[0].dimensions == tomap({ ResourceType = "RDS", BackupVaultName = "zt-test-primary" })
+    error_message = "The freshness alarm must carry the RDS / primary-vault dimensions"
+  }
+}
+
+run "rds_latency_and_every_valkey_node_replication_lag_are_alarmed" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.simple["warning-rds-read-latency"].extended_statistic == "p90" &&
+      aws_cloudwatch_metric_alarm.simple["warning-rds-read-latency"].threshold == 0.02 &&
+      aws_cloudwatch_metric_alarm.simple["warning-rds-write-latency"].metric_name == "WriteLatency" &&
+      aws_cloudwatch_metric_alarm.simple["warning-rds-write-latency"].evaluation_periods == 5
+    )
+    error_message = "RDS read/write latency must be alarmed (p90 > 20 ms for 5 min by default)"
+  }
+
+  assert {
+    condition = alltrue([
+      for node in ["zt-test-valkey-001", "zt-test-valkey-002"] :
+      contains(keys(aws_cloudwatch_metric_alarm.p1), "warning-redis-replication-lag-${node}")
+    ])
+    error_message = "Replication lag must be watched on every node: after a failover the original primary is the replica"
+  }
+}
+
 run "security_event_rules_exist_and_are_regional" {
   command = plan
 

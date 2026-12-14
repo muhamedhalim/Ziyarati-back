@@ -40,11 +40,25 @@ immediately.
 Why it is not on by default: it changes how every task boots, and the only proof that nothing else depends on
 boot-time migration is a real deploy.
 
+## Lock waits and lock holds (infra readiness P1-5, 2026-12-14, specs/023 §13)
+
+| Piece | Behaviour |
+|---|---|
+| `applyDdlLockTimeout` (`src/config/run-migrations-with-lock.ts`, applied by the boot runner AND `migrate.js run/revert`) | Every migration that runs in its own transaction starts with `SET LOCAL lock_timeout = '5s'`. An `ALTER TABLE` that cannot get its lock in 5 s fails instead of queueing (and making every later query on that table queue behind it); the transaction rolls back, the deploy stops before any service rolls, retry at a quieter time. `MIGRATION_DDL_LOCK_TIMEOUT` (`500ms`, `10s`, `1min`; `0`/`off` disables). A migration's own `SET LOCAL lock_timeout` still wins. |
+| `transaction = false` migrations | **Not** given a lock timeout: they are the `CREATE INDEX CONCURRENTLY` ones, and a timeout in CONCURRENTLY's wait phase leaves an INVALID index that a later `IF NOT EXISTS` would silently skip. |
+| `scripts/ci/check-migration-safety.cjs` (backend CI, PRs and pushes; existing P4-03 lint) | Now also fails a new/changed migration whose `up()` HOLDS a lock for a scan or rewrite on a table it did not create: `CREATE INDEX` without `CONCURRENTLY`, `FOREIGN KEY`/`CHECK` without `NOT VALID`, `DELETE`/`UPDATE` without `WHERE`. Reviewed exception for a known-small table: `// lock-ok: <reason>`. Destructive statements still need `// contract-phase: <reason>`. |
+
+Expand / contract, in short: a release may only ADD (nullable or defaulted columns, new tables, indexes
+`CONCURRENTLY`, constraints `NOT VALID` then `VALIDATE`), because a failed roll goes back to the PREVIOUS image on
+the NEW schema. Drops, renames and type changes wait for a later release (at least one release and 24 h), with a
+pre-migration recovery point (`PREDEPLOY_RECOVERY_POINT=on`) and the owner's sign-off. Large backfills run as
+batched jobs, never inside a migration transaction. For reference, the existing 376-migration chain would
+trigger the lock rules about 215 times (130 of them plain `CREATE INDEX`): harmless on the small tables of the
+time, which is why only NEW migrations are judged.
+
 ## Not changed
 
-* The migrate task's own timeout inside Fargate (none), and statement/lock timeouts for individual migrations
-  (a waiting `ALTER TABLE` can still queue behind a long transaction and block readers; use `lock_timeout` inside
-  the specific migration when adding DDL to a busy table).
+* The migrate task's own timeout inside Fargate (none). (Lock waits are now bounded, above.)
 * The 192-migration chain and its ordering. The `1730058000000-ReviewRequestDelaySettings` migration sorts before
   the latest applied ones; TypeORM applies out-of-order timestamps by name, but verify it on a restored copy of
   production before the first deploy of the review-request feature.

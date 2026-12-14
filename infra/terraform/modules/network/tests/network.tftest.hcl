@@ -101,6 +101,47 @@ run "subnets_and_nat" {
   }
 }
 
+run "nat_routes_spread_by_default" {
+  command = apply # mocked provider; NAT ids are only known after apply
+
+  variables {
+    nat_gateway_count = 3
+  }
+
+  assert {
+    condition = (
+      aws_route.app_default[0].nat_gateway_id == aws_nat_gateway.this[0].id &&
+      aws_route.app_default[1].nat_gateway_id == aws_nat_gateway.this[1].id &&
+      aws_route.app_default[2].nat_gateway_id == aws_nat_gateway.this[2].id
+    )
+    error_message = "With 3 NATs and the default mode, each app subnet must leave through the NAT in its own AZ"
+  }
+}
+
+run "nat_route_mode_first_adds_nats_without_moving_traffic" {
+  command = apply # mocked provider; NAT ids are only known after apply
+
+  variables {
+    nat_gateway_count = 3
+    nat_route_mode    = "first"
+  }
+
+  assert {
+    condition     = length(aws_nat_gateway.this) == 3 && alltrue([for r in aws_route.app_default : r.nat_gateway_id == aws_nat_gateway.this[0].id])
+    error_message = "Phase 1 must create the NATs but keep every app subnet on NAT 0"
+  }
+}
+
+run "nat_route_mode_is_validated" {
+  command = plan
+
+  variables {
+    nat_route_mode = "per_az"
+  }
+
+  expect_failures = [var.nat_route_mode]
+}
+
 run "flow_logs_are_reject_only_and_private" {
   command = plan
 
