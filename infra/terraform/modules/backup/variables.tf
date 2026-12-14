@@ -160,3 +160,14 @@ variable "restore_validation_alarm_topic_arn" {
   type        = string
   default     = ""
 }
+
+variable "restore_testing_schedule" {
+  description = "When the restore test runs (AWS Backup schedule expression, UTC). Default: the 1st of each month 05:00."
+  type        = string
+  default     = "cron(0 5 1 * ? *)"
+
+  validation {
+    condition     = can(regex("^(cron|rate)\\(.+\\)$", var.restore_testing_schedule))
+    error_message = "restore_testing_schedule must be cron(...) or rate(...)."
+  }
+}

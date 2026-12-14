@@ -1,0 +1,55 @@
+name: PostgreSQL 18 compatibility
+
+# specs/023 §3 (PostgreSQL 18 assessment). Production runs PostgreSQL 17; this keeps proving that the
+# whole migration chain (from empty, with the up/down/up checks of scripts/verify-migrations.ts) still runs
+# on the upgrade target, so the upgrade is never blocked by a migration nobody tested on 18.
+# Informational: weekly and on demand, never a required check. First local run (2026-12-14, PostgreSQL
+# 18.6 / pgvector image): 305 migrations, 227 checks passed, 0 failed.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "40 4 * * 1" # Mondays 04:40 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-18-compat
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24.22.1" # same as backend-ci.yml
+
+jobs:
+  migrations-on-pg18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      MIGRATION_TEST_DB: ziyarati_pg18compat
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Server version
+        run: psql "$DATABASE_URL" -tAc "select version()"
+      - name: Migration chain from empty on PostgreSQL 18, with up/down/up checks
+        run: npm run migration:verify

@@ -1,6 +1,6 @@
 # Alarms map 1:1 to SCALING-ROADMAP.md §1 (S-xx). Every alarm names its
-# severity in the alarm name and description; both severities go to the same
-# SNS topic in Phase 1 (one small team), routed to PagerDuty/Slack in Phase 2.
+# severity in the alarm name. WHO GETS MAILED is decided in notification-policy.tf
+# (critical = mail + recovery mail, high = mail, warning = dashboard only).
 
 terraform {
   required_providers {
@@ -374,10 +374,11 @@ locals {
 }
 
 resource "aws_cloudwatch_metric_alarm" "simple" {
-  for_each = var.minimal_alarms ? {} : local.simple_alarms
+  # minimal_alarms (staging) still creates the deployment-protection alarm when deployment_alarms is set.
+  for_each = var.minimal_alarms ? { for k, v in local.simple_alarms : k => v if var.deployment_alarms && contains(local.deployment_alarm_keys, k) } : local.simple_alarms
 
   alarm_name          = "${var.name}-${each.key}"
-  alarm_description   = each.value.desc
+  alarm_description   = "${local.alarm_description_prefix[each.key]}${each.value.desc}"
   namespace           = each.value.ns
   metric_name         = each.value.metric
   statistic           = contains(["Minimum", "Maximum", "Average", "Sum", "SampleCount"], each.value.stat) ? each.value.stat : null
@@ -388,9 +389,9 @@ resource "aws_cloudwatch_metric_alarm" "simple" {
   period              = each.value.period
   evaluation_periods  = each.value.evals
   treat_missing_data  = each.value.missing
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-  tags                = local.tags
+  alarm_actions       = local.alarm_actions[each.key]
+  ok_actions          = local.ok_actions[each.key]
+  tags                = local.alarm_severity_tags[each.key]
 }
 
 # PAY-017: the daily Tap provider reconciliation (03:00 UTC) did not log its summary for 30 h.
@@ -405,7 +406,7 @@ resource "aws_cloudwatch_metric_alarm" "provider_reconcile_missing" {
   count = var.enable_provider_reconcile_alarm && !var.minimal_alarms ? 1 : 0
 
   alarm_name          = "${var.name}-critical-provider-reconcile-missing"
-  alarm_description   = "PAY-017: the daily Tap provider reconciliation did not run in the last 30 h - fees, payouts and discrepancies are not being compared with Tap. Check the worker, the payments queue and Redis, then re-run payments.providerReconcile"
+  alarm_description   = "${local.alarm_description_prefix["critical-provider-reconcile-missing"]}PAY-017: the daily Tap provider reconciliation did not run in the last 30 h - fees, payouts and discrepancies are not being compared with Tap. Check the worker, the payments queue and Redis, then re-run payments.providerReconcile"
   namespace           = "ZiyaraTech/${var.environment}"
   metric_name         = "ProviderReconcileRuns"
   statistic           = "Sum"
@@ -415,25 +416,26 @@ resource "aws_cloudwatch_metric_alarm" "provider_reconcile_missing" {
   evaluation_periods  = 5
   datapoints_to_alarm = 5
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-  tags                = local.tags
+  alarm_actions       = local.alarm_actions["critical-provider-reconcile-missing"]
+  ok_actions          = local.ok_actions["critical-provider-reconcile-missing"]
+  tags                = local.alarm_severity_tags["critical-provider-reconcile-missing"]
 }
 
 # 5xx RATE, not count: ignore periods with < 50 requests so 1 error at 3 am
 # does not page anyone.
 resource "aws_cloudwatch_metric_alarm" "alb_5xx_rate" {
-  for_each = var.minimal_alarms ? {} : { warning = 1, critical = 5 }
+  # critical-api-5xx-rate is also an ECS deployment-protection alarm, so it can exist without the full catalogue.
+  for_each = var.minimal_alarms ? (var.deployment_alarms ? { critical = 5 } : {}) : { warning = 1, critical = 5 }
 
   alarm_name          = "${var.name}-${each.key}-api-5xx-rate"
-  alarm_description   = "S-06: API 5xx > ${each.value}% of requests (min 50 req/min)"
+  alarm_description   = "${local.alarm_description_prefix["${each.key}-api-5xx-rate"]}S-06: API 5xx > ${each.value}% of requests (min 50 req/min, 3 of 5 minutes). Impact: users get errors. Action: check the latest deploy first (roll back the app), then RDS/Valkey health."
   comparison_operator = "GreaterThanThreshold"
   threshold           = each.value
   evaluation_periods  = 5
   datapoints_to_alarm = 3
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["${each.key}-api-5xx-rate"]
+  ok_actions          = local.ok_actions["${each.key}-api-5xx-rate"]
 
   metric_query {
     id          = "rate"
@@ -472,7 +474,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_5xx_rate" {
     }
   }
 
-  tags = local.tags
+  tags = local.alarm_severity_tags["${each.key}-api-5xx-rate"]
 }
 
 # ── External health check (RETAINED, UNALARMED — pending a decision) ─────────
@@ -672,13 +674,15 @@ resource "aws_sns_topic_policy" "infra_events" {
 locals {
   infra_event_rules = {
     rds-instance = {
-      description = "RDS instance failover / failure / availability / low storage / recovery / deletion"
+      # Alert-noise policy (specs/023): "availability" (every start/stop/reboot, incl. maintenance) and "recovery"
+      # are informational and no longer mail; an outage is caught by critical-rds-no-connections and the API alarms.
+      description = "RDS instance failover / failure / low storage / deletion"
       pattern = {
         source        = ["aws.rds"]
         "detail-type" = ["RDS DB Instance Event"]
         detail = {
           SourceIdentifier = [var.rds_identifier]
-          EventCategories  = ["failover", "failure", "availability", "low storage", "recovery", "deletion"]
+          EventCategories  = ["failover", "failure", "low storage", "deletion"]
         }
       }
     }
@@ -734,8 +738,15 @@ locals {
   }
 }
 
+# Alert-noise policy (specs/023): one stopped task is a symptom, not an action. A crash loop mailed once per task;
+# the sustained impact is covered by critical-api-tasks-below-min / critical-worker-not-running and a failed
+# rollout by ecs-deployment-failed. Opt back in with email_ecs_task_failure_events = true.
+locals {
+  infra_event_rules_enabled = { for k, v in local.infra_event_rules : k => v if k != "ecs-task-failed" || var.email_ecs_task_failure_events }
+}
+
 resource "aws_cloudwatch_event_rule" "infra" {
-  for_each      = local.infra_event_rules
+  for_each      = local.infra_event_rules_enabled
   name          = "${var.name}-${each.key}"
   description   = each.value.description
   event_pattern = jsonencode(each.value.pattern)
@@ -743,7 +754,7 @@ resource "aws_cloudwatch_event_rule" "infra" {
 }
 
 resource "aws_cloudwatch_event_target" "infra" {
-  for_each = local.infra_event_rules
+  for_each = local.infra_event_rules_enabled
   rule     = aws_cloudwatch_event_rule.infra[each.key].name
   arn      = aws_sns_topic.infra_events.arn
 
@@ -759,7 +770,7 @@ resource "aws_cloudwatch_event_target" "infra" {
 resource "aws_cloudwatch_metric_alarm" "backup_freshness" {
   count               = var.enable_backup_freshness_alarm ? 1 : 0
   alarm_name          = "${var.name}-backup-no-completed-job-26h"
-  alarm_description   = "HIGH: AWS Backup has completed no backup job for 26 hours (the plan runs daily). Check start-backup-job history, the RDS state, and the backup role."
+  alarm_description   = "CRITICAL | ${var.environment} | AWS Backup has completed no backup job for 26 hours (the plan runs daily). Impact: the newest restorable copy keeps getting older (data-loss risk). Action: check start-backup-job history, the RDS state (a stopped instance cannot be backed up) and the backup role."
   namespace           = "AWS/Backup"
   metric_name         = "NumberOfBackupJobsCompleted"
   statistic           = "Sum"

@@ -293,7 +293,7 @@ resource "aws_cloudwatch_metric_alarm" "logs" {
   for_each = var.minimal_alarms ? {} : local.log_alarms
 
   alarm_name          = "${var.name}-${each.key}"
-  alarm_description   = each.value.desc
+  alarm_description   = "${local.alarm_description_prefix[each.key]}${each.value.desc}"
   namespace           = local.logs_ns
   metric_name         = each.value.metric
   statistic           = each.value.stat
@@ -303,9 +303,9 @@ resource "aws_cloudwatch_metric_alarm" "logs" {
   period              = each.value.period
   evaluation_periods  = each.value.evals
   treat_missing_data  = each.value.missing
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-  tags                = local.tags
+  alarm_actions       = local.alarm_actions[each.key]
+  ok_actions          = local.ok_actions[each.key]
+  tags                = local.alarm_severity_tags[each.key]
 }
 
 # Application-level 5xx ratio from the access log. Complements the ALB alarm
@@ -315,14 +315,14 @@ resource "aws_cloudwatch_metric_alarm" "logs" {
 # does not page anyone.
 resource "aws_cloudwatch_metric_alarm" "app_5xx_ratio" {
   alarm_name          = "${var.name}-warning-app-5xx-ratio"
-  alarm_description   = "L-02: application 5xx > ${var.http_5xx_ratio_percent}% of requests (min ${var.http_5xx_min_requests} requests per ${var.http_5xx_period_seconds}s). Query 'errors-last-hour' and 'route-latency'."
+  alarm_description   = "${local.alarm_description_prefix["warning-app-5xx-ratio"]}L-02: application 5xx > ${var.http_5xx_ratio_percent}% of requests (min ${var.http_5xx_min_requests} requests per ${var.http_5xx_period_seconds}s). Query 'errors-last-hour' and 'route-latency'."
   comparison_operator = "GreaterThanThreshold"
   threshold           = var.http_5xx_ratio_percent
   evaluation_periods  = 3
   datapoints_to_alarm = 2
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["warning-app-5xx-ratio"]
+  ok_actions          = local.ok_actions["warning-app-5xx-ratio"]
 
   metric_query {
     id          = "ratio"
@@ -375,13 +375,13 @@ resource "aws_cloudwatch_contributor_insight_rule" "failed_logins_by_ip" {
 resource "aws_cloudwatch_metric_alarm" "failed_logins_single_ip" {
   count               = var.enable_failed_login_ip_rule ? 1 : 0
   alarm_name          = "${var.name}-warning-failed-logins-single-ip"
-  alarm_description   = "L-03b: one source address made >= ${var.failed_login_ip_threshold} failed logins in 5 min. Query 'failed-logins-by-ip'; client_ip is a /24 or /48 network, and for browser traffic the Vercel egress network: confirm the source before any WAF block."
+  alarm_description   = "${local.alarm_description_prefix["warning-failed-logins-single-ip"]}L-03b: one source address made >= ${var.failed_login_ip_threshold} failed logins in 5 min. Query 'failed-logins-by-ip'; client_ip is a /24 or /48 network, and for browser traffic the Vercel egress network: confirm the source before any WAF block."
   comparison_operator = "GreaterThanOrEqualToThreshold"
   threshold           = var.failed_login_ip_threshold
   evaluation_periods  = 1
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["warning-failed-logins-single-ip"]
+  ok_actions          = local.ok_actions["warning-failed-logins-single-ip"]
 
   metric_query {
     id          = "top"

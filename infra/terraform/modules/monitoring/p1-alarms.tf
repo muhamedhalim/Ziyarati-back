@@ -170,7 +170,7 @@ resource "aws_cloudwatch_metric_alarm" "p1" {
   for_each = var.minimal_alarms ? {} : local.p1_alarms
 
   alarm_name          = "${var.name}-${each.key}"
-  alarm_description   = each.value.desc
+  alarm_description   = "${local.alarm_description_prefix[each.key]}${each.value.desc}"
   namespace           = each.value.ns
   metric_name         = each.value.metric
   statistic           = each.value.stat
@@ -180,9 +180,9 @@ resource "aws_cloudwatch_metric_alarm" "p1" {
   period              = each.value.period
   evaluation_periods  = each.value.evals
   treat_missing_data  = each.value.missing
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-  tags                = local.tags
+  alarm_actions       = local.alarm_actions[each.key]
+  ok_actions          = local.ok_actions[each.key]
+  tags                = local.alarm_severity_tags[each.key]
 
   depends_on = [aws_cloudwatch_log_metric_filter.p1]
 }
@@ -192,7 +192,7 @@ resource "aws_cloudwatch_metric_alarm" "renewal_run_missing" {
   count = var.enable_renewal_alarms && !var.minimal_alarms ? 1 : 0
 
   alarm_name          = "${var.name}-critical-renewal-run-missing"
-  alarm_description   = "A7 / MON-03: the daily subscription renewal run (02:15 UTC) did not complete in the last 30 h: PAST_DUE subscriptions are not being billed. Check the worker, the subscriptions queue and Redis."
+  alarm_description   = "${local.alarm_description_prefix["critical-renewal-run-missing"]}A7 / MON-03: the daily subscription renewal run (02:15 UTC) did not complete in the last 30 h: PAST_DUE subscriptions are not being billed. Check the worker, the subscriptions queue and Redis."
   namespace           = local.p1_namespace
   metric_name         = "RenewalRunsCompleted"
   statistic           = "Sum"
@@ -202,8 +202,8 @@ resource "aws_cloudwatch_metric_alarm" "renewal_run_missing" {
   evaluation_periods  = 5
   datapoints_to_alarm = 5
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["critical-renewal-run-missing"]
+  ok_actions          = local.ok_actions["critical-renewal-run-missing"]
   tags                = local.tags
 
   depends_on = [aws_cloudwatch_log_metric_filter.p1]
@@ -214,7 +214,7 @@ resource "aws_cloudwatch_metric_alarm" "sns_delivery_failed" {
   count = var.minimal_alarms ? 0 : 1
 
   alarm_name          = "${var.name}-critical-sns-delivery-failed"
-  alarm_description   = "A12 / SNS-01: SNS failed to deliver a notification from the alerts topic. Alerts may not be reaching anyone; check the subscriptions (pending or bouncing mailbox)."
+  alarm_description   = "CRITICAL | ${var.environment} | A12 / SNS-01: SNS failed to deliver a notification from the alerts topic. Alerts may not be reaching anyone; check the subscriptions (pending or bouncing mailbox)."
   namespace           = "AWS/SNS"
   metric_name         = "NumberOfNotificationsFailed"
   statistic           = "Sum"

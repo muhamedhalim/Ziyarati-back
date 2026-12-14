@@ -38,6 +38,13 @@ variable "vpc_cidr" {
 
 variable "nat_gateway_count" {
   type = number
+
+  # OWNER DECISION 2026-12-14 (specs/023): exactly one NAT gateway; every private app subnet leaves through it.
+  # The single-AZ egress risk is accepted. Changing this needs a new written decision AND this check edited.
+  validation {
+    condition     = var.nat_gateway_count == 1
+    error_message = "Production runs exactly one NAT gateway (owner decision 2026-12-14, specs/023). Record a new decision before changing it."
+  }
 }
 
 # P1-1 (specs/023 REPORT §16): "first" while new NATs are added and partner allow-lists updated,
@@ -171,9 +178,14 @@ variable "enable_air_gapped_backup" {
 }
 
 variable "dr_backup_region" {
-  description = "Decision D-1 — empty until residency sign-off"
+  description = "Decision D-1: the ONE DR Region (owner decision 2026-12-14: exactly one). Empty until the Region and the data-residency question are approved in writing (infra/docs/DR-REGION-DESIGN.md)."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.dr_backup_region == "" || (can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.dr_backup_region)) && var.dr_backup_region != var.aws_region)
+    error_message = "dr_backup_region must be empty or ONE AWS Region code other than aws_region (a DR copy in the primary Region protects nothing)."
+  }
 }
 
 variable "github_repository" {
@@ -420,6 +432,12 @@ variable "enable_restore_validation" {
 # P1-3 (specs/023): roll an API deployment back when the 5xx-rate or unhealthy-target alarm fires.
 # Rehearse on staging (interaction with wait-ecs-rollout.sh) before true.
 variable "enable_ecs_deployment_alarms" {
+  type    = bool
+  default = false
+}
+
+# Alert-noise policy (specs/023 §Alerts): rollback switch. true = every alarm mails on ALARM and OK again.
+variable "email_all_alarm_states" {
   type    = bool
   default = false
 }

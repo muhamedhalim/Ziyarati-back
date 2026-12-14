@@ -10,9 +10,11 @@ locals {
   # P1-4: restore validation needs the backup module and its restore testing plan.
   restore_validation = var.enable_restore_validation && var.enable_backup_restore_testing && var.db.backup_enabled
 
-  # P1-3: names match modules/monitoring (alb_5xx_rate "critical", simple_alarms key).
+  # P1-3: the names come from modules/monitoring (deployment_alarm_names), which fails the PLAN if it would name an
+  # alarm it does not create. create_ecs_deployment_alarms builds the alarms without attaching them (staging
+  # rehearsal step 1), so a first apply never points ECS at an alarm that does not exist yet.
   ecs_deployment_alarm_names = {
-    api = var.enable_ecs_deployment_alarms ? ["${local.name}-critical-api-5xx-rate", "${local.name}-warning-alb-unhealthy-targets"] : []
+    api = var.enable_ecs_deployment_alarms ? module.monitoring.deployment_alarm_names : []
   }
 
   # ── Fixed runtime contract (DEPLOYMENT.md §4). tfvars cannot override these:
@@ -348,6 +350,8 @@ module "monitoring" {
   enable_queue_emf_alarms         = var.enable_queue_emf_alarms
   enable_synthetics_canary        = var.enable_synthetics_canary
   minimal_alarms                  = var.minimal_alarms
+  deployment_alarms               = var.enable_ecs_deployment_alarms || var.create_ecs_deployment_alarms
+  email_all_alarm_states          = var.email_all_alarm_states # alert-noise policy rollback switch (specs/023)
   enable_security_event_rules     = var.enable_security_event_rules
   tags                            = local.tags
 
@@ -404,9 +408,10 @@ module "backup" {
   # P3-3: staging keeps the vault (it may hold recovery points under a vault lock) but selects nothing, so no job runs.
   protect_rds = var.enable_aws_backup_plan
 
-  enable_air_gapped_copy = var.enable_air_gapped_backup
-  s3_bucket_arns         = var.enable_uploads_backup ? [module.s3_uploads.bucket_arn] : []
-  enable_restore_testing = var.enable_backup_restore_testing
+  enable_air_gapped_copy   = var.enable_air_gapped_backup
+  s3_bucket_arns           = var.enable_uploads_backup ? [module.s3_uploads.bucket_arn] : []
+  enable_restore_testing   = var.enable_backup_restore_testing
+  restore_testing_schedule = var.backup_restore_testing_schedule
 
   restore_testing_subnet_group_name  = "${local.name}-data"
   restore_testing_security_group_ids = [module.network.security_group_ids.rds]

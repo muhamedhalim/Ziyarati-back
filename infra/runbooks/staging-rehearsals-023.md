@@ -1,0 +1,125 @@
+# Staging rehearsals before enabling the specs/023 features in production
+
+Each rehearsal is an **AWS change to staging** and needs the owner's go for that session. Production changes come
+only after the matching rehearsal is recorded as PASSED in `specs/023-infrastructure-readiness-dr/REPORT.md` §22, and
+need their own go. Never `-auto-approve`. Staging holds **synthetic data only**; never restore production data there.
+
+Common start: `infra/scripts/staging-power.sh start` (or the documented on-demand start), then from
+`infra/terraform/environments/staging`:
+```bash
+terraform plan -var-file=terraform.tfvars -var-file=rehearsal-023.tfvars -out=rehearsal.plan
+terraform show rehearsal.plan   # review: no "-/+", no destroy of data resources (the CI guard rules apply here too)
+terraform apply rehearsal.plan
+```
+Common end: `terraform plan -var-file=terraform.tfvars` (no overlay) → review → apply, which turns every rehearsal
+switch off again; then `staging-power.sh stop`. Record each result (date, who, outcome, timings) in REPORT §22.
+
+---
+
+## R0. NAT routing (owner decision: exactly one NAT gateway)
+
+Nothing to enable: production already runs one NAT gateway and every private app subnet routes through it
+(`modules/network/main.tf`: `nat_gateway_id = nat[0]` when the count is 1; production root validation refuses any
+count other than 1). Read-only verification (production, operator role):
+```bash
+aws ec2 describe-nat-gateways --filter Name=state,Values=available \
+  --query "NatGateways[].{id:NatGatewayId,subnet:SubnetId,ip:NatGatewayAddresses[0].PublicIp}"           # expect exactly 1
+aws ec2 describe-route-tables --filters Name=tag:Name,Values="zt-production-app-*" \
+  --query "RouteTables[].{rt:RouteTableId,nat:Routes[?DestinationCidrBlock=='0.0.0.0/0'].NatGatewayId|[0]}"  # every app RT -> that NAT
+aws ec2 describe-route-tables --filters Name=tag:Name,Values="zt-production-data-*" \
+  --query "RouteTables[].Routes[?DestinationCidrBlock=='0.0.0.0/0']"                                       # expect [] (data tier has no egress)
+```
+Outbound check without touching anything: the worker's provider-failure alarms and `ProviderFailures` metrics stay
+quiet, and the canary is green. PASS = 1 NAT, every app route table points at it, data route tables have no default route.
+
+---
+
+## R1. ECS deployment rollback on alarms (P1-3)
+
+**What is being proven:** (a) a deployment rolls back when `critical-api-5xx-rate` or `warning-alb-unhealthy-targets`
+enters ALARM during the rollout; (b) a missing or misnamed alarm fails closed; (c) rollback touches task definitions
+only, never the database; (d) `ecs-deploy.sh` / `wait-ecs-rollout.sh` report it correctly.
+
+1. **Apply 1** (overlay as committed: `create_ecs_deployment_alarms = true`). Expect `+` two alarms
+   (`zt-staging-critical-api-5xx-rate`, `zt-staging-warning-alb-unhealthy-targets`), nothing else.
+   `aws cloudwatch describe-alarms --alarm-names zt-staging-critical-api-5xx-rate zt-staging-warning-alb-unhealthy-targets`
+   → both exist, state OK or INSUFFICIENT_DATA.
+2. **Apply 2** (uncomment `enable_ecs_deployment_alarms = true`). Expect `~ aws_ecs_service.api`
+   (`deployment_configuration.alarms` added, `rollback = true`) and nothing else.
+   `aws ecs describe-services --cluster zt-staging --services zt-staging-api --query "services[0].deploymentConfiguration.alarms"`.
+3. **Record the baseline**: `migrate.js show` output through the migrate task (applied + pending migrations), the
+   current task definition, the last-good SHA (`/ziyaratech/staging/last-good-sha`).
+4. **Rollback test**: start a normal staging deploy of a harmless new image (same code, new tag). As soon as the new
+   deployment is `IN_PROGRESS` (an alarm already in ALARM at the start is ignored by ECS), force the alarm:
+   `aws cloudwatch set-alarm-state --alarm-name zt-staging-critical-api-5xx-rate --state-value ALARM --state-reason "R1 rehearsal"`.
+   Expect: ECS marks the deployment `FAILED` and rolls back to the previous task definition; `wait-ecs-rollout.sh`
+   exits 10 ("FAILED and the service was rolled back"); `ecs-deploy.sh` runs its own `rollback_services` (same
+   previous revision, idempotent) and the deploy is reported FAILED; the last-good SHA is unchanged; the
+   `ecs-deployment-failed` EventBridge mail arrives (staging mailbox cannot receive: check the SNS
+   `NumberOfMessagesPublished` metric instead). Repeat with `zt-staging-warning-alb-unhealthy-targets`.
+5. **Database untouched**: `migrate.js show` is identical to step 3, except migrations that the new image itself
+   applied in its migrate step (none for a same-code image). Rollback never runs `down()`; that is by design
+   (expand-only rule, MIGRATIONS-BOUNDED.md).
+6. **Fail-closed checks**
+   - Plan time (already proven in code): the monitoring module refuses to name an alarm it does not create
+     (`terraform_data.deployment_alarms_exist`; tests `deployment_alarms_exist_in_minimal_mode`,
+     `ecs_deployment_alarms_work_with_minimal_alarms`).
+   - Runtime: point the service at a non-existent alarm **on staging only**, through the console
+     (ECS → zt-staging → zt-staging-api → Update service → Deployment options → alarms: `zt-staging-does-not-exist`),
+     then deploy. Record what ECS does: refuses the update, fails the deployment, or ignores the alarm. If ECS
+     ignores it (fail-open), the plan-time guard is the only protection: record that in REPORT §22 and keep the rule
+     "deployment alarms are only ever set through Terraform". Restore with a plain Terraform apply.
+7. **Timing**: note how much longer a successful deploy takes with alarms on (ECS bake time) and check that
+   `ROLLOUT_TIMEOUT_SECONDS` (`ecs-deploy.sh` → `wait-ecs-rollout.sh`) still covers it.
+
+PASS = steps 4–6 behave as described, timings recorded. Then production: set `enable_ecs_deployment_alarms = true`
+in the production tfvars (the alarms already exist there), reviewed plan (`~ aws_ecs_service.api` only), owner go.
+
+---
+
+## R2. Monthly restore validation (P1-4)
+
+**What is being proven:** AWS Backup records the result (`ValidationStatus`); the validator logs in with the
+snapshot-era master secret (AWSCURRENT, then AWSPREVIOUS); the restored copy is encrypted; migrations, key tables,
+data keys (when field encryption is on) and optional freshness are checked; a failure pages; production is never
+touched.
+
+1. Uncomment the R2 block in `rehearsal-023.tfvars`; set `backup_restore_testing_schedule` to about 1 hour after the
+   apply (UTC, one-off cron with the year). Apply. Expect `+` restore testing plan/selection, Lambda, its role/log
+   group, EventBridge rule/target, alarm `zt-staging-critical-restore-validation-failed`, the validator ECS task
+   definition; `~` the backup selection (staging now selects its RDS).
+2. Create a recovery point now (staging RDS must be running):
+   ```bash
+   aws backup start-backup-job --backup-vault-name zt-staging-primary --resource-arn <staging RDS ARN> \
+     --iam-role-arn <staging backup role ARN>
+   aws backup list-backup-jobs --by-resource-arn <staging RDS ARN> --query "BackupJobs[0].State"   # wait for COMPLETED
+   ```
+3. At the scheduled time AWS restores the newest point into `awsbackup-restore-test-*`. Then:
+   ```bash
+   aws backup list-restore-jobs --by-created-after <today> \
+     --query "RestoreJobs[].{id:RestoreJobId,s:Status,v:ValidationStatus,m:ValidationStatusMessage}"
+   aws logs tail /aws/lambda/zt-staging-restore-validator --since 2h
+   aws logs tail /ziyaratech/staging/ops --since 2h            # validator task output: each check, never row data
+   ```
+   Expect `ValidationStatus = SUCCESSFUL` and a message naming the KMS key ("storage encrypted (…)").
+4. **Secret versions**: the task log shows which master secret version logged in. If the staging secret has never
+   rotated, AWSPREVIOUS does not exist yet: that is expected; record it.
+5. **Negative test**: set `restore_validation_max_data_age_hours = 1` (staging's newest synthetic row is older than
+   an hour), set the schedule ~1 h ahead again, apply, wait. Expect `ValidationStatus = FAILED`, the Lambda throws,
+   and `zt-staging-critical-restore-validation-failed` goes to ALARM.
+6. **Production isolation**: the Lambda refuses the production identifier and the task refuses the production
+   endpoint (unit tests `index.test.mjs`, validator script tests); confirm in the task log that `PGHOST` was the
+   `awsbackup-restore-test-*` endpoint.
+7. End: plain apply without the overlay (removes the rehearsal resources; staging returns to `enable_aws_backup_plan
+   = false`). Recovery points already in the staging vault stay until their retention ends (vault lock).
+
+PASS = step 3 SUCCESSFUL, step 5 FAILED + alarm, step 6 confirmed. Then production:
+`enable_restore_validation = true` (and, after launch, `restore_validation_max_data_age_hours = 192`), reviewed
+plan, owner go. First production run: the 1st of the next month, 05:00 UTC; check `ValidationStatus` that day.
+
+---
+
+## R3. PostgreSQL 18
+
+Not a switch: see `infra/docs/POSTGRESQL-18-UPGRADE.md` §7 (staging rehearsal) — blocked first on the instance-class
+check in §2 of that document.

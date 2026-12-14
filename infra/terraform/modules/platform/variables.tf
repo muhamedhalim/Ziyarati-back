@@ -303,17 +303,30 @@ variable "worker_health_requires_200" {
 }
 
 # P1-3 (specs/023): roll an API deployment back when the 5xx-rate or unhealthy-target alarm fires
-# during the rollout. Names are built as strings (no resource reference, so no module cycle);
-# both alarms exist only when minimal_alarms = false. Off until rehearsed on staging.
+# during the rollout. The two alarms are created even with minimal_alarms (staging), and the monitoring
+# module refuses at plan time to name an alarm it does not create. Off until rehearsed on staging.
 variable "enable_ecs_deployment_alarms" {
   description = "Attach critical-api-5xx-rate and warning-alb-unhealthy-targets to the API deployment (rollback = true)."
   type        = bool
   default     = false
+}
 
-  validation {
-    condition     = !(var.enable_ecs_deployment_alarms && var.minimal_alarms)
-    error_message = "enable_ecs_deployment_alarms needs minimal_alarms = false (the alarms it names are not created otherwise)."
-  }
+variable "create_ecs_deployment_alarms" {
+  description = "Create the two deployment-protection alarms WITHOUT attaching them (first apply of a rehearsal), so the apply that attaches them never references an alarm that does not exist yet."
+  type        = bool
+  default     = false
+}
+
+variable "email_all_alarm_states" {
+  description = "Alert-noise policy rollback switch (specs/023): true = every alarm mails on ALARM and OK again. Default false."
+  type        = bool
+  default     = false
+}
+
+variable "backup_restore_testing_schedule" {
+  description = "When the monthly restore test runs (AWS Backup cron, UTC). A staging rehearsal sets a time an hour ahead."
+  type        = string
+  default     = "cron(0 5 1 * ? *)"
 }
 
 variable "minimal_alarms" {

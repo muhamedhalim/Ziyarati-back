@@ -231,7 +231,19 @@ jobs:
         working-directory: infra/terraform/environments/${{ matrix.environment }}
         run: |
           TITLE="Terraform drift: ${{ matrix.environment }}"
+          # Alert-noise policy (specs/023 §Alerts): the SAME drift is reported once, not every night. The
+          # fingerprint of the change list goes into the issue; an unchanged list adds no comment and leaves
+          # the run green (the open issue is the reminder). A changed or new list comments and fails the run.
+          FP="$(sort drift.txt | sha256sum | cut -c1-16)"
+          MARK="<!-- drift-fingerprint: ${FP} -->"
+          NUM="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number' || true)"
+          if [ -n "$NUM" ] && gh issue view "$NUM" --repo "$GITHUB_REPOSITORY" --comments --json body,comments \
+               --jq '[.body] + [.comments[].body] | join("\n")' | grep -qF "$MARK"; then
+            echo "::notice::Drift in ${{ matrix.environment }} is unchanged since it was reported in issue #${NUM}; no new comment."
+            exit 0
+          fi
           {
+            echo "$MARK"
             echo "The nightly read-only plan found changes between the Terraform code and the live ${{ matrix.environment }} account (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
             echo
             echo '```'
@@ -241,7 +253,6 @@ jobs:
             echo
             echo "Either apply the reviewed change (infra/docs/TERRAFORM.md) or revert the out-of-band change. Close this issue when the plan is clean."
           } > body.md
-          NUM="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number' || true)"
           if [ -n "$NUM" ]; then
             gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body-file body.md
           else

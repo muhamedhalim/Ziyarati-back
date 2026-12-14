@@ -50,6 +50,13 @@ const productionMajor = (): string => {
  */
 const PLAIN_ALLOWED = new Set(['backend-ci.yml › ai-security › postgres']);
 
+/**
+ * specs/023: the one deliberate NEWER major. postgres-18-compat.yml proves the migration chain on the upgrade
+ * target; it must stay a pgvector image and must be ABOVE production's major (once production moves to 18,
+ * this exception has to be revisited rather than silently matching).
+ */
+const UPGRADE_TARGET = new Map([['postgres-18-compat.yml › migrations-on-pg18 › postgres', 18]]);
+
 const files = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f));
 const withPostgres = files.flatMap((f) =>
   jobs(f).flatMap((j) =>
@@ -79,6 +86,10 @@ describe('CI Postgres services have what the AI layer needs', () => {
     (id, image) => {
       if (PLAIN_ALLOWED.has(id)) {
         expect(image).toBe(`postgres:${productionMajor()}`);
+      } else if (UPGRADE_TARGET.has(id)) {
+        const target = UPGRADE_TARGET.get(id)!;
+        expect(image).toBe(`pgvector/pgvector:pg${target}`);
+        expect(target).toBeGreaterThan(Number(productionMajor()));
       } else {
         expect(image).toBe(`pgvector/pgvector:pg${productionMajor()}`);
       }

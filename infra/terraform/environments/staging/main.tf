@@ -120,6 +120,14 @@ module "platform" {
 
   enable_aws_backup_plan = var.enable_aws_backup_plan
 
+  # specs/023 rehearsals (all off by default; staging/rehearsal-023.tfvars turns them on for a session).
+  create_ecs_deployment_alarms          = var.create_ecs_deployment_alarms
+  enable_ecs_deployment_alarms          = var.enable_ecs_deployment_alarms
+  enable_backup_restore_testing         = var.enable_backup_restore_testing
+  backup_restore_testing_schedule       = var.backup_restore_testing_schedule
+  enable_restore_validation             = var.enable_restore_validation
+  restore_validation_max_data_age_hours = var.restore_validation_max_data_age_hours
+
   log_retention_days  = 14
   deletion_protection = false
   # R2-6 / F-47: staging shares the production account; an interactive shell into its tasks is

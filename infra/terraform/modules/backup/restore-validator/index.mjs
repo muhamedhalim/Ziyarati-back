@@ -101,9 +101,11 @@ export function makeHandler({ backup, rds, ecs, C, env = process.env, pollMs = 1
       if (!identifier) throw new Error(`unexpected created resource ${job.CreatedResourceArn}`);
       if (identifier === env.PRODUCTION_DB_IDENTIFIER) throw new Error('the restored resource is the production instance: refusing');
       const db = await waitAvailable(identifier, deadline);
+      // A copy that is not encrypted at rest would mean the backup chain lost its KMS protection: fail.
+      if (db.StorageEncrypted !== true) throw new Error(`restored instance ${identifier} is not encrypted at rest`);
       const r = await runValidator(db.Endpoint.Address, deadline);
       outcome = r.exitCode === 0
-        ? { status: 'SUCCESSFUL', message: `data checks passed (task ${r.taskId}; logs in ${env.LOG_GROUP})` }
+        ? { status: 'SUCCESSFUL', message: `data checks passed; storage encrypted (${db.KmsKeyId ?? 'key not reported'}) (task ${r.taskId}; logs in ${env.LOG_GROUP})` }
         : { status: 'FAILED', message: `data checks failed: exit ${r.exitCode ?? 'none'} ${r.reason ?? ''} (task ${r.taskId}; logs in ${env.LOG_GROUP})` };
     } catch (err) {
       outcome = { status: 'FAILED', message: `validator error: ${err?.message ?? err}` };

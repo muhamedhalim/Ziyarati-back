@@ -164,7 +164,7 @@ resource "aws_lambda_permission" "restore_completed" {
 resource "aws_cloudwatch_metric_alarm" "restore_validation_failed" {
   count               = local.restore_validation ? 1 : 0
   alarm_name          = "${var.name}-critical-restore-validation-failed"
-  alarm_description   = "P1-4: the monthly restore test's data checks failed or the validator errored. aws backup list-restore-jobs --by-created-after <date> shows ValidationStatusMessage; task logs in ${var.restore_validator_log_group_name}"
+  alarm_description   = "CRITICAL | ${var.name} | P1-4: the monthly restore test's data checks failed or the validator errored. Impact: the backups may not be usable for recovery. Action: aws backup list-restore-jobs --by-created-after <date> shows ValidationStatusMessage; task logs in ${var.restore_validator_log_group_name}"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = aws_lambda_function.restore_validator[0].function_name }

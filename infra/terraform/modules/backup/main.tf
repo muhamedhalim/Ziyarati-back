@@ -249,7 +249,7 @@ resource "aws_backup_restore_testing_plan" "rds" {
   count = var.enable_restore_testing ? 1 : 0
 
   name                         = replace("${var.name}_rds_monthly", "-", "_")
-  schedule_expression          = "cron(0 5 1 * ? *)"
+  schedule_expression          = var.restore_testing_schedule
   schedule_expression_timezone = "UTC"
   start_window_hours           = 4
 

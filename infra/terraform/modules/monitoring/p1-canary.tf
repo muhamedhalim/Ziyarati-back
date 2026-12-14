@@ -142,7 +142,7 @@ resource "aws_cloudwatch_metric_alarm" "canary_failing" {
   count = var.enable_synthetics_canary && !var.minimal_alarms ? 1 : 0
 
   alarm_name          = "${var.name}-critical-external-availability"
-  alarm_description   = "A9 / MON-04: the external canary failed on 2 of the last 3 runs (health or readiness endpoint). From outside, users cannot use the API. Check the ALB, WAF, readiness (database/Redis) and the latest deploy."
+  alarm_description   = "${local.alarm_description_prefix["critical-external-availability"]}A9 / MON-04: the external canary failed on 2 of the last 3 runs (health or readiness endpoint). From outside, users cannot use the API. Check the ALB, WAF, readiness (database/Redis) and the latest deploy."
   namespace           = "CloudWatchSynthetics"
   metric_name         = "SuccessPercent"
   statistic           = "Average"
@@ -153,7 +153,7 @@ resource "aws_cloudwatch_metric_alarm" "canary_failing" {
   evaluation_periods  = 3
   datapoints_to_alarm = 2
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["critical-external-availability"]
+  ok_actions          = local.ok_actions["critical-external-availability"]
   tags                = local.tags
 }

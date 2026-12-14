@@ -142,6 +142,7 @@ module "platform" {
   enable_backup_freshness_alarm = var.enable_backup_freshness_alarm
   enable_restore_validation     = var.enable_restore_validation
   enable_ecs_deployment_alarms  = var.enable_ecs_deployment_alarms
+  email_all_alarm_states        = var.email_all_alarm_states
   enable_synthetics_canary      = var.enable_synthetics_canary
 
   # SIA-21: 90 days of app, WAF, RDS and ElastiCache logs (was 30) so an intrusion found late can

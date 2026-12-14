@@ -259,7 +259,8 @@ run "ecs_deployment_alarms_name_real_alarms" {
   }
 }
 
-run "ecs_deployment_alarms_refuse_minimal_alarms" {
+# Staging runs minimal_alarms: the two protection alarms must still exist there, so the rehearsal is real.
+run "ecs_deployment_alarms_work_with_minimal_alarms" {
   command = plan
 
   variables {
@@ -267,7 +268,24 @@ run "ecs_deployment_alarms_refuse_minimal_alarms" {
     minimal_alarms               = true
   }
 
-  expect_failures = [var.enable_ecs_deployment_alarms]
+  assert {
+    condition     = join(",", module.monitoring.deployment_alarm_names) == "zt-production-critical-api-5xx-rate,zt-production-warning-alb-unhealthy-targets"
+    error_message = "With minimal_alarms the deployment-protection alarms must still be created and named"
+  }
+}
+
+run "ecs_deployment_alarms_can_be_created_without_attaching" {
+  command = plan
+
+  variables {
+    create_ecs_deployment_alarms = true
+    minimal_alarms               = true
+  }
+
+  assert {
+    condition     = length(module.monitoring.deployment_alarm_names) == 2 && length(local.ecs_deployment_alarm_names.api) == 0
+    error_message = "create_ecs_deployment_alarms builds the alarms but attaches nothing"
+  }
 }
 
 # P1-4 (specs/023): restore-test data checks are opt-in and need the restore test itself.

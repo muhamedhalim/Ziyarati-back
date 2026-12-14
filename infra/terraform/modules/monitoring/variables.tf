@@ -357,3 +357,22 @@ variable "otp_verify_failure_threshold" {
   type        = number
   default     = 50
 }
+
+# ── Alert notification policy (specs/023, notification-policy.tf) ──────────────────────────────────────
+variable "email_all_alarm_states" {
+  description = "Rollback switch for the alert-noise policy: true = every alarm mails on ALARM and OK again (pre-2026-12-14 behaviour). Default false = critical mails + recovery, high mails, warning is dashboard only."
+  type        = bool
+  default     = false
+}
+
+variable "email_ecs_task_failure_events" {
+  description = "Also mail every abnormal ECS service task stop (EventBridge ecs-task-failed). Default false: the sustained-impact alarms and ecs-deployment-failed cover it."
+  type        = bool
+  default     = false
+}
+
+variable "deployment_alarms" {
+  description = "P1-3: create the two ECS deployment-protection alarms (critical-api-5xx-rate, warning-alb-unhealthy-targets) even with minimal_alarms, and expose their names in deployment_alarm_names."
+  type        = bool
+  default     = false
+}

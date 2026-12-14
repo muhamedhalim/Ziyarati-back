@@ -185,3 +185,34 @@ variable "db_runtime_role_enabled" {
   type        = bool
   default     = false
 }
+
+# ── specs/023 staging rehearsals (off by default; see environments/staging/rehearsal-023.tfvars) ──────
+variable "create_ecs_deployment_alarms" {
+  type    = bool
+  default = false
+}
+
+variable "enable_ecs_deployment_alarms" {
+  type    = bool
+  default = false
+}
+
+variable "enable_backup_restore_testing" {
+  type    = bool
+  default = false
+}
+
+variable "backup_restore_testing_schedule" {
+  type    = string
+  default = "cron(0 5 1 * ? *)"
+}
+
+variable "enable_restore_validation" {
+  type    = bool
+  default = false
+}
+
+variable "restore_validation_max_data_age_hours" {
+  type    = number
+  default = 0
+}

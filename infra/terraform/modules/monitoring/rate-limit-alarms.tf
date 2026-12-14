@@ -66,7 +66,7 @@ resource "aws_cloudwatch_log_metric_filter" "rate_limit" {
 
 resource "aws_cloudwatch_metric_alarm" "api_429_burst" {
   alarm_name          = "${var.name}-warning-api-429-burst"
-  alarm_description   = "RL-09: > ${var.http_429_burst_threshold} HTTP 429s in 5 min (14-day baseline: 0). Someone is hitting a rate limit hard — check which route in the access log (status=429) and the WAF sampled requests."
+  alarm_description   = "${local.alarm_description_prefix["warning-api-429-burst"]}RL-09: > ${var.http_429_burst_threshold} HTTP 429s in 5 min (14-day baseline: 0). Someone is hitting a rate limit hard — check which route in the access log (status=429) and the WAF sampled requests."
   namespace           = local.logs_ns
   metric_name         = "Http429"
   statistic           = "Sum"
@@ -75,15 +75,15 @@ resource "aws_cloudwatch_metric_alarm" "api_429_burst" {
   threshold           = var.http_429_burst_threshold
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["warning-api-429-burst"]
+  ok_actions          = local.ok_actions["warning-api-429-burst"]
   depends_on          = [aws_cloudwatch_log_metric_filter.rate_limit]
   tags                = local.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "rate_limit_degraded" {
   alarm_name          = "${var.name}-warning-rate-limit-degraded"
-  alarm_description   = "RL-09: a rate limiter fell back to per-task counters (Redis unreachable or full). Limits are now limit x task count until Redis recovers."
+  alarm_description   = "${local.alarm_description_prefix["warning-rate-limit-degraded"]}RL-09: a rate limiter fell back to per-task counters (Redis unreachable or full). Limits are now limit x task count until Redis recovers."
   namespace           = local.logs_ns
   metric_name         = "RateLimitDegraded"
   statistic           = "Sum"
@@ -92,15 +92,15 @@ resource "aws_cloudwatch_metric_alarm" "rate_limit_degraded" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["warning-rate-limit-degraded"]
+  ok_actions          = local.ok_actions["warning-rate-limit-degraded"]
   depends_on          = [aws_cloudwatch_log_metric_filter.rate_limit]
   tags                = local.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "outbox_paused" {
   alarm_name          = "${var.name}-warning-outbox-paused-redis-memory"
-  alarm_description   = "RL-08: the outbox relay is holding jobs in Postgres because Redis memory is above QUEUE_ENQUEUE_MAX_REDIS_MEMORY_PERCENT. No job is lost, but delivery is delayed until memory drops — find what is filling Redis."
+  alarm_description   = "${local.alarm_description_prefix["warning-outbox-paused-redis-memory"]}RL-08: the outbox relay is holding jobs in Postgres because Redis memory is above QUEUE_ENQUEUE_MAX_REDIS_MEMORY_PERCENT. No job is lost, but delivery is delayed until memory drops — find what is filling Redis."
   namespace           = local.logs_ns
   metric_name         = "OutboxPausedRedisMemory"
   statistic           = "Sum"
@@ -109,8 +109,8 @@ resource "aws_cloudwatch_metric_alarm" "outbox_paused" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["warning-outbox-paused-redis-memory"]
+  ok_actions          = local.ok_actions["warning-outbox-paused-redis-memory"]
   depends_on          = [aws_cloudwatch_log_metric_filter.rate_limit]
   tags                = local.tags
 }
@@ -118,7 +118,7 @@ resource "aws_cloudwatch_metric_alarm" "outbox_paused" {
 resource "aws_cloudwatch_metric_alarm" "waf_rate_rule" {
   for_each            = var.minimal_alarms ? {} : local.waf_rate_rule_metrics
   alarm_name          = "${var.name}-warning-waf-${each.key}"
-  alarm_description   = "RL-09: WAF rule ${each.key} ${local.waf_rule_blocks[each.key] ? "blocked" : "counted"} > ${var.waf_rate_rule_threshold} requests in 5 min (14-day baseline: 0 matches). Check the WAF log group for the source."
+  alarm_description   = "${local.alarm_description_prefix["warning-waf-${each.key}"]}RL-09: WAF rule ${each.key} ${local.waf_rule_blocks[each.key] ? "blocked" : "counted"} > ${var.waf_rate_rule_threshold} requests in 5 min (14-day baseline: 0 matches). Check the WAF log group for the source."
   namespace           = "AWS/WAFV2"
   metric_name         = local.waf_rule_blocks[each.key] ? "BlockedRequests" : "CountedRequests"
   dimensions          = { WebACL = "${var.name}-api", Region = var.region, Rule = "${var.name}-${each.value}" }
@@ -128,7 +128,7 @@ resource "aws_cloudwatch_metric_alarm" "waf_rate_rule" {
   threshold           = var.waf_rate_rule_threshold
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = local.alarm_actions["warning-waf-${each.key}"]
+  ok_actions          = local.ok_actions["warning-waf-${each.key}"]
   tags                = local.tags
 }

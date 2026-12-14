@@ -453,3 +453,159 @@ run "waf_alarms_follow_the_staged_block_list" {
     error_message = "each rate-rule alarm must watch the metric its rule actually emits"
   }
 }
+
+# ── Alert notification policy (specs/023 §Alerts) ────────────────────────────────────────────────────
+run "alert_policy_critical_mails_alarm_and_recovery" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.simple["critical-rds-free-storage"].alarm_actions) == 1 && length(aws_cloudwatch_metric_alarm.simple["critical-rds-free-storage"].ok_actions) == 1
+    error_message = "A critical alarm must mail on ALARM and on OK"
+  }
+  assert {
+    condition     = startswith(aws_cloudwatch_metric_alarm.simple["critical-rds-free-storage"].alarm_description, "CRITICAL | production | ")
+    error_message = "Every mail must start with severity and environment"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.simple["critical-rds-free-storage"].tags["Severity"] == "critical"
+    error_message = "Alarms carry a Severity tag"
+  }
+}
+
+run "alert_policy_high_mails_without_recovery_noise" {
+  command = plan
+
+  assert {
+    condition = alltrue([for k in ["warning-rds-free-storage", "warning-rds-connections", "warning-rds-cpu-credits", "warning-redis-memory-zt-test-valkey-001"] :
+    length(aws_cloudwatch_metric_alarm.simple[k].alarm_actions) == 1 && length(aws_cloudwatch_metric_alarm.simple[k].ok_actions) == 0])
+    error_message = "HIGH alarms (lead time before exhaustion) mail on ALARM only"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.p1["warning-redis-replication-lag-zt-test-valkey-002"].alarm_actions) == 1
+    error_message = "Valkey replication lag is HIGH (a failover now could lose queued work)"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.logs["warning-refresh-token-reuse"].alarm_actions) == 1
+    error_message = "Security events needing a human decision still mail"
+  }
+}
+
+run "alert_policy_warnings_are_dashboard_only" {
+  command = plan
+
+  assert {
+    condition = alltrue([for k in ["warning-api-p95-latency", "warning-api-memory", "warning-rds-cpu", "warning-failed-jobs", "warning-api-error-lines", "warning-redis-cpu-zt-test-valkey-001", "warning-alb-unhealthy-targets"] :
+    length(aws_cloudwatch_metric_alarm.simple[k].alarm_actions) == 0 && length(aws_cloudwatch_metric_alarm.simple[k].ok_actions) == 0])
+    error_message = "Plain warnings must not mail (dashboard only)"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.alb_5xx_rate["warning"].alarm_actions) == 0 && length(aws_cloudwatch_metric_alarm.app_5xx_ratio.alarm_actions) == 0 && length(aws_cloudwatch_metric_alarm.api_429_burst.alarm_actions) == 0
+    error_message = "Warning-level 5xx/429 alarms are dashboard only (critical ones cover the outage)"
+  }
+}
+
+run "alert_policy_api_outage_mails_once" {
+  command = plan
+
+  variables {
+    enable_synthetics_canary = true
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_cloudwatch_metric_alarm.simple["critical-alb-no-healthy-targets"].alarm_actions) == 0,
+      length(aws_cloudwatch_metric_alarm.simple["critical-api-tasks-below-min"].alarm_actions) == 0,
+      length(aws_cloudwatch_metric_alarm.alb_5xx_rate["critical"].alarm_actions) == 0,
+      length(aws_cloudwatch_metric_alarm.p1["critical-app-5xx-count"].alarm_actions) == 0,
+      length(aws_cloudwatch_metric_alarm.p1["critical-alb-target-5xx-count"].alarm_actions) == 0,
+      length(aws_cloudwatch_metric_alarm.canary_failing[0].alarm_actions) == 0,
+    ])
+    error_message = "API-outage members must not mail one by one"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.api_availability) == 1 && length(aws_cloudwatch_composite_alarm.api_availability[0].alarm_actions) == 1 && length(aws_cloudwatch_composite_alarm.api_availability[0].ok_actions) == 1
+    error_message = "The composite mails once on ALARM and once on recovery"
+  }
+  assert {
+    condition     = length(regexall("ALARM\\(", aws_cloudwatch_composite_alarm.api_availability[0].alarm_rule)) == 6
+    error_message = "The composite must watch all six API-outage members"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.simple["critical-worker-not-running"].alarm_actions) == 1
+    error_message = "Criticals outside the API group still mail on their own"
+  }
+}
+
+run "alert_policy_rollback_switch_restores_old_behaviour" {
+  command = plan
+
+  variables {
+    email_all_alarm_states = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.simple["warning-api-memory"].alarm_actions) == 1 && length(aws_cloudwatch_metric_alarm.simple["warning-api-memory"].ok_actions) == 1 && length(aws_cloudwatch_composite_alarm.api_availability) == 0
+    error_message = "email_all_alarm_states = true must restore mail on every state and drop the composite"
+  }
+}
+
+run "alert_policy_noisy_events_do_not_mail" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(aws_cloudwatch_event_rule.infra), "ecs-task-failed") && contains(keys(aws_cloudwatch_event_rule.infra), "ecs-deployment-failed")
+    error_message = "Single task stops no longer mail; failed deployments still do"
+  }
+  assert {
+    condition = (
+      !contains(jsondecode(aws_cloudwatch_event_rule.infra["rds-instance"].event_pattern).detail.EventCategories, "availability") &&
+      contains(jsondecode(aws_cloudwatch_event_rule.infra["rds-instance"].event_pattern).detail.EventCategories, "failover") &&
+      contains(jsondecode(aws_cloudwatch_event_rule.infra["rds-instance"].event_pattern).detail.EventCategories, "failure")
+    )
+    error_message = "RDS failover/failure still mail; routine availability events do not"
+  }
+}
+
+run "alert_policy_task_failure_mail_is_opt_in" {
+  command = plan
+
+  variables {
+    email_ecs_task_failure_events = true
+  }
+
+  assert {
+    condition     = contains(keys(aws_cloudwatch_event_rule.infra), "ecs-task-failed")
+    error_message = "email_ecs_task_failure_events = true brings the per-task mail back"
+  }
+}
+
+run "deployment_alarms_exist_in_minimal_mode" {
+  command = plan
+
+  variables {
+    minimal_alarms    = true
+    deployment_alarms = true
+  }
+
+  assert {
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.simple)) == toset(["warning-alb-unhealthy-targets"]) && toset(keys(aws_cloudwatch_metric_alarm.alb_5xx_rate)) == toset(["critical"])
+    error_message = "With minimal_alarms, deployment_alarms creates exactly the two protection alarms"
+  }
+  assert {
+    condition     = join(",", output.deployment_alarm_names) == "zt-test-critical-api-5xx-rate,zt-test-warning-alb-unhealthy-targets"
+    error_message = "The output names must match the created alarms"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.api_availability) == 0
+    error_message = "No composite without the full catalogue"
+  }
+}
+
+run "deployment_alarm_names_empty_when_off" {
+  command = plan
+
+  assert {
+    condition     = length(output.deployment_alarm_names) == 0 && length(terraform_data.deployment_alarms_exist) == 0
+    error_message = "No deployment alarm names unless deployment_alarms"
+  }
+}

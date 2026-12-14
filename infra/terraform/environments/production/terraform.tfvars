@@ -13,6 +13,7 @@ aws_region            = "eu-central-1"
 availability_zone_ids = ["euc1-az1", "euc1-az2", "euc1-az3"]
 vpc_cidr              = "10.20.0.0/16"
 nat_gateway_count     = 1 # 2026-10-16: was 2 (owner-approved cost cut; one-AZ egress SPOF accepted)
+# 2026-12-14 owner decision (specs/023): exactly ONE NAT gateway; variables.tf refuses any other count.
 
 domain = "ziyaratech.com"
 # Every browser origin that opens a socket or sends credentialed requests: the marketing/dashboard site
@@ -42,7 +43,7 @@ worker = {
   cpu           = 512
   memory        = 1024
   desired_count = 1
-  min_count     = 1
+  min_count     = 1 # 2026-12-14 owner decision (specs/023): stays 1; 2 was verified safe (REPORT P1-2), not adopted
   max_count     = 3
   cpu_target    = 70
 }

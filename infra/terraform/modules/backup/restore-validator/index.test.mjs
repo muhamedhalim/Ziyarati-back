@@ -15,7 +15,7 @@ function reset(over = {}) {
       Status: 'COMPLETED',
       CreatedResourceArn: 'arn:aws:rds:eu-central-1:111111111111:db:awsbackup-restore-test-xyz',
     },
-    db: { DBInstanceStatus: 'available', Endpoint: { Address: 'restored.host' } },
+    db: { DBInstanceStatus: 'available', Endpoint: { Address: 'restored.host' }, StorageEncrypted: true, KmsKeyId: 'arn:aws:kms:eu-central-1:111111111111:key/k1' },
     exitCode: 0,
     ...over,
   };
@@ -74,6 +74,18 @@ test('a failing check is reported FAILED and throws so the Errors alarm pages', 
   reset({ exitCode: 1 });
   await assert.rejects(handler(event, ctx), /data checks failed: exit 1/);
   assert.deepEqual(reported().map((r) => r.ValidationStatus), ['FAILED']);
+});
+
+test('an unencrypted restored copy fails before any task runs', async () => {
+  reset({ db: { DBInstanceStatus: 'available', Endpoint: { Address: 'restored.host' }, StorageEncrypted: false } });
+  await assert.rejects(handler(event, ctx), /not encrypted at rest/);
+  assert.equal(state.sent.some((s) => s.n === 'RunTask'), false);
+  assert.deepEqual(reported().map((r) => r.ValidationStatus), ['FAILED']);
+});
+
+test('the success message names the KMS key of the restored copy', async () => {
+  const out = await handler(event, ctx);
+  assert.match(out.message, /storage encrypted \(arn:aws:kms:eu-central-1:111111111111:key\/k1\)/);
 });
 
 test('the production instance is refused before any task runs', async () => {

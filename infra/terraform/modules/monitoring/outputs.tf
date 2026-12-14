@@ -26,3 +26,13 @@ output "paging_topic_arn" {
   description = "SIA-03 paging topic (null when paging is disabled)"
   value       = var.enable_paging ? aws_sns_topic.paging[0].arn : null
 }
+
+output "deployment_alarm_names" {
+  description = "P1-3: alarm names for ECS deployment rollback (empty unless deployment_alarms). Strings, so the ECS service can use them without a module cycle; terraform_data.deployment_alarms_exist guards that both alarms are created."
+  value       = local.deployment_alarm_names
+}
+
+output "api_availability_alarm_name" {
+  description = "The composite alarm that mails once per API outage (null when the catalogue is minimal or email_all_alarm_states is set)."
+  value       = local.group_api_availability ? aws_cloudwatch_composite_alarm.api_availability[0].alarm_name : null
+}
