@@ -287,6 +287,7 @@
     "GET /permissions/:param",
     "GET /platform/ai-monitoring/model-runtime",
     "GET /platform/ai-monitoring/overview",
+    "GET /platform/ai-monitoring/reconciliation",
     "GET /platform/api-keys",
     "GET /platform/api-keys/:param",
     "GET /platform/api-logs",
