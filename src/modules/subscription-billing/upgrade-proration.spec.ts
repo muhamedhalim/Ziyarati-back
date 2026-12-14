@@ -2,7 +2,10 @@ import { BillingCycle, CustomCycleUnit, SubscriptionStatus } from '../../entitie
 
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
+  creditedQuoteIsCurrent,
+  isCreditedCycleChangeInvoice,
   isProratedUpgradeInvoice,
+  quoteCycleChangeCredit,
   proratedQuoteIsCurrent,
   quoteUpgradeProration,
   sameBillingCycle,
@@ -293,5 +296,106 @@ describe('proratedQuoteIsCurrent', () => {
         new Date(END.getTime() + 1),
       ),
     ).toBe(false);
+  });
+});
+
+describe('quoteCycleChangeCredit (Monthly -> Yearly)', () => {
+  // A real MONTHLY period: Dec 1 09:00 -> Jan 1 09:00 = 31 days.
+  const M_START = new Date('2026-12-01T09:00:00.000Z');
+  const M_END = new Date('2027-01-01T09:00:00.000Z');
+  const monthly = plan({ price: '100.00', billing_cycle: BillingCycle.MONTHLY });
+  const yearly = plan({ id: 'y', price: '1000.00', billing_cycle: BillingCycle.YEARLY });
+  const msub = (over: Record<string, unknown> = {}) =>
+    sub(M_START, M_END, { plan: monthly, ...over });
+  const at = (days: number) => new Date(M_START.getTime() + days * DAY);
+
+  it('credits the unused month and starts a fresh annual period at the quote instant', () => {
+    // 31-day month, 15.5 days used => 15.5 of 31 left = half the month
+    const now = new Date(M_START.getTime() + 15.5 * DAY);
+    const q = quoteCycleChangeCredit(msub(), yearly, now)!;
+    expect(q.creditMinor).toBe(5000);
+    expect(q.chargeMinor).toBe(100000);
+    expect(q.amountMinor).toBe(95000);
+    expect(q.periodStart.getTime()).toBe(now.getTime());
+    expect(q.periodEnd.toISOString()).toBe('2027-12-16T21:00:00.000Z');
+    expect(q.periodEnd.getTime()).toBe(computeNextPeriodEnd(now, yearly).getTime());
+    expect(q.creditedPeriodEnd).toBe(M_END);
+  });
+
+  it('one day before the month ends: a 1/31 credit', () => {
+    const q = quoteCycleChangeCredit(msub(), yearly, at(30))!;
+    expect(q.creditMinor).toBe(323); // 10000 / 31 = 322.58 -> 323
+    expect(q.amountMinor).toBe(100000 - 323);
+  });
+
+  it('first instant of the month: (almost) the whole month is credited', () => {
+    const q = quoteCycleChangeCredit(msub(), yearly, M_START)!;
+    expect(q.creditMinor).toBe(10000);
+    expect(q.amountMinor).toBe(90000);
+    expect(q.periodStart.getTime()).toBe(M_START.getTime() + 1);
+  });
+
+  it('half-up rounding on the credit, integer minor units', () => {
+    const odd = plan({ price: '99.99', billing_cycle: BillingCycle.MONTHLY });
+    const q = quoteCycleChangeCredit(msub({ plan: odd }), yearly, at(10))!;
+    // 9999 * 21/31 = 6773.516... -> 6774
+    expect(q.creditMinor).toBe(6774);
+    expect(Number.isInteger(q.amountMinor)).toBe(true);
+    expect(q.amountMinor).toBe(100000 - 6774);
+  });
+
+  it('time zones do not matter: the same instant written in +03:00 gives the same credit', () => {
+    const utc = quoteCycleChangeCredit(msub(), yearly, new Date('2026-12-10T21:00:00Z'))!;
+    const riyadh = quoteCycleChangeCredit(msub(), yearly, new Date('2026-12-11T00:00:00+03:00'))!;
+    expect(riyadh).toEqual(utc);
+  });
+
+  it.each([
+    ['not ACTIVE (trial)', msub({ status: SubscriptionStatus.TRIAL }), yearly, at(5)],
+    ['past due', msub({ status: SubscriptionStatus.PAST_DUE }), yearly, at(5)],
+    ['free current plan', msub({ plan: plan({ price: '0.00' }) }), yearly, at(5)],
+    ['month already over', msub(), yearly, new Date(M_END.getTime() + 1)],
+    ['monthly -> monthly (handled by proration)', msub(), plan({ price: '200.00' }), at(5)],
+    ['yearly -> monthly', msub({ plan: yearly }), plan({ price: '2000.00' }), at(5)],
+    ['monthly -> custom', msub(), thirtyDay('900.00'), at(5)],
+    ['credit swallows the annual price', msub({ plan: plan({ price: '2000.00' }) }), yearly, at(1)],
+  ])('no credit: %s', (_label, current, target, now) => {
+    expect(quoteCycleChangeCredit(current as any, target, now as Date)).toBeNull();
+  });
+
+  describe('isCreditedCycleChangeInvoice / creditedQuoteIsCurrent', () => {
+    const now = at(10);
+    const q = quoteCycleChangeCredit(msub(), yearly, now)!;
+    const inv = {
+      amount: (q.amountMinor / 100).toFixed(2),
+      period_start: q.periodStart,
+      period_end: q.periodEnd,
+    };
+
+    it('recognises the credited invoice from what it persists', () => {
+      expect(isCreditedCycleChangeInvoice(inv, yearly)).toBe(true);
+      expect(isProratedUpgradeInvoice(inv, yearly)).toBe(false);
+      // a full-price annual quote is not credited
+      expect(isCreditedCycleChangeInvoice({ ...inv, amount: '1000.00' }, yearly)).toBe(false);
+      // a monthly target is never a credited invoice
+      expect(isCreditedCycleChangeInvoice(inv, monthly)).toBe(false);
+    });
+
+    it('holds while the same month is running, even when paid later in it', () => {
+      expect(creditedQuoteIsCurrent(inv, msub(), yearly, now)).toBe(true);
+      expect(creditedQuoteIsCurrent(inv, msub(), yearly, at(20))).toBe(true);
+    });
+
+    it('is stale once the month ran out, renewed, lapsed, or the plan changed', () => {
+      expect(creditedQuoteIsCurrent(inv, msub(), yearly, M_END)).toBe(false);
+      const renewed = sub(M_END, new Date('2027-02-01T09:00:00.000Z'), { plan: monthly });
+      expect(creditedQuoteIsCurrent(inv, renewed, yearly, at(20))).toBe(false);
+      expect(
+        creditedQuoteIsCurrent(inv, msub({ status: SubscriptionStatus.PAST_DUE }), yearly, at(20)),
+      ).toBe(false);
+      expect(
+        creditedQuoteIsCurrent(inv, msub({ plan: plan({ price: '150.00' }) }), yearly, at(20)),
+      ).toBe(false);
+    });
   });
 });

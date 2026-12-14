@@ -48,6 +48,7 @@ import { RenewalService } from '../src/modules/subscription-billing/renewal.serv
 import { ScheduledPlanChangeService } from '../src/modules/subscription-billing/scheduled-plan-change.service';
 import { BillingService } from '../src/modules/subscription-billing/billing.service';
 import { AccessControlService } from '../src/modules/subscription-billing/access-control.service';
+import { SubscriptionInvoiceRefundService } from '../src/modules/subscription-billing/subscription-invoice-refund.service';
 
 import { Subscription } from '../src/entities/SaaS-Core/Subscription';
 import { SubscriptionInvoice } from '../src/entities/SaaS-Core/SubscriptionInvoice';
@@ -75,6 +76,7 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
   let planBasic: SubscriptionPlan; // 99.00  /month
   let planPro: SubscriptionPlan; //   299.00 /month
   let planLite: SubscriptionPlan; //   49.00 /month
+  let planAnnual: SubscriptionPlan; // 990.00 /year
 
   const db = () => e2e.dataSource;
   const subs = () => db().getRepository(Subscription);
@@ -118,6 +120,15 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
     planLite = await make('P3 Lite', '49.00');
     planBasic = await make('P3 Basic', '99.00');
     planPro = await make('P3 Pro', '299.00');
+    planAnnual = await plans.save(
+      plans.create({
+        name: `P3 Annual ${randomUUID().slice(0, 6)}`,
+        price: '990.00',
+        billing_cycle: BillingCycle.YEARLY,
+        is_active: true,
+        is_custom: false,
+      }),
+    );
   }, 90_000);
 
   afterAll(async () => {
@@ -125,7 +136,7 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
     await db()
       .getRepository(SubscriptionPlan)
       .update({ id: planLite.id }, { is_active: false });
-    for (const p of [planBasic, planPro]) {
+    for (const p of [planBasic, planPro, planAnnual]) {
       await db()
         .getRepository(SubscriptionPlan)
         .update({ id: p.id }, { is_active: false });
@@ -993,6 +1004,317 @@ describe('Subscriptions over Tap (Phase 3) — real Postgres + Redis', () => {
       const s = await sub(subscriptionId);
       expect(s.plan.id).toBe(planBasic.id); // not applied
       expect(s.ends_at).toEqual(moved);
+    });
+  });
+
+  describe('C3. Monthly -> Yearly upgrade (credit the unused month, annual cycle from the payment)', () => {
+    const toAnnual = (clinic: OwnerFixture) =>
+      api.post(clinic.token, '/subscriptions/change-plan', {
+        planId: planAnnual.id,
+      });
+    const refunds = () =>
+      e2e.moduleRef.get(SubscriptionInvoiceRefundService, { strict: false });
+
+    /** Pays the credited quote end to end and returns the moment the payment was confirmed (bounds). */
+    async function payAnnual(clinic: OwnerFixture, invoiceId: string) {
+      expect((await openCheckout(clinic, invoiceId)).status).toBe(200);
+      const from = Date.now();
+      expect((await payByWebhook()).status).toBe(200);
+      return { from, to: Date.now() };
+    }
+
+    it.each([
+      // Basic 99.00 on a 30-day period; Annual 990.00
+      ['mid-cycle (15 of 30 days left): 990 - 49.50', 15, '940.50', 94050],
+      ['one day before the month ends: 990 - 3.30', 29, '986.70', 98670],
+      ['on the first day of the month: 990 - 99', 0, '891.00', 89100],
+    ])(
+      '%s: invoices %s and charges exactly that; the annual cycle starts at the payment',
+      async (_label, daysUsed, amount, minor) => {
+        const { clinic, subscriptionId } = await activeClinic(
+          `c3-${daysUsed}`,
+          planBasic,
+        );
+        await midCycle(subscriptionId, daysUsed);
+        const before = await sub(subscriptionId);
+
+        const res = await toAnnual(clinic);
+
+        expect(res.status).toBe(200);
+        expect(res.body.mode).toBe('checkout');
+        const q = await inv(res.body.invoiceId);
+        expect(q).toMatchObject({
+          kind: SubscriptionInvoiceKind.UPGRADE,
+          target_plan_id: planAnnual.id,
+          status: InvoiceStatus.OPEN,
+          amount,
+        });
+        // nothing changes before the payment
+        const unchanged = await sub(subscriptionId);
+        expect(unchanged.plan.id).toBe(planBasic.id);
+        expect(unchanged.ends_at).toEqual(before.ends_at);
+
+        tap.chargeRequests.length = 0;
+        const paid = await payAnnual(clinic, q.id);
+        expect(tap.chargeRequests.at(-1)!.amount).toBe(minor / 100);
+
+        const s = await sub(subscriptionId);
+        expect(s.plan.id).toBe(planAnnual.id);
+        expect(s.status).toBe(SubscriptionStatus.ACTIVE);
+        expect(s.pending_plan).toBeNull();
+        expect(s.starts_at.getTime()).toBeGreaterThanOrEqual(paid.from - 1_000);
+        expect(s.starts_at.getTime()).toBeLessThanOrEqual(paid.to + 1_000);
+        expect(s.ends_at).toEqual(computeNextPeriodEnd(s.starts_at, planAnnual));
+        const settled = await inv(q.id);
+        expect(settled.status).toBe(InvoiceStatus.PAID);
+        expect(settled.amount).toBe(amount);
+        expect(settled.period_start).toEqual(s.starts_at);
+        expect(settled.period_end).toEqual(s.ends_at);
+        expect(await accessAllowed(clinic.tenantId)).toBe(true);
+      },
+    );
+
+    it('the read-only quote shows the same credited amount the invoice is then issued for', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3q', planBasic);
+      await midCycle(subscriptionId, 15);
+
+      const quote = await api.get(
+        clinic.token,
+        `/subscriptions/upgrade-quote?planId=${planAnnual.id}`,
+      );
+      expect(quote.status).toBe(200);
+      expect(quote.body).toMatchObject({
+        mode: 'credited',
+        amountMinor: 94050,
+        creditMinor: 4950, // 99.00 * 15/30
+        chargeMinor: 99000,
+        nextRenewalPriceMinor: 99000,
+        currency: 'SAR',
+      });
+      const yearOn = computeNextPeriodEnd(new Date(), planAnnual).getTime();
+      expect(
+        Math.abs(new Date(quote.body.renewsAt).getTime() - yearOn),
+      ).toBeLessThan(60_000);
+      expect(await invoicesOf(subscriptionId)).toHaveLength(1); // read-only
+
+      const res = await toAnnual(clinic);
+      expect(Math.round(Number((await inv(res.body.invoiceId)).amount) * 100)).toBe(
+        quote.body.amountMinor,
+      );
+    });
+
+    it('no annual access before payment: an open checkout and a DECLINED card leave the monthly plan and period as they were', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3n', planBasic);
+      await midCycle(subscriptionId, 15);
+      const before = await sub(subscriptionId);
+      const res = await toAnnual(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      expect((await current(clinic)).subscription.plan.id).toBe(planBasic.id);
+
+      await tap.deliver(e2e.app, tap.decline(tap.lastCharge().id, 'DECLINED'));
+      await settle();
+
+      const row = await inv(res.body.invoiceId);
+      expect(row.status).toBe(InvoiceStatus.OPEN);
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planBasic.id);
+      expect(s.starts_at).toEqual(before.starts_at);
+      expect(s.ends_at).toEqual(before.ends_at);
+
+      // a retry is a new charge for the SAME invoice and amount
+      expect((await openCheckout(clinic, row.id)).status).toBe(200);
+      await payByWebhook();
+      expect((await sub(subscriptionId)).plan.id).toBe(planAnnual.id);
+    });
+
+    it('PAYMENT CANCELLATION (abandoned page): nothing changes and the checkout is freed', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3c', planBasic);
+      await midCycle(subscriptionId, 15);
+      const before = await sub(subscriptionId);
+      const res = await toAnnual(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      const charge = tap.decline(tap.lastCharge().id, 'ABANDONED');
+
+      const verify = await api.post(clinic.token, '/billing/checkout/verify', {
+        chargeId: charge.id,
+      });
+
+      expect(verify.body.status).toBe('failed');
+      const row = await inv(res.body.invoiceId);
+      expect(row.status).toBe(InvoiceStatus.OPEN);
+      expect(row.checkout_started_at).toBeNull();
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planBasic.id);
+      expect(s.ends_at).toEqual(before.ends_at);
+    });
+
+    it('DUPLICATE WEBHOOK: the same capture twice applies the annual plan once and writes nothing the second time', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3w', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await toAnnual(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      const charge = tap.capture(tap.lastCharge().id);
+
+      expect((await tap.deliver(e2e.app, charge)).status).toBe(200);
+      await settle();
+      const afterFirst = await sub(subscriptionId);
+      expect((await tap.deliver(e2e.app, charge)).status).toBe(200);
+      await settle();
+
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planAnnual.id);
+      expect(s.ends_at).toEqual(afterFirst.ends_at);
+      expect(s.updated_at).toEqual(afterFirst.updated_at);
+      const paid = (await invoicesOf(subscriptionId)).filter(
+        (r) => r.status === InvoiceStatus.PAID,
+      );
+      expect(paid).toHaveLength(2); // the first monthly invoice + the ONE annual upgrade
+    });
+
+    it('DUPLICATE REQUEST: concurrent upgrade requests leave ONE open invoice with ONE credited amount', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3d', planBasic);
+      await midCycle(subscriptionId, 15);
+
+      const [a, b] = await Promise.all([toAnnual(clinic), toAnnual(clinic)]);
+
+      const ok = [a, b].filter((r) => r.status === 200);
+      expect(ok.length).toBeGreaterThanOrEqual(1);
+      const open = (await invoicesOf(subscriptionId)).filter(
+        (r) =>
+          r.kind === SubscriptionInvoiceKind.UPGRADE &&
+          r.status === InvoiceStatus.OPEN,
+      );
+      expect(open).toHaveLength(1);
+      expect(open[0].amount).toBe('940.50');
+      for (const r of ok) expect(r.body.invoiceId).toBe(open[0].id);
+
+      // and a later click hands the same quote back
+      const again = await toAnnual(clinic);
+      expect(again.body.invoiceId).toBe(open[0].id);
+    });
+
+    it('a year later the clinic renews at the annual FULL price, for another year from the old end', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3r', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await toAnnual(clinic);
+      await payAnnual(clinic, res.body.invoiceId);
+      expect((await sub(subscriptionId)).plan.id).toBe(planAnnual.id);
+
+      const oldEnd = await lapse(subscriptionId);
+      tap.chargeRequests.length = 0;
+      expect(await renew(subscriptionId)).toBe('settled');
+
+      const renewal = (await invoicesOf(subscriptionId)).find(
+        (r) => r.kind === SubscriptionInvoiceKind.RENEWAL,
+      )!;
+      expect(renewal).toMatchObject({
+        status: InvoiceStatus.PAID,
+        target_plan_id: planAnnual.id,
+        amount: '990.00', // no credit on a renewal
+      });
+      expect(renewal.period_start).toEqual(oldEnd);
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planAnnual.id);
+      expect(s.ends_at).toEqual(computeNextPeriodEnd(oldEnd, planAnnual));
+    });
+
+    it('a credited quote that no longer holds (the month renewed) is refused at checkout: no charge is opened', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3s', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await toAnnual(clinic);
+      // the month renews before the clinic pays: a new, fully paid month
+      const s0 = await sub(subscriptionId);
+      await subs().update(
+        { id: subscriptionId },
+        {
+          starts_at: s0.ends_at,
+          ends_at: new Date(s0.ends_at.getTime() + 30 * DAY),
+        },
+      );
+      tap.chargeRequests.length = 0;
+
+      const checkout = await openCheckout(clinic, res.body.invoiceId);
+
+      expect(checkout.status).toBe(409);
+      expect(tap.chargeRequests).toHaveLength(0);
+      expect((await sub(subscriptionId)).plan.id).toBe(planBasic.id);
+
+      // asking again re-prices against the new month
+      const again = await toAnnual(clinic);
+      expect(again.body.invoiceId).not.toBe(res.body.invoiceId);
+      expect((await inv(again.body.invoiceId)).amount).not.toBe(
+        (await inv(res.body.invoiceId)).amount,
+      );
+    });
+
+    it('a capture for a credited quote that no longer holds (the month renewed) is booked, NOT applied, and refunding it leaves the clinic subscribed', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3t', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await toAnnual(clinic);
+      await openCheckout(clinic, res.body.invoiceId);
+      const charge = tap.capture(tap.lastCharge().id);
+      // the month renewed while the clinic was paying: a new, fully paid month, so the
+      // credit valued on the old one no longer matches anything
+      const s0 = await sub(subscriptionId);
+      const moved = new Date(s0.ends_at.getTime() + 30 * DAY);
+      await subs().update(
+        { id: subscriptionId },
+        { starts_at: s0.ends_at, ends_at: moved },
+      );
+
+      expect((await tap.deliver(e2e.app, charge)).status).toBe(200);
+      await settle();
+
+      const row = await inv(res.body.invoiceId);
+      expect(row.status).toBe(InvoiceStatus.PAID);
+      expect(row.period_end).toEqual(row.period_start); // it bought no period
+      const s = await sub(subscriptionId);
+      expect(s.plan.id).toBe(planBasic.id); // not applied: no annual plan on an unbacked credit
+      expect(s.ends_at).toEqual(moved);
+      expect(s.status).toBe(SubscriptionStatus.ACTIVE);
+
+      // the platform refunds the stray payment: the subscription is NOT ended by it
+      const out = await refunds().request(row.id, undefined, 'stale upgrade');
+      expect(out.status).toBe('refunded');
+      expect((await inv(row.id)).status).toBe(InvoiceStatus.REFUNDED);
+      const after = await sub(subscriptionId);
+      expect(after.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(after.ends_at).toEqual(moved);
+    });
+
+    it('refunding an APPLIED annual upgrade follows the existing rule for the invoice that pays the current period: the subscription ends', async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3x', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await toAnnual(clinic);
+      await payAnnual(clinic, res.body.invoiceId);
+      expect((await sub(subscriptionId)).plan.id).toBe(planAnnual.id);
+
+      tap.refundRequests.length = 0;
+      const out = await refunds().request(res.body.invoiceId, undefined, 'requested');
+
+      expect(out.status).toBe('refunded');
+      expect(tap.refundRequests.at(-1)).toMatchObject({ amount: 940.5 }); // what was paid, not 990
+      expect((await sub(subscriptionId)).status).toBe(SubscriptionStatus.CANCELLED);
+    });
+
+    it("IDOR: another clinic can neither quote against nor pay this clinic's credited invoice", async () => {
+      const { clinic, subscriptionId } = await activeClinic('c3i', planBasic);
+      await midCycle(subscriptionId, 15);
+      const res = await toAnnual(clinic);
+      const other = await activeClinic('c3i-other', planBasic);
+      tap.chargeRequests.length = 0;
+
+      const co = await openCheckout(other.clinic, res.body.invoiceId);
+
+      expect(co.status).toBe(404);
+      expect(tap.chargeRequests).toHaveLength(0);
+      // the other clinic's quote is priced on ITS OWN subscription
+      const theirs = await api.get(
+        other.clinic.token,
+        `/subscriptions/upgrade-quote?planId=${planAnnual.id}`,
+      );
+      expect(theirs.body.currentPlan.id).toBe(planBasic.id);
+      expect((await sub(subscriptionId)).plan.id).toBe(planBasic.id);
     });
   });
 

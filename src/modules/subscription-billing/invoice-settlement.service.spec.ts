@@ -11,6 +11,7 @@ import { PlanFitService } from './plan-fit.service';
 import { PaymentMethodService } from './payment-method.service';
 import { AccessControlService } from './access-control.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
+import { quoteCycleChangeCredit } from './upgrade-proration';
 import { EmailService } from '../email/email.service';
 import { RECONCILIATION_KIND } from '../payments/payments.constants';
 import { ReconciliationExceptionService } from '../payments/reconciliation/reconciliation-exception.service';
@@ -979,6 +980,8 @@ describe('InvoiceSettlementService', () => {
         expect(sub.ends_at).toBe(before.ends);
         expect(sub.starts_at).toBe(before.starts);
         expect((inv as { held_at?: Date | null }).held_at ?? null).toBeNull(); // a refund case, not a held one
+        // it bought no period: refunding it can never end the subscription's current period
+        expect(inv.period_end).toEqual(inv.period_start);
         expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(0);
         // flagged for an operator to refund
         expect(exceptions.raiseQuietly).toHaveBeenCalledTimes(1);
@@ -1062,6 +1065,179 @@ describe('InvoiceSettlementService', () => {
       expect(sub.ends_at).toEqual(
         computeNextPeriodEnd(sub.starts_at, PLAN_B as never),
       );
+    });
+  });
+
+  describe('UPGRADE Monthly -> Yearly (credited) — annual price minus the unused month, a fresh annual cycle from the payment', () => {
+    // Pinned clock: the monthly period is Oct 1 -> Nov 1 2026 (31 days), the quote was issued Oct 16 00:00.
+    const NOW = new Date('2026-10-16T12:00:00.000Z');
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: NOW,
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    const MONTH_START = new Date('2026-10-01T00:00:00.000Z');
+    const MONTH_END = new Date('2026-11-01T00:00:00.000Z');
+    const QUOTED_AT = new Date('2026-10-16T00:00:00.000Z');
+    const running = (over: Record<string, unknown> = {}) =>
+      subscription({
+        status: SubscriptionStatus.ACTIVE,
+        plan: PLAN_A,
+        starts_at: MONTH_START,
+        ends_at: MONTH_END,
+        grace_started_at: null,
+        ...over,
+      });
+    // 16 of 31 days left of a 100.00 month: credit 51.61; 900.00 - 51.61 = 848.39
+    const quote = quoteCycleChangeCredit(
+      running() as never,
+      PLAN_YEARLY as never,
+      QUOTED_AT,
+    )!;
+    const credited = (over: Record<string, unknown> = {}) =>
+      invoice({
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'plan-y',
+        amount: (quote.amountMinor / 100).toFixed(2),
+        period_start: quote.periodStart,
+        period_end: quote.periodEnd,
+        ...over,
+      });
+    const paid = (over: Partial<SettleEvidence> = {}) =>
+      evidence({ capturedMinorUnits: quote.amountMinor, ...over });
+
+    it('the quote itself: credit 51.61, due 848.39, invoiced for a full year from the quote', () => {
+      expect(quote.creditMinor).toBe(5161);
+      expect(quote.amountMinor).toBe(84839);
+      expect(quote.periodEnd).toEqual(new Date('2027-10-16T00:00:00.000Z'));
+    });
+
+    it('on payment: annual plan NOW, cycle starts at the payment and renews 12 months later', async () => {
+      const inv = credited();
+      const sub = running({ pending_plan: PLAN_A });
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValueOnce(PLAN_YEARLY);
+
+      const res = await service.settleInvoicePaid('inv-1', paid());
+
+      expect(res.outcome).toBe('settled');
+      expect(sub.plan).toBe(PLAN_YEARLY);
+      expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(sub.pending_plan).toBeNull();
+      expect(sub.starts_at).toEqual(NOW);
+      expect(sub.ends_at).toEqual(new Date('2027-10-16T12:00:00.000Z'));
+      // the invoice covers the annual period the payment actually started
+      expect(inv.period_start).toEqual(NOW);
+      expect(inv.period_end).toEqual(sub.ends_at);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(1);
+      expect(access.invalidate).toHaveBeenCalledWith(TENANT);
+    });
+
+    it('a duplicate webhook changes nothing the second time', async () => {
+      const inv = credited();
+      const sub = running();
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_YEARLY);
+
+      expect((await service.settleInvoicePaid('inv-1', paid())).outcome).toBe('settled');
+      const endsAt = sub.ends_at;
+      expect((await service.settleInvoicePaid('inv-1', paid())).outcome).toBe('already_paid');
+      expect(sub.ends_at).toBe(endsAt);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(1);
+    });
+
+    it('a capture for the FULL annual price (credit ignored) is rejected: nothing booked, nothing applied', async () => {
+      const inv = credited();
+      const sub = running();
+      arrange(inv, sub);
+      const res = await service.settleInvoicePaid('inv-1', paid({ capturedMinorUnits: 90000 }));
+      expect(res).toMatchObject({ outcome: 'rejected', reason: 'amount_mismatch' });
+      expect(inv.status).toBe(InvoiceStatus.OPEN);
+      expect(sub.plan).toBe(PLAN_A);
+    });
+
+    it.each([
+      ['the month renewed since the quote', { starts_at: MONTH_END, ends_at: new Date('2026-12-01T00:00:00.000Z') }],
+      ['the subscription went PAST_DUE', { status: SubscriptionStatus.PAST_DUE }],
+      ['the credited month ended before the payment landed', { ends_at: new Date('2026-10-16T06:00:00.000Z') }],
+      ['the current plan changed since the quote', { plan: { ...PLAN_A, id: 'plan-c', price: '150.00' } }],
+    ])('is booked but NOT applied when %s (no unbacked credit, no free time)', async (_l, change) => {
+      const inv = credited();
+      const sub = running(change);
+      const before = { plan: sub.plan, starts: sub.starts_at, ends: sub.ends_at };
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_YEARLY);
+
+      const res = await service.settleInvoicePaid('inv-1', paid());
+
+      expect(res.outcome).toBe('settled_unapplied');
+      expect(res.reason).toBe('upgrade_period_stale');
+      expect(inv.status).toBe(InvoiceStatus.PAID);
+      expect(sub.plan).toBe(before.plan);
+      expect(sub.starts_at).toBe(before.starts);
+      expect(sub.ends_at).toBe(before.ends);
+      // it bought no period: a later refund can never end the clinic's subscription
+      expect(inv.period_end).toEqual(inv.period_start);
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(0);
+      expect(exceptions.raiseQuietly).toHaveBeenCalledTimes(1);
+    });
+
+    it('is HELD while usage exceeds the annual plan, then applies later in the same month from that moment', async () => {
+      planFit.exceeded.mockResolvedValueOnce([{ resource: 'branches' }]);
+      const inv = credited() as ReturnType<typeof invoice> & { held_at?: Date | null };
+      const sub = running();
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_YEARLY);
+
+      const res = await service.settleInvoicePaid('inv-1', paid());
+      expect(res.outcome).toBe('settled_unapplied');
+      expect(inv.held_at).toBeInstanceOf(Date);
+      expect(sub.plan).toBe(PLAN_A);
+
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe('applied');
+      expect(sub.plan).toBe(PLAN_YEARLY);
+      expect(sub.ends_at).toEqual(computeNextPeriodEnd(sub.starts_at, PLAN_YEARLY as never));
+      expect(inv.held_at).toBeNull();
+    });
+
+    it('a held credited payment whose month has moved on releases the hold and is never applied', async () => {
+      const inv = {
+        ...credited({ status: InvoiceStatus.PAID }),
+        held_at: new Date('2026-10-16T01:00:00.000Z'),
+      } as ReturnType<typeof invoice> & { held_at: Date | null };
+      const sub = running({ starts_at: MONTH_END, ends_at: new Date('2026-12-01T00:00:00.000Z') });
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_YEARLY);
+
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe('not_held');
+      expect(inv.held_at).toBeNull();
+      expect(inv.period_end).toEqual(inv.period_start);
+      expect(sub.plan).toBe(PLAN_A);
+    });
+
+    it('a FULL-price annual quote (e.g. from a trial) keeps the previous behaviour: fresh annual period', async () => {
+      const inv = credited({ amount: '900.00' });
+      const sub = running({ status: SubscriptionStatus.TRIAL });
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValue(PLAN_YEARLY);
+
+      const res = await service.settleInvoicePaid('inv-1', paid({ capturedMinorUnits: 90000 }));
+
+      expect(res.outcome).toBe('settled');
+      expect(sub.plan).toBe(PLAN_YEARLY);
+      expect(sub.starts_at).toEqual(NOW);
+      expect(sub.ends_at).toEqual(new Date('2027-10-16T12:00:00.000Z'));
     });
   });
 

@@ -40,8 +40,12 @@ import { managePathsFor } from './plan-fit.resources';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   UPGRADE_QUOTE_REUSE_MS,
+  creditedQuoteIsCurrent,
+  isCreditedCycleChangeInvoice,
   isProratedUpgradeInvoice,
+  quoteCycleChangeCredit,
   quoteUpgradeProration,
+  type CycleChangeCredit,
   type UpgradeProration,
 } from './upgrade-proration';
 import {
@@ -184,18 +188,23 @@ export interface UpgradeQuote {
   currency: string;
   /**
    * `prorated`: pay the difference for the time left, the renewal date is kept.
+   * `credited`: Monthly -> Yearly — the annual price minus a credit for the unused
+   * month; a fresh annual cycle starts on payment (`renewsAt` is an estimate from now).
    * `full`: the new plan's full price, a fresh period from the payment (trial,
-   * lapsed, free or different billing cycle). `none`: not an upgrade (no payment now).
+   * lapsed, free or another billing-cycle change). `none`: not an upgrade (no payment now).
    */
-  mode: 'prorated' | 'full' | 'none';
+  mode: 'prorated' | 'credited' | 'full' | 'none';
   /** What is charged now, minor units. */
   amountMinor: number;
-  /** The unused part of the current plan, credited (prorated only). */
+  /** The unused part of the current plan, credited (prorated / credited only). */
   creditMinor: number;
-  /** The new plan's price for the remaining time (prorated only). */
+  /** The new plan's price for the remaining time (prorated) or its full price (credited). */
   chargeMinor: number;
   remainingDays: number;
-  /** The current period's end — the renewal date (kept when prorated). */
+  /**
+   * The renewal date: the current period's end (kept when prorated), or one year
+   * from now when credited (the annual cycle starts on payment).
+   */
   renewsAt: Date;
   /** What the next renewal bills: the new plan's full price. */
   nextRenewalPriceMinor: number;
@@ -224,8 +233,10 @@ export interface UpgradeQuote {
  *  - an upgrade of a paid, ACTIVE plan mid-period is PRORATED (`upgrade-proration.ts`):
  *    the clinic pays the price difference for the time left, the plan switches on
  *    payment, and `ends_at` (the renewal date) is kept, so the next renewal bills
- *    the new plan's full price. Trial / lapsed / free / other-cycle upgrades pay the
- *    full price for a fresh period from the payment;
+ *    the new plan's full price. A Monthly -> Yearly upgrade of a paid, ACTIVE plan is
+ *    CREDITED instead: the annual price minus the unused part of the month, with a
+ *    fresh annual cycle from the payment. Trial / lapsed / free / other-cycle
+ *    upgrades pay the full price for a fresh period from the payment;
  *  - a downgrade is scheduled for the next renewal (`pending_plan`), no charge.
  */
 @Injectable()
@@ -1137,16 +1148,28 @@ export class SubscriptionService {
     newPlan: SubscriptionPlan,
     current: Subscription,
     proration: UpgradeProration | null,
+    credit: CycleChangeCredit | null,
     now: Date,
   ): boolean {
     const prorated = isProratedUpgradeInvoice(open, newPlan);
-    if (!proration) return !prorated;
-    if (!prorated) return false;
+    const credited = !prorated && isCreditedCycleChangeInvoice(open, newPlan);
     const issuedAt = (open.issued_at ?? open.period_start).getTime();
-    return (
-      open.period_end.getTime() === current.ends_at.getTime() &&
-      now.getTime() - issuedAt < UPGRADE_QUOTE_REUSE_MS
-    );
+    const fresh = now.getTime() - issuedAt < UPGRADE_QUOTE_REUSE_MS;
+    if (proration) {
+      return (
+        prorated &&
+        open.period_end.getTime() === current.ends_at.getTime() &&
+        fresh
+      );
+    }
+    if (credit) {
+      // Still backed by the same month, and recent: the credit shrinks as the
+      // month runs down.
+      return (
+        credited && fresh && creditedQuoteIsCurrent(open, current, newPlan, now)
+      );
+    }
+    return !prorated && !credited;
   }
 
   /**
@@ -1193,7 +1216,23 @@ export class SubscriptionService {
         nextRenewalPriceMinor: toMinor(newPlan.price),
       };
     }
-    const proration = quoteUpgradeProration(current, newPlan, new Date());
+    const at = new Date();
+    const proration = quoteUpgradeProration(current, newPlan, at);
+    const credit = proration
+      ? null
+      : quoteCycleChangeCredit(current, newPlan, at);
+    if (credit) {
+      return {
+        ...base,
+        mode: 'credited',
+        amountMinor: credit.amountMinor,
+        creditMinor: credit.creditMinor,
+        chargeMinor: credit.chargeMinor,
+        remainingDays: Math.ceil(credit.remainingMs / 86_400_000),
+        renewsAt: credit.periodEnd,
+        nextRenewalPriceMinor: toMinor(newPlan.price),
+      };
+    }
     if (!proration) {
       return {
         ...base,
@@ -1232,6 +1271,11 @@ export class SubscriptionService {
     // prorated case (trial, lapsed, free, other cycle...): the full price, a fresh
     // period, exactly as before.
     const proration = quoteUpgradeProration(current, newPlan, now);
+    // Monthly -> Yearly of a paid, active plan: the annual price minus a credit
+    // for the unused month; the annual cycle starts on payment.
+    const credit = proration
+      ? null
+      : quoteCycleChangeCredit(current, newPlan, now);
 
     const open = await this.billing.findOpenInvoice(current.id);
     if (open) {
@@ -1241,7 +1285,14 @@ export class SubscriptionService {
         // A duplicate request hands back the invoice already open — but only while
         // it still says what a new quote would (a payment in flight always stays).
         (this.billing.isPaymentInFlight(open) ||
-          this.openQuoteStillHolds(open, newPlan, current, proration, now));
+          this.openQuoteStillHolds(
+            open,
+            newPlan,
+            current,
+            proration,
+            credit,
+            now,
+          ));
       if (sameQuote) {
         // The clinic clicked again: hand back the invoice that is already open.
         const view = await this.withBilling(
@@ -1305,10 +1356,20 @@ export class SubscriptionService {
     const invoice = await this.billing.generateInvoice(
       tenantId,
       current.id,
-      proration ? fromMinor(proration.amountMinor) : Number(newPlan.price),
-      now,
+      proration
+        ? fromMinor(proration.amountMinor)
+        : credit
+          ? fromMinor(credit.amountMinor)
+          : Number(newPlan.price),
+      // Credited: starts at the exact instant the credit was valued at, so
+      // checkout and settlement can re-run the quote and get the same amount.
+      credit ? credit.periodStart : now,
       // Prorated: the invoice ends at the UNCHANGED renewal date.
-      proration ? proration.periodEnd : computeNextPeriodEnd(now, newPlan),
+      proration
+        ? proration.periodEnd
+        : credit
+          ? credit.periodEnd
+          : computeNextPeriodEnd(now, newPlan),
       currency,
       InvoiceStatus.OPEN,
       {

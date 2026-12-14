@@ -41,6 +41,8 @@ import {
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   UPGRADE_QUOTE_STALE_REASON,
+  creditedQuoteIsCurrent,
+  isCreditedCycleChangeInvoice,
   isProratedUpgradeInvoice,
   proratedQuoteIsCurrent,
 } from './upgrade-proration';
@@ -566,10 +568,19 @@ export class InvoiceSettlementService {
           return unapplied(`subscription_${status.toLowerCase()}`);
         }
         const prorated = isProratedUpgradeInvoice(inv, plan);
-        // A prorated quote was priced against ONE period. If the subscription has
-        // moved on (renewed, lapsed, re-planned) the amount no longer means
-        // anything: the money is booked and flagged, never applied for free time.
-        if (prorated && !proratedQuoteIsCurrent(inv, sub, paidAt)) {
+        // Monthly -> Yearly: the annual price minus a credit for the unused month.
+        const credited = !prorated && isCreditedCycleChangeInvoice(inv, plan);
+        // A prorated quote, and a credit, were priced against ONE period. If the
+        // subscription has moved on (renewed, lapsed, re-planned, the credited
+        // month ran out) the amount no longer means anything: the money is booked
+        // and flagged, never applied for free time.
+        if (
+          (prorated && !proratedQuoteIsCurrent(inv, sub, paidAt)) ||
+          (credited && !creditedQuoteIsCurrent(inv, sub, plan, paidAt))
+        ) {
+          // It bought no period: an empty window, so a refund of it can never
+          // be read as the refund of the subscription's current period.
+          inv.period_end = inv.period_start;
           return unapplied(UPGRADE_QUOTE_STALE_REASON);
         }
         if (!(await this.fitsUnderLock(manager, inv, plan))) {

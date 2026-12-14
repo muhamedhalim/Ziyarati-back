@@ -476,6 +476,24 @@ describe('SubscriptionService', () => {
       expect(billing.generateInvoice.mock.calls[0][2] * 100).toBe(q.amountMinor);
     });
 
+    it('credited for Monthly -> Yearly: annual price, the unused month credited, renewal a year on', async () => {
+      liveSub({ plan: plan({ id: 'p1', name: 'Starter', price: 100 }), ...halfway() });
+      target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
+      const q = await service.getUpgradeQuote(TENANT, 'p2');
+      expect(q).toMatchObject({
+        mode: 'credited',
+        amountMinor: 95000,
+        creditMinor: 5000,
+        chargeMinor: 100000,
+        remainingDays: 15,
+        nextRenewalPriceMinor: 100000,
+      });
+      const yearOn = new Date();
+      yearOn.setUTCFullYear(yearOn.getUTCFullYear() + 1);
+      expect(Math.abs(q.renewsAt.getTime() - yearOn.getTime())).toBeLessThan(5_000);
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+    });
+
     it('full price for a plan trial (not prorated)', async () => {
       liveSub({
         status: SubscriptionStatus.TRIAL,
@@ -556,12 +574,95 @@ describe('SubscriptionService', () => {
       );
     });
 
-    it('UPGRADE across different billing cycles is not prorated (full price, fresh period)', async () => {
+    it('Monthly -> Yearly is CREDITED: the annual price minus the unused month, a full annual period, nothing changes until paid', async () => {
+      const sub = liveSub({ plan: plan({ id: 'p1', price: 100 }), ...halfway() });
+      const before = { ...sub };
+      target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
+      const res = await service.changePlan(TENANT, { planId: 'p2' } as any);
+      const [, , amount, start, end, , , opts] = billing.generateInvoice.mock.calls[0];
+      // 15 of 30 days left of a 100 month => 50 credit; 1000 - 50 = 950
+      expect(amount).toBe(950);
+      expect(Math.abs((start as Date).getTime() - Date.now())).toBeLessThan(5_000);
+      const yearOn = new Date(start as Date);
+      yearOn.setUTCFullYear(yearOn.getUTCFullYear() + 1);
+      expect((end as Date).getTime()).toBe(yearOn.getTime());
+      expect(opts).toMatchObject({ kind: SubscriptionInvoiceKind.UPGRADE, targetPlanId: 'p2' });
+      expect(res).toMatchObject({ mode: 'checkout', invoiceId: 'inv-up' });
+      // the clinic stays on its monthly plan and period until the backend confirms payment
+      expect(sub.plan.id).toBe('p1');
+      expect(sub.starts_at).toBe(before.starts_at);
+      expect(sub.ends_at).toBe(before.ends_at);
+      expect(subscriptions.save).not.toHaveBeenCalled();
+    });
+
+    it('any OTHER billing-cycle change keeps the full price (e.g. monthly -> a 12-month custom cycle)', async () => {
       liveSub({ plan: plan({ id: 'p1', price: 100 }), ...halfway() });
+      target({
+        billing_cycle: BillingCycle.CUSTOM,
+        custom_cycle_value: 12,
+        custom_cycle_unit: 'MONTH',
+        price: 1000,
+      });
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(billing.generateInvoice.mock.calls[0][2]).toBe(1000);
+    });
+
+    it('Monthly -> Yearly from a TRIAL is not credited (nothing was paid)', async () => {
+      liveSub({
+        status: SubscriptionStatus.TRIAL,
+        plan: plan({ id: 'p1', price: 100 }),
+        ...halfway(),
+      });
       target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
       billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
       await service.changePlan(TENANT, { planId: 'p2' } as any);
       expect(billing.generateInvoice.mock.calls[0][2]).toBe(1000);
+    });
+
+    it('a repeated Monthly -> Yearly request hands back the credited quote while it still holds', async () => {
+      liveSub({ plan: plan({ id: 'p1', price: 100 }), ...halfway() });
+      target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-first' });
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      const [, , amount, start, end] = billing.generateInvoice.mock.calls[0];
+
+      target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
+      billing.findOpenInvoice.mockResolvedValue({
+        id: 'inv-first',
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'p2',
+        amount: String(amount),
+        issued_at: start,
+        period_start: start,
+        period_end: end,
+      });
+      const res = await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(res).toMatchObject({ mode: 'checkout', invoiceId: 'inv-first' });
+      expect(billing.generateInvoice).toHaveBeenCalledTimes(1);
+    });
+
+    it('a FULL-price annual quote is not reused once the upgrade is credited (it would overcharge)', async () => {
+      liveSub({ plan: plan({ id: 'p1', price: 100 }), ...halfway() });
+      target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
+      const start = new Date(Date.now() - 60_000);
+      const end = new Date(start);
+      end.setUTCFullYear(end.getUTCFullYear() + 1);
+      billing.findOpenInvoice.mockResolvedValue({
+        id: 'inv-full',
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'p2',
+        amount: '1000.00',
+        issued_at: start,
+        period_start: start,
+        period_end: end,
+      });
+      billing.voidSupersededOpenInvoices.mockResolvedValueOnce(1);
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-new' });
+      const res = await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(res).toMatchObject({ invoiceId: 'inv-new' });
+      expect(billing.generateInvoice.mock.calls[0][2]).toBe(950);
     });
 
     it('UPGRADE of a lapsed (PAST_DUE) subscription is not prorated: nothing is left to credit', async () => {
