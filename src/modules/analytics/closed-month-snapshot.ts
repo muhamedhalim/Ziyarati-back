@@ -108,11 +108,6 @@ export function wholeMonthsOfWindow(from: string, to: string): string[] | null {
   }
 }
 
-/** Every period a window touches (partial months included), oldest first. */
-export function periodsTouched(from: string, to: string): [string, string] {
-  return [from.slice(0, 7), to.slice(0, 7)];
-}
-
 // ───────────────────────────── additive merges ────────────────────────────── //
 
 const sumNumbers = (values: number[]): number =>

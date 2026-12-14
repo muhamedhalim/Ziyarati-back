@@ -27,10 +27,6 @@ export function runWithJobLogContext<T>(ctx: JobLogContext, fn: () => T): T {
   return jobLogAls.run(ctx, fn);
 }
 
-export function getJobLogContext(): JobLogContext | undefined {
-  return jobLogAls.getStore();
-}
-
 /**
  * The context fields every log line gets automatically. Identity comes ONLY
  * from the tenant store (authenticated principal / authorized job), never from

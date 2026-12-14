@@ -61,12 +61,6 @@ export function activeSpanIds():
   return { trace_id: ctx.traceId, span_id: ctx.spanId };
 }
 
-/** Removes the query string and fragment from an absolute or relative URL. */
-export function stripQuery(url: unknown): string | undefined {
-  if (typeof url !== 'string') return undefined;
-  return url.split('?')[0].split('#')[0];
-}
-
 export type ExporterDecision =
   | { url: string; refused?: undefined }
   | { url?: undefined; refused: string };

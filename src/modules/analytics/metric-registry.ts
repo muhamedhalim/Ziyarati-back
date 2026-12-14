@@ -712,10 +712,6 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
 
 export const METRIC_KEYS = Object.keys(METRIC_REGISTRY) as MetricKey[];
 
-export function getMetricDefinition(key: MetricKey): MetricDefinition {
-  return METRIC_REGISTRY[key];
-}
-
 /**
  * The Financial summary's metric keys → their registry entry. Collected revenue
  * is `revenue.total`: the same figure under ONE definition, never two names.
