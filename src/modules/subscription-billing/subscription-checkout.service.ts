@@ -13,6 +13,7 @@ import { buildPayer } from '../payments/providers/payer.util';
 import { InvoiceSettlementService } from './invoice-settlement.service';
 import { chargeClaimFree } from './charge-claim';
 import { PlanFitService } from './plan-fit.service';
+import { assertProratedQuoteCurrent } from './upgrade-proration';
 import {
   PAYMENT_PROVIDER,
   type PaymentProvider,
@@ -387,6 +388,11 @@ export class SubscriptionCheckoutService {
       throw new AppError(ErrorCode.CONFLICT, {
         message: 'This subscription cannot be paid in its current state',
       });
+    }
+    // A prorated upgrade quote is priced against one period: never open a payment
+    // for one that has moved on.
+    if (sub) {
+      await assertProratedQuoteCurrent(this.subscriptions.manager, invoice, sub);
     }
   }
 

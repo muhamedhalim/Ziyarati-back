@@ -1102,7 +1102,12 @@ export class PlatformUsageService {
       selects.push(`(${this.scalarAggregate(def, '$1', '$2')}) AS "${key}"`);
     }
     if (selects.length === 0) return {};
-    const [row] = await this.dataSource.query(`SELECT ${selects.join(', ')}`, [tenantId, period]);
+    const sql = `SELECT ${selects.join(', ')}`;
+    // Postgres rejects a bind message that supplies more parameters than the statement
+    // references. `$2` (the period) only appears when some metric is period-keyed
+    // (`periodColumn`); the AI metrics moved to the ledger and no longer are.
+    const params = sql.includes('$2') ? [tenantId, period] : [tenantId];
+    const [row] = await this.dataSource.query(sql, params);
     const out: Record<string, number> = {};
     for (const key of keys) out[key] = n(row?.[key]);
     return out;

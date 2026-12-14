@@ -82,6 +82,11 @@
       "limitParam": 1,
       "scope": 1
     },
+    "modules/ai/ai-analytics.service.ts": {
+      "where": 6,
+      "LEDGER_TOKENS_SQL.replace(/(\\w+_tokens)/g, 'e.$1')": 1,
+      "limit ? ` LIMIT ${Math.trunc(limit)}` : ''": 1
+    },
     "modules/ai/ai-execution.service.ts": {
       "clinicIsMarketplaceApproved()": 1
     },
@@ -355,6 +360,11 @@
       "branchCol": 1,
       "tenantCol": 1
     },
+    "modules/platform-ai-monitoring/ai-monitoring.service.ts": {
+      "prefixed('e')": 2,
+      "PLATFORM_INTERNAL_FEATURES.map((f) => `'${f}'`).join(', ')": 1,
+      "monthlyUsagePerClinic('$1')": 1
+    },
     "modules/platform-dashboard/dashboard-alerts.service.ts": {
       "OPEN_UPGRADE_STATUSES.map((s) => `'${s}'`).join(',')": 1,
       "effectiveStatusSql('sub', '$1')": 1
@@ -494,7 +504,8 @@
       "where": 1,
       "where.join(' AND ')": 5,
       "whereSql": 7,
-      "platformMonthStartSql()": 1
+      "platformMonthStartSql()": 1,
+      "LEDGER_TOKENS_SQL.replace(/(\\w+_tokens)/g, 'x.$1')": 1
     },
     "modules/platform-users/platform-users.service.ts": {
       "alias": 1

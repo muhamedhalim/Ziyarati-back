@@ -35,6 +35,12 @@ import {
 const TENANT = 't1';
 const future = new Date(Date.now() + 30 * 86_400_000);
 const past = new Date(Date.now() - 86_400_000);
+const DAY = 86_400_000;
+/** A 30-day paid period that is exactly half used: 15 days gone, 15 left. */
+const halfway = () => ({
+  starts_at: new Date(Date.now() - 15 * DAY),
+  ends_at: new Date(Date.now() + 15 * DAY),
+});
 
 describe('SubscriptionService', () => {
   let service: SubscriptionService;
@@ -433,6 +439,65 @@ describe('SubscriptionService', () => {
     });
   });
 
+  describe('getUpgradeQuote — the preview shows exactly what changePlan will invoice', () => {
+    beforeEach(() => {
+      billing.supportsCheckout = true;
+    });
+    const target = (over = {}) =>
+      plans.findOne.mockResolvedValueOnce(
+        plan({ id: 'p2', name: 'Silver', price: 200, ...over }),
+      );
+
+    it('prorated: difference for the time left, the renewal date kept, the new full price named for the next renewal', async () => {
+      const sub = liveSub({
+        plan: plan({ id: 'p1', name: 'Starter', price: 100 }),
+        ...halfway(),
+      });
+      target();
+      const q = await service.getUpgradeQuote(TENANT, 'p2');
+      expect(q).toMatchObject({
+        mode: 'prorated',
+        amountMinor: 5000,
+        creditMinor: 5000,
+        chargeMinor: 10000,
+        remainingDays: 15,
+        nextRenewalPriceMinor: 20000,
+        renewsAt: sub.ends_at,
+        currency: 'SAR',
+      });
+      // read-only
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+      expect(subscriptions.save).not.toHaveBeenCalled();
+
+      // the same figure the invoice is then issued for
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
+      plans.findOne.mockResolvedValueOnce(plan({ id: 'p2', price: 200 }));
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(billing.generateInvoice.mock.calls[0][2] * 100).toBe(q.amountMinor);
+    });
+
+    it('full price for a plan trial (not prorated)', async () => {
+      liveSub({
+        status: SubscriptionStatus.TRIAL,
+        plan: plan({ id: 'p1', price: 100 }),
+      });
+      target();
+      expect(await service.getUpgradeQuote(TENANT, 'p2')).toMatchObject({
+        mode: 'full',
+        amountMinor: 20000,
+      });
+    });
+
+    it('none for a downgrade or the same plan (no payment now)', async () => {
+      liveSub({ plan: plan({ id: 'p1', price: 300 }), ...halfway() });
+      target();
+      expect(await service.getUpgradeQuote(TENANT, 'p2')).toMatchObject({
+        mode: 'none',
+        amountMinor: 0,
+      });
+    });
+  });
+
   describe('changePlan — D4 (a provider that can check out is bound)', () => {
     beforeEach(() => {
       billing.supportsCheckout = true;
@@ -443,8 +508,12 @@ describe('SubscriptionService', () => {
         plan({ id: 'p2', price: 200, ...over }),
       );
 
-    it('UPGRADE: issues an UPGRADE invoice for the full new price and changes NOTHING until it is paid', async () => {
-      const sub = liveSub({ plan: plan({ id: 'p1', price: 100 }) });
+    it('UPGRADE mid-period: invoices only the price DIFFERENCE for the time left, ending at the UNCHANGED renewal date, and changes NOTHING until it is paid', async () => {
+      const sub = liveSub({
+        plan: plan({ id: 'p1', price: 100 }),
+        ...halfway(),
+      });
+      const renewsAt = sub.ends_at;
       target();
       billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
 
@@ -452,12 +521,13 @@ describe('SubscriptionService', () => {
 
       expect(res.mode).toBe('checkout');
       expect(res.invoiceId).toBe('inv-up');
+      // 100 -> 200, 15 of 30 days left = 50.00 (not 200).
       expect(billing.generateInvoice).toHaveBeenCalledWith(
         TENANT,
         'sub1',
-        200,
+        50,
         expect.any(Date),
-        expect.any(Date),
+        renewsAt,
         'SAR',
         InvoiceStatus.OPEN,
         {
@@ -467,9 +537,44 @@ describe('SubscriptionService', () => {
         },
       );
       expect(sub.plan.id).toBe('p1'); // nothing switches before payment
+      expect(sub.ends_at).toBe(renewsAt);
       expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
       expect(subscriptions.save).not.toHaveBeenCalled();
       expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(0);
+    });
+
+    it('UPGRADE that cannot be prorated (current plan is free) invoices the full price for a fresh period', async () => {
+      liveSub({ plan: plan({ id: 'p1', price: 0 }), ...halfway() });
+      target();
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      const call = billing.generateInvoice.mock.calls[0];
+      expect(call[2]).toBe(200);
+      // a fresh full cycle from now, not the old renewal date
+      expect((call[4] as Date).getTime()).toBeGreaterThan(
+        Date.now() + 27 * DAY,
+      );
+    });
+
+    it('UPGRADE across different billing cycles is not prorated (full price, fresh period)', async () => {
+      liveSub({ plan: plan({ id: 'p1', price: 100 }), ...halfway() });
+      target({ billing_cycle: BillingCycle.YEARLY, price: 1000 });
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(billing.generateInvoice.mock.calls[0][2]).toBe(1000);
+    });
+
+    it('UPGRADE of a lapsed (PAST_DUE) subscription is not prorated: nothing is left to credit', async () => {
+      liveSub({
+        status: SubscriptionStatus.PAST_DUE,
+        plan: plan({ id: 'p1', price: 100 }),
+        starts_at: new Date(Date.now() - 31 * DAY),
+        ends_at: new Date(Date.now() - DAY),
+      });
+      target();
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-up' });
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(billing.generateInvoice.mock.calls[0][2]).toBe(200);
     });
 
     it("the upgrade invoice starts NOW — it can never collide with the existing period's invoice", async () => {
@@ -501,12 +606,19 @@ describe('SubscriptionService', () => {
     });
 
     it('clicking the same upgrade again hands back the open invoice instead of issuing a second', async () => {
-      liveSub({ plan: plan({ id: 'p1', price: 100 }) });
+      const sub = liveSub({
+        plan: plan({ id: 'p1', price: 100 }),
+        ...halfway(),
+      });
       target();
       billing.findOpenInvoice.mockResolvedValue({
         id: 'inv-open',
         kind: SubscriptionInvoiceKind.UPGRADE,
         target_plan_id: 'p2',
+        // a prorated quote issued a moment ago, for THIS period
+        issued_at: new Date(Date.now() - 60_000),
+        period_start: new Date(Date.now() - 60_000),
+        period_end: sub.ends_at,
       });
 
       const res = await service.changePlan(TENANT, { planId: 'p2' } as any);
@@ -514,6 +626,72 @@ describe('SubscriptionService', () => {
       expect(res).toMatchObject({ mode: 'checkout', invoiceId: 'inv-open' });
       expect(billing.generateInvoice).not.toHaveBeenCalled();
       expect(billing.voidOpenInvoices).not.toHaveBeenCalled();
+    });
+
+    it('an OLD prorated quote is re-priced (voided and reissued) instead of being handed back at its stale, higher price', async () => {
+      const sub = liveSub({
+        plan: plan({ id: 'p1', price: 100 }),
+        ...halfway(),
+      });
+      target();
+      billing.findOpenInvoice.mockResolvedValue({
+        id: 'inv-stale',
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'p2',
+        issued_at: new Date(Date.now() - 2 * 3_600_000),
+        period_start: new Date(Date.now() - 2 * 3_600_000),
+        period_end: sub.ends_at,
+      });
+      billing.voidSupersededOpenInvoices.mockResolvedValueOnce(1);
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-new' });
+
+      const res = await service.changePlan(TENANT, { planId: 'p2' } as any);
+
+      expect(res).toMatchObject({ mode: 'checkout', invoiceId: 'inv-new' });
+      expect(billing.voidSupersededOpenInvoices).toHaveBeenCalled();
+    });
+
+    it('a quote that is being paid stays, however old: a live charge must not point at a voided invoice', async () => {
+      const sub = liveSub({
+        plan: plan({ id: 'p1', price: 100 }),
+        ...halfway(),
+      });
+      target();
+      billing.findOpenInvoice.mockResolvedValue({
+        id: 'inv-paying',
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'p2',
+        issued_at: new Date(Date.now() - 5 * 3_600_000),
+        period_start: new Date(Date.now() - 5 * 3_600_000),
+        period_end: sub.ends_at,
+      });
+      billing.isPaymentInFlight.mockReturnValue(true);
+
+      const res = await service.changePlan(TENANT, { planId: 'p2' } as any);
+
+      expect(res).toMatchObject({ mode: 'checkout', invoiceId: 'inv-paying' });
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+    });
+
+    it('a legacy FULL-price quote is never reused for a prorated upgrade (it would overcharge)', async () => {
+      liveSub({ plan: plan({ id: 'p1', price: 100 }), ...halfway() });
+      target();
+      const start = new Date(Date.now() - 60_000);
+      billing.findOpenInvoice.mockResolvedValue({
+        id: 'inv-full',
+        kind: SubscriptionInvoiceKind.UPGRADE,
+        target_plan_id: 'p2',
+        issued_at: start,
+        period_start: start,
+        // a full cycle of the new plan
+        period_end: new Date(start.getTime() + 31 * DAY),
+      });
+      billing.voidSupersededOpenInvoices.mockResolvedValueOnce(1);
+      billing.generateInvoice.mockResolvedValueOnce({ id: 'inv-new' });
+
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+
+      expect(billing.generateInvoice.mock.calls[0][2]).toBe(50);
     });
 
     it('re-quotes an idle upgrade for a DIFFERENT plan (voids the old quote, issues the new one)', async () => {
@@ -580,7 +758,11 @@ describe('SubscriptionService', () => {
 
     describe('auto-renew OFF (cancel at period end) — the subscription is still ACTIVE to ends_at', () => {
       const nonRenewing = () =>
-        liveSub({ plan: plan({ id: 'p1', price: 100 }), auto_renew: false });
+        liveSub({
+          plan: plan({ id: 'p1', price: 100 }),
+          auto_renew: false,
+          ...halfway(),
+        });
 
       it('a legacy invoice (kind NULL, no checkout) is superseded by the upgrade quote — it no longer blocks the change', async () => {
         const sub = nonRenewing();
@@ -603,7 +785,7 @@ describe('SubscriptionService', () => {
         expect(billing.generateInvoice).toHaveBeenCalledWith(
           TENANT,
           'sub1',
-          200,
+          50,
           expect.any(Date),
           expect.any(Date),
           'SAR',

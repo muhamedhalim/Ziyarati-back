@@ -53,6 +53,10 @@ describe('booking integrity and settings', () => {
     const quota = async () =>
       Number((await q(`SELECT COALESCE(SUM(ai_tokens_used::numeric), 0) AS n FROM subscription_usage WHERE tenant_id = $1`, [full.tenantId]))[0].n);
     const quotaBefore = await quota();
+    const usageRows = (tenantId: string) =>
+      q(`SELECT total_requests, total_tokens FROM ai_usage_logs WHERE "tenantId" = $1 AND "agentId" IS NULL`, [tenantId]);
+    const clinicUsageBefore = await usageRows(full.tenantId);
+    const discoveryUsageBefore = await usageRows(rt.discoveryTenantId);
     const g = await GuestSession.start(rt);
     const { slot } = await prepare(g);
     await step(g, 'select_slot', { startAt: slot });
@@ -77,20 +81,24 @@ describe('booking integrity and settings', () => {
     expect(cost[full.tenantId]).toBeGreaterThan(0);
     expect(cost[full.tenantId]).toBeGreaterThan(cost[rt.discoveryTenantId] ?? 0);
     expect(metrics[full.tenantId]).toBeGreaterThan(0);
-    // the clinic's usage log (what its AI analytics read) records the public turns, with no agent
-    const usage = await q(`SELECT total_requests, total_tokens FROM ai_usage_logs WHERE "tenantId" = $1 AND "agentId" IS NULL`, [full.tenantId]);
-    expect(Number(usage[0]?.total_requests ?? 0)).toBeGreaterThan(0);
-    expect(Number(usage[0]?.total_tokens ?? 0)).toBeGreaterThan(0);
+    // The public booking assistant is paid by ZiyaraTech (cost_owner PLATFORM), so its roll-up is keyed on the
+    // tenant that PAYS - the guest-discovery tenant - and never lands in the clinic's usage log.
+    expect(await usageRows(full.tenantId)).toEqual(clinicUsageBefore);
+    const discoveryUsage = await usageRows(rt.discoveryTenantId);
+    expect(Number(discoveryUsage[0]?.total_requests ?? 0)).toBeGreaterThan(Number(discoveryUsageBefore[0]?.total_requests ?? 0));
+    expect(Number(discoveryUsage[0]?.total_tokens ?? 0)).toBeGreaterThan(Number(discoveryUsageBefore[0]?.total_tokens ?? 0));
     // What did NOT move: the clinic's plan-quota counter. Charging a clinic's purchased AI tokens for
     // anonymous visitors is a commercial decision, not a bookkeeping fix (Phase 3 log).
     expect(await quota()).toBe(quotaBefore);
   });
 
-  it('F-20 (found while proving it): agent-less turns accumulate into ONE usage row per tenant-month — the write used to be skipped for every one of them', async () => {
+  it('F-20 (found while proving it): agent-less guest turns accumulate into ONE usage row per tenant-month on the tenant that PAYS (guest-discovery), never on the clinic', async () => {
     const { full } = rt.seed;
-    const rows = () =>
-      q(`SELECT total_requests, total_tokens FROM ai_usage_logs WHERE "tenantId" = $1 AND "agentId" IS NULL`, [full.tenantId]);
+    const rowsOf = (tenantId: string) =>
+      q(`SELECT total_requests, total_tokens FROM ai_usage_logs WHERE "tenantId" = $1 AND "agentId" IS NULL`, [tenantId]);
+    const rows = () => rowsOf(rt.discoveryTenantId);
     const before = await rows();
+    const clinicBefore = await rowsOf(full.tenantId);
     const g = await GuestSession.start(rt);
     await step(g, 'select_clinic', { clinicId: full.tenantId }); // from here on the turns are the clinic's
     reactive.setHandler(() => ({ content: 'ok' }));
@@ -99,8 +107,10 @@ describe('booking integrity and settings', () => {
     const after = await rows();
     // (the UPDATE-then-INSERT path: the first agent-less turn INSERTS, the later ones UPDATE the same row)
     expect(after).toHaveLength(1);
-    expect(Number(after[0].total_requests) - Number(before[0]?.total_requests ?? 0)).toBe(2);
+    expect(Number(after[0].total_requests) - Number(before[0]?.total_requests ?? 0)).toBe(3); // select_clinic + the two questions: all three are the visitor's turns
     expect(Number(after[0].total_tokens) - Number(before[0]?.total_tokens ?? 0)).toBeGreaterThan(0);
+    // ...and the clinic's own usage log did not move: the visitor's turns are not the clinic's usage.
+    expect(await rowsOf(full.tenantId)).toEqual(clinicBefore);
   });
 
   // ── F-19 (fixed in Phase 2) ────────────────────────────────────────────────

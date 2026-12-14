@@ -187,6 +187,48 @@ describe('RenewalService (T080/T081/T085/T086, US5)', () => {
       expect(result.settled).toBe(1);
     });
 
+    it('after a prorated upgrade the NEXT renewal bills the new plan at its FULL price, starting at the preserved renewal date', async () => {
+      const SILVER = {
+        id: 'plan-silver',
+        name: 'Silver',
+        price: '200.00',
+        billing_cycle: BillingCycle.MONTHLY,
+      };
+      // What settlement leaves after a prorated upgrade: plan = Silver, period untouched.
+      const renewsAt = new Date('2026-08-29T00:00:00.000Z');
+      const sub = baseSubscription({ plan: SILVER, ends_at: renewsAt } as never);
+      pageOf(sub);
+      invoices.findOne = jest.fn().mockResolvedValueOnce(null);
+      const created = {
+        id: 'inv-r',
+        retry_count: 0,
+        next_retry_at: null,
+        amount: '200.00',
+      };
+      billing.generateInvoice.mockResolvedValueOnce(created);
+      billing.payInvoice.mockResolvedValueOnce({
+        ...created,
+        status: InvoiceStatus.PAID,
+      });
+
+      await service.processDueBills();
+
+      expect(billing.generateInvoice).toHaveBeenCalledWith(
+        TENANT.id,
+        sub.id,
+        200, // Silver's full price, not the difference and not Starter's
+        renewsAt,
+        computeNextPeriodEnd(renewsAt, SILVER as never),
+        'SAR',
+        InvoiceStatus.OPEN,
+        {
+          kind: SubscriptionInvoiceKind.RENEWAL,
+          targetPlanId: 'plan-silver',
+          provider: 'tap',
+        },
+      );
+    });
+
     it('REGRESSION: a paid subscription whose creation invoice is PAID is still renewed (it used to be skipped forever)', async () => {
       const sub = baseSubscription();
       pageOf(sub);

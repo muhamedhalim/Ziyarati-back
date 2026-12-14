@@ -131,6 +131,58 @@ describe('SubscriptionCheckoutService', () => {
   // ───────────────────────────── createCheckout ─────────────────────────── //
 
   describe('createCheckout', () => {
+    describe('a prorated upgrade quote', () => {
+      const RENEWS = new Date(Date.now() + 10 * 86_400_000);
+      const quote = (periodEnd: Date) =>
+        openInvoice({
+          kind: 'UPGRADE',
+          target_plan_id: 'plan-b',
+          amount: '50.00',
+          period_start: new Date(Date.now() - 60_000),
+          period_end: periodEnd,
+        });
+      const targetPlan = {
+        id: 'plan-b',
+        price: '200.00',
+        billing_cycle: 'MONTHLY',
+      };
+      beforeEach(() => {
+        (subscriptions as any).manager = {
+          getRepository: jest.fn(() => ({
+            findOne: jest.fn().mockResolvedValue(targetPlan),
+          })),
+        };
+      });
+
+      it('opens a checkout for the prorated amount while the quote still holds', async () => {
+        subscriptions.findOne.mockResolvedValue({
+          id: 'sub-1',
+          status: SubscriptionStatus.ACTIVE,
+          ends_at: RENEWS,
+        });
+        invoices.findOne.mockResolvedValueOnce(quote(RENEWS));
+        claimsAs(1);
+        const out = await service.createCheckout(TENANT, INVOICE);
+        expect(out.status).toBe('redirect');
+        expect(payment.createCheckout).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 50 }),
+        );
+      });
+
+      it('refuses (409) and takes NO payment once the subscription has moved to another period', async () => {
+        subscriptions.findOne.mockResolvedValue({
+          id: 'sub-1',
+          status: SubscriptionStatus.ACTIVE,
+          ends_at: new Date(RENEWS.getTime() + 30 * 86_400_000), // renewed since
+        });
+        invoices.findOne.mockResolvedValueOnce(quote(RENEWS));
+        await expect(
+          service.createCheckout(TENANT, INVOICE),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+        expect(payment.createCheckout).not.toHaveBeenCalled();
+      });
+    });
+
     it('opens a hosted checkout from SERVER-derived values and remembers the charge on the invoice', async () => {
       invoices.findOne.mockResolvedValueOnce(openInvoice());
       claimsAs(1);

@@ -39,6 +39,12 @@ import {
 import { managePathsFor } from './plan-fit.resources';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
+  UPGRADE_QUOTE_REUSE_MS,
+  isProratedUpgradeInvoice,
+  quoteUpgradeProration,
+  type UpgradeProration,
+} from './upgrade-proration';
+import {
   effectiveSubscriptionStatus,
   endedForGood,
   graceEndsAtOf,
@@ -171,6 +177,30 @@ export interface ChangePlanResult extends SubscriptionView {
   effectiveAt?: Date;
 }
 
+/** `GET /subscriptions/upgrade-quote`: what changing to a plan costs now. */
+export interface UpgradeQuote {
+  plan: { id: string; name: string; priceMinor: number };
+  currentPlan: { id: string; name: string; priceMinor: number };
+  currency: string;
+  /**
+   * `prorated`: pay the difference for the time left, the renewal date is kept.
+   * `full`: the new plan's full price, a fresh period from the payment (trial,
+   * lapsed, free or different billing cycle). `none`: not an upgrade (no payment now).
+   */
+  mode: 'prorated' | 'full' | 'none';
+  /** What is charged now, minor units. */
+  amountMinor: number;
+  /** The unused part of the current plan, credited (prorated only). */
+  creditMinor: number;
+  /** The new plan's price for the remaining time (prorated only). */
+  chargeMinor: number;
+  remainingDays: number;
+  /** The current period's end — the renewal date (kept when prorated). */
+  renewsAt: Date;
+  /** What the next renewal bills: the new plan's full price. */
+  nextRenewalPriceMinor: number;
+}
+
 /**
  * Subscription lifecycle.
  *
@@ -191,8 +221,12 @@ export interface ChangePlanResult extends SubscriptionView {
  *    first invoice is paid (`InvoiceSettlementService`);
  *  - an upgrade (or trial -> paid) issues an invoice and switches the plan ONLY
  *    when it is paid;
- *  - a downgrade is scheduled for the next renewal (`pending_plan`), no charge;
- *  - nothing is prorated.
+ *  - an upgrade of a paid, ACTIVE plan mid-period is PRORATED (`upgrade-proration.ts`):
+ *    the clinic pays the price difference for the time left, the plan switches on
+ *    payment, and `ends_at` (the renewal date) is kept, so the next renewal bills
+ *    the new plan's full price. Trial / lapsed / free / other-cycle upgrades pay the
+ *    full price for a fresh period from the payment;
+ *  - a downgrade is scheduled for the next renewal (`pending_plan`), no charge.
  */
 @Injectable()
 export class SubscriptionService {
@@ -1091,17 +1125,123 @@ export class SubscriptionService {
     return { ...view, mode: 'scheduled', effectiveAt: current.ends_at };
   }
 
-  /** Upgrade (or trial -> paid): an invoice is issued and the plan switches ONLY when it is paid. */
+  /**
+   * Whether an OPEN upgrade quote for the plan being asked for is still the quote a
+   * new request would issue — so a repeated request hands it back instead of
+   * stacking another one. A prorated quote shrinks as the period runs down, so it
+   * is reused only for a short while and only against the period it was priced for;
+   * a quote of the other kind (full price vs prorated) is never reused.
+   */
+  private openQuoteStillHolds(
+    open: SubscriptionInvoice,
+    newPlan: SubscriptionPlan,
+    current: Subscription,
+    proration: UpgradeProration | null,
+    now: Date,
+  ): boolean {
+    const prorated = isProratedUpgradeInvoice(open, newPlan);
+    if (!proration) return !prorated;
+    if (!prorated) return false;
+    const issuedAt = (open.issued_at ?? open.period_start).getTime();
+    return (
+      open.period_end.getTime() === current.ends_at.getTime() &&
+      now.getTime() - issuedAt < UPGRADE_QUOTE_REUSE_MS
+    );
+  }
+
+  /**
+   * What upgrading to `planId` costs right now, read-only. `issueUpgrade` runs the
+   * same computation when it issues the invoice, so the amount shown is the amount
+   * charged (to the cent, at the moment the invoice is issued — a prorated amount
+   * shrinks slowly as the period runs down).
+   */
+  async getUpgradeQuote(
+    tenantId: string,
+    planId: string,
+  ): Promise<UpgradeQuote> {
+    const current = await this.getActiveSubscription(tenantId);
+    const newPlan = await this.getActivePlan(planId);
+    const currency = await this.platformSettings.getTyped<string>(
+      SettingKey.DEFAULT_CURRENCY,
+    );
+    const base = {
+      plan: {
+        id: newPlan.id,
+        name: newPlan.name,
+        priceMinor: toMinor(newPlan.price),
+      },
+      currentPlan: {
+        id: current.plan.id,
+        name: current.plan.name,
+        priceMinor: toMinor(current.plan.price),
+      },
+      currency,
+      renewsAt: current.ends_at,
+    };
+    const isUpgrade =
+      current.plan.id !== newPlan.id &&
+      (current.status === SubscriptionStatus.TRIAL ||
+        Number(newPlan.price) > Number(current.plan.price));
+    if (!isUpgrade) {
+      return {
+        ...base,
+        mode: 'none',
+        amountMinor: 0,
+        creditMinor: 0,
+        chargeMinor: 0,
+        remainingDays: 0,
+        nextRenewalPriceMinor: toMinor(newPlan.price),
+      };
+    }
+    const proration = quoteUpgradeProration(current, newPlan, new Date());
+    if (!proration) {
+      return {
+        ...base,
+        mode: 'full',
+        amountMinor: toMinor(newPlan.price),
+        creditMinor: 0,
+        chargeMinor: toMinor(newPlan.price),
+        remainingDays: 0,
+        nextRenewalPriceMinor: toMinor(newPlan.price),
+      };
+    }
+    return {
+      ...base,
+      mode: 'prorated',
+      amountMinor: proration.amountMinor,
+      creditMinor: proration.creditMinor,
+      chargeMinor: proration.chargeMinor,
+      remainingDays: Math.ceil(proration.remainingMs / 86_400_000),
+      nextRenewalPriceMinor: toMinor(newPlan.price),
+    };
+  }
+
+  /**
+   * Upgrade (or trial -> paid): an invoice is issued and the plan switches ONLY when it is paid.
+   * Mid-period on a paid ACTIVE plan the invoice is the prorated difference and ends at the
+   * unchanged renewal date (see `upgrade-proration.ts`).
+   */
   private async issueUpgrade(
     tenantId: string,
     current: Subscription,
     newPlan: SubscriptionPlan,
   ): Promise<ChangePlanResult> {
+    const now = new Date();
+    // Mid-period upgrade of a paid, active plan: the clinic pays only the
+    // difference for the time left and keeps its renewal date. `null` = not a
+    // prorated case (trial, lapsed, free, other cycle...): the full price, a fresh
+    // period, exactly as before.
+    const proration = quoteUpgradeProration(current, newPlan, now);
+
     const open = await this.billing.findOpenInvoice(current.id);
     if (open) {
       const sameQuote =
         open.kind === SubscriptionInvoiceKind.UPGRADE &&
-        open.target_plan_id === newPlan.id;
+        open.target_plan_id === newPlan.id &&
+        // A duplicate request hands back the invoice already open — but only while
+        // it still says what a new quote would (a payment in flight always stays).
+        (this.billing.isPaymentInFlight(open) ||
+          this.openQuoteStillHolds(open, newPlan, current, proration, now));
       if (sameQuote) {
         // The clinic clicked again: hand back the invoice that is already open.
         const view = await this.withBilling(
@@ -1159,16 +1299,16 @@ export class SubscriptionService {
       }
     }
 
-    const now = new Date();
     const currency = await this.platformSettings.getTyped<string>(
       SettingKey.DEFAULT_CURRENCY,
     );
     const invoice = await this.billing.generateInvoice(
       tenantId,
       current.id,
-      Number(newPlan.price),
+      proration ? fromMinor(proration.amountMinor) : Number(newPlan.price),
       now,
-      computeNextPeriodEnd(now, newPlan),
+      // Prorated: the invoice ends at the UNCHANGED renewal date.
+      proration ? proration.periodEnd : computeNextPeriodEnd(now, newPlan),
       currency,
       InvoiceStatus.OPEN,
       {
