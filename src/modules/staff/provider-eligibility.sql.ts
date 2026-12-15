@@ -42,8 +42,16 @@ export function classificationCoversSql(
 }
 
 /**
- * Explicit configuration wins: a provider with at least one offerable assigned
+ * Explicit configuration wins: a provider with at least one bookable assigned
  * service performs only assigned services; one with none is not restricted.
+ *
+ * A tick counts only while it is bookable: the service is offerable AND, when
+ * categorised, sits in a classification the provider holds (the same test as
+ * {@link classificationCoversSql}). A tick left behind when the classifications
+ * changed (the owner card, or a doctor's edit, replaces classifications without
+ * touching `staff_services`) can never be booked; counting it as configuration
+ * restricted the provider to that one unbookable service, so they were offered
+ * for nothing at all.
  */
 export function assignedServicesCoverSql(
   sp: string,
@@ -55,7 +63,11 @@ export function assignedServicesCoverSql(
        LEFT JOIN service_categories pa_c ON pa_c.id = pa_s."categoryId"
        LEFT JOIN service_categories pa_p ON pa_p.id = pa_c."parentId"
       WHERE pa_l."staffId" = ${sp}.id AND pa_l."tenantId" = ${sp}."tenantId"
-        AND ${offerableServiceSql('pa_s', 'pa_c', 'pa_p')})
+        AND ${offerableServiceSql('pa_s', 'pa_c', 'pa_p')}
+        AND (pa_c.id IS NULL OR EXISTS (
+          SELECT 1 FROM staff_service_categories pa_k
+           WHERE pa_k."staffId" = ${sp}.id AND pa_k."tenantId" = ${sp}."tenantId"
+             AND (pa_k."categoryId" = pa_c.id OR pa_k."categoryId" = pa_c."parentId"))))
    OR NOT EXISTS (
      SELECT 1 FROM unnest(${serviceIds}) AS pa_x(id)
       WHERE NOT EXISTS (

@@ -306,6 +306,69 @@ describe('Clinic owner as a bookable provider', () => {
     expect(crossWrite.status).toBe(404);
   });
 
+  it('changing the owner’s classifications never strands them behind a tick the new ones do not cover', async () => {
+    // Ticked inside the current classification (Derm → Laser).
+    expect(
+      (
+        await send('put', `/staff/${ownerStaffId}/services`, {
+          serviceIds: [svc.laser],
+        })
+      ).status,
+    ).toBe(200);
+    // The owner card replaces the classifications and leaves the tick behind.
+    expect((await enableOwnerCare([cat.dental])).status).toBe(200);
+    const ticks = await get(`/staff/${ownerStaffId}/services`);
+    expect(
+      (ticks.body as { service: { id: string } }[]).map((l) => l.service.id),
+    ).toEqual([svc.laser]);
+
+    // The stale tick is unbookable, so it no longer restricts the owner.
+    expect((await offered(`serviceIds=${svc.dental}`)).sort()).toEqual(
+      [doctorId, ownerStaffId].sort(),
+    );
+    expect(await offered(`serviceIds=${svc.laser}`)).not.toContain(
+      ownerStaffId,
+    );
+    const discovery = e2e.app.get(PublicDiscoveryService);
+    const publicRoster = (
+      await discovery.listBranchDoctors(owner.tenantId, branchId, {
+        serviceIds: [svc.dental],
+        configuredOnly: true,
+      })
+    ).map((d: { id: string }) => d.id);
+    expect(publicRoster).toContain(ownerStaffId);
+
+    // The booking write applies the same rule.
+    const booked = await send('post', '/appointments', {
+      branchId,
+      customerId,
+      staffId: ownerStaffId,
+      serviceIds: [svc.dental],
+      startAt: `${DAY}T11:00:00.000Z`,
+    });
+    expect(booked.status).toBe(201);
+    const refused = await send('post', '/appointments', {
+      branchId,
+      customerId,
+      staffId: ownerStaffId,
+      serviceIds: [svc.laser],
+      startAt: `${DAY}T09:00:00.000Z`,
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body.code).toBe('PROVIDER_NOT_COMPATIBLE');
+
+    // A covered tick still restricts: ticking an uncategorised service makes
+    // it the owner's only configuration again.
+    expect(
+      (
+        await send('put', `/staff/${ownerStaffId}/services`, {
+          serviceIds: [svc.general],
+        })
+      ).status,
+    ).toBe(200);
+    expect(await offered(`serviceIds=${svc.dental}`)).toEqual([doctorId]);
+  });
+
   it('a disabled owner profile drops out of booking again', async () => {
     expect(
       (await send('put', '/staff/me/medical-profile', { enabled: false }))

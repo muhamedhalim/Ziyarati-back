@@ -596,7 +596,7 @@
       "categoryId": 1,
       "offerableServiceSql('pa_s', 'pa_c', 'pa_p')": 1,
       "serviceIds": 3,
-      "sp": 18,
+      "sp": 20,
       "compatibleWithServicesSql(sp, serviceIds)": 1
     },
     "modules/staff/provider-eligibility.ts": {
