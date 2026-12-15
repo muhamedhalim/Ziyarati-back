@@ -257,6 +257,12 @@ run "restore_validator_targets_only_a_restored_copy" {
   }
 
   assert {
+    condition = alltrue([for needle in ["bt_index_check(", "verify_heapam(", "heap corruption reported", "data_encryption_keys"] :
+    strcontains(jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].command[0], needle)])
+    error_message = "The validator must verify index and heap integrity of the core tables (amcheck), including the data keys"
+  }
+
+  assert {
     condition     = toset([for x in jsondecode(aws_ecs_task_definition.restore_validator[0].container_definitions)[0].secrets : x.valueFrom]) == toset(["arn:aws:secretsmanager:me-central-1:123456789012:secret:rds!db-mock-AbCdEf:password:AWSCURRENT:", "arn:aws:secretsmanager:me-central-1:123456789012:secret:rds!db-mock-AbCdEf:password:AWSPREVIOUS:"])
     error_message = "The validator reads the master password as of the snapshot: current, then previous version"
   }

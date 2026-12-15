@@ -73,17 +73,35 @@ register_with_image() {
     --query 'taskDefinition.taskDefinitionArn' --output text
 }
 
-MIGRATE_TD="$(register_with_image "${CLUSTER}-migrate")"
-API_TD="$(register_with_image "${CLUSTER}-api")"
-WORKER_TD="$(register_with_image "${CLUSTER}-worker")"
-log "registered: ${MIGRATE_TD##*/} ${API_TD##*/} ${WORKER_TD##*/}"
-
-# ── Pre-migration recovery point (P2-08; opt-in) ────────────────────────────
+# ── Pre-migration recovery point (P2-08) ────────────────────────────────────
 # PREDEPLOY_RECOVERY_POINT=on takes an on-demand AWS Backup recovery point of the database BEFORE the
 # migrate task runs and waits (bounded) for it. If it does not complete the deploy STOPS here, before any
-# schema change. Default off: it needs the deploy role's backup permissions (Terraform:
-# predeploy_backup_vault_arn / predeploy_backup_role_arn) and three repository variables.
-if [[ "${PREDEPLOY_RECOVERY_POINT:-off}" == "on" ]]; then
+# schema change. It needs the deploy role's backup permissions (Terraform: predeploy_backup_vault_arn /
+# predeploy_backup_role_arn) and three repository variables.
+# Readiness finalization (2026-12-15): production must DECIDE. "unset" (no repository variable) refuses the
+# deploy before anything changes; "off" is a deliberate, visible opt-out (warning + run summary). Other
+# environments treat unset as off.
+predeploy_gate() { # <env> <value>  -> prints take|skip, or exits 1 (refuse)
+  local env="$1" value="${2:-unset}"
+  case "$value" in
+    on) echo take ;;
+    off)
+      if [[ "$env" == production ]]; then
+        echo "::warning::production deploy WITHOUT a pre-migration recovery point (PREDEPLOY_RECOVERY_POINT=off). Rollback of a bad migration then relies on point-in-time recovery only." >&2
+        [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && echo "- WARNING: no pre-migration recovery point (PREDEPLOY_RECOVERY_POINT=off)" >> "$GITHUB_STEP_SUMMARY"
+      fi
+      echo skip ;;
+    unset|"")
+      if [[ "$env" == production ]]; then
+        echo "::error::PREDEPLOY_RECOVERY_POINT is not set for production. Set the repository variables PREDEPLOY_RECOVERY_POINT=on, PREDEPLOY_BACKUP_VAULT, PREDEPLOY_BACKUP_RDS_ARN and PREDEPLOY_BACKUP_ROLE_ARN (infra/runbooks/staging-rehearsals-023.md, P0-9), or set PREDEPLOY_RECOVERY_POINT=off to deploy without one on purpose. Nothing was changed." >&2
+        return 1
+      fi
+      echo skip ;;
+    *) echo "::error::PREDEPLOY_RECOVERY_POINT must be on or off, got '$value'. Nothing was changed." >&2; return 1 ;;
+  esac
+}
+PREDEPLOY_MODE="$(predeploy_gate "$ENV" "${PREDEPLOY_RECOVERY_POINT:-unset}")" || exit 1
+if [[ "$PREDEPLOY_MODE" == "take" ]]; then
   : "${PREDEPLOY_BACKUP_VAULT:?PREDEPLOY_BACKUP_VAULT (e.g. zt-production-primary)}"
   : "${PREDEPLOY_BACKUP_RDS_ARN:?PREDEPLOY_BACKUP_RDS_ARN}"
   : "${PREDEPLOY_BACKUP_ROLE_ARN:?PREDEPLOY_BACKUP_ROLE_ARN}"
@@ -93,6 +111,12 @@ if [[ "${PREDEPLOY_RECOVERY_POINT:-off}" == "on" ]]; then
     exit 1
   fi
 fi
+
+# New task-definition revisions are registered only after the recovery-point gate, so a refused deploy changes nothing.
+MIGRATE_TD="$(register_with_image "${CLUSTER}-migrate")"
+API_TD="$(register_with_image "${CLUSTER}-api")"
+WORKER_TD="$(register_with_image "${CLUSTER}-worker")"
+log "registered: ${MIGRATE_TD##*/} ${API_TD##*/} ${WORKER_TD##*/}"
 
 # ── Migrations (one-off task in the worker's private network) ───────────────
 NETWORK="$(aws ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-worker" \

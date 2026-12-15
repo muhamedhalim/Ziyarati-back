@@ -117,6 +117,8 @@ variable "db" {
     allocated_storage_gb     = number
     max_allocated_storage_gb = number
     backup_retention_days    = number
+    # specs/023 R4 (Multi-AZ rehearsal): apply the conversion now instead of in the maintenance window. Default false.
+    apply_immediately = optional(bool, false)
   })
 }
 

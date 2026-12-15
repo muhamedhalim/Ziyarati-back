@@ -103,6 +103,12 @@ export function makeHandler({ backup, rds, ecs, C, env = process.env, pollMs = 1
       const db = await waitAvailable(identifier, deadline);
       // A copy that is not encrypted at rest would mean the backup chain lost its KMS protection: fail.
       if (db.StorageEncrypted !== true) throw new Error(`restored instance ${identifier} is not encrypted at rest`);
+      // Readiness finalization (2026-12-15): encrypted with the EXPECTED customer-managed key, not just "a" key.
+      // A copy under another key (an AWS-managed key, or one this account cannot control) breaks the
+      // key-deletion and key-policy controls the patient data relies on.
+      if (env.EXPECTED_KMS_KEY_ARN && db.KmsKeyId !== env.EXPECTED_KMS_KEY_ARN) {
+        throw new Error(`restored instance ${identifier} is encrypted with ${db.KmsKeyId ?? 'an unreported key'}, not the expected customer-managed key ${env.EXPECTED_KMS_KEY_ARN}`);
+      }
       const r = await runValidator(db.Endpoint.Address, deadline);
       outcome = r.exitCode === 0
         ? { status: 'SUCCESSFUL', message: `data checks passed; storage encrypted (${db.KmsKeyId ?? 'key not reported'}) (task ${r.taskId}; logs in ${env.LOG_GROUP})` }

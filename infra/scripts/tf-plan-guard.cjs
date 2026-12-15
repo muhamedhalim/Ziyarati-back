@@ -12,9 +12,15 @@
  *     NAT gateways and their Elastic IPs (partners allow-list those IPs), the GitHub OIDC provider,
  *     CloudTrail and log groups;
  *   - weaken a deletion safeguard in place: RDS deletion protection off, final snapshot skipped,
- *     backup retention 0, automated backups deleted with the instance, S3 force_destroy on, ALB
- *     deletion protection off, KMS key disabled, Valkey snapshots off, secret recovery window 0,
- *     ECR force_delete on;
+ *     backup retention shortened or 0, automated backups deleted with the instance, S3 force_destroy
+ *     on, ALB deletion protection off, KMS key disabled, Valkey snapshots off, secret recovery
+ *     window 0, ECR force_delete on, AWS Backup retention or vault-lock minimum shortened;
+ *   - switch a security setting off in place (readiness finalization 2026-12-15): RDS made public or
+ *     unencrypted, rds.force_ssl off, Multi-AZ / automatic failover off, Valkey encryption off, S3
+ *     Block Public Access off (bucket or account), versioning suspended, bucket encryption moved off
+ *     KMS, KMS key rotation off, CloudTrail logging / multi-region / log validation off, GuardDuty
+ *     off, EBS default encryption off, ECR tags made mutable, an HTTPS listener moved to plain HTTP,
+ *     log retention shortened;
  * unless the exact resource address is listed in --allow (the reviewed `allow_destroy` workflow input).
  *
  * LISTS high-impact in-place updates (Multi-AZ, instance class, storage, engine version, NAT routes,
@@ -58,6 +64,13 @@ const PROTECTED_TYPES = new Set([
   'aws_iam_openid_connect_provider',
   'aws_cloudtrail',
   'aws_cloudwatch_log_group',
+  // Account-level detective and preventive controls (org-guardrails / security baseline).
+  'aws_guardduty_detector',
+  'aws_securityhub_account',
+  'aws_config_configuration_recorder',
+  'aws_accessanalyzer_analyzer',
+  'aws_ebs_encryption_by_default',
+  'aws_s3_account_public_access_block',
 ]);
 const PROTECTED_PREFIXES = ['aws_rds_', 'aws_elasticache_', 'aws_s3_bucket', 'aws_backup_vault'];
 
@@ -72,11 +85,45 @@ const HIGH_IMPACT_TYPES = new Set([
   'aws_appautoscaling_target',
 ]);
 
-// In-place changes that remove a safety net. Blocked like a delete.
+// Booleans arrive as true/false, but a few provider attributes are strings ("true").
+const on = (v) => v === true || v === 'true';
+const off = (v) => v === false || v === 'false' || v === undefined || v === null;
+const turnedOff = (b, a) => on(b) && off(a);
+const turnedOn = (b, a) => !on(b) && on(a);
+const shortened = (b, a) => Number(b) > 0 && Number(a) < Number(b);
+// First element of a nested block list (`versioning_configuration[0]`); sets arrive as arrays too.
+const first = (v) => (Array.isArray(v) ? v[0] : v) || {};
+const param = (name) => (obj) => {
+  const p = (obj && Array.isArray(obj.parameter) ? obj.parameter : []).find((x) => x && x.name === name);
+  return p ? String(p.value) : undefined;
+};
+// Shortest retention any backup rule (or its copy action) keeps a recovery point.
+const minBackupDays = (obj) => {
+  const days = [];
+  for (const rule of (obj && obj.rule) || []) {
+    const life = first(rule.lifecycle);
+    if (Number(life.delete_after) > 0) days.push(Number(life.delete_after));
+    for (const copy of rule.copy_action || []) {
+      const cl = first(copy.lifecycle);
+      if (Number(cl.delete_after) > 0) days.push(Number(cl.delete_after));
+    }
+  }
+  return days.length ? Math.min(...days) : undefined;
+};
+
+// In-place changes that remove a safety net or switch a security control off. Blocked like a delete.
+// `attr` is the top-level attribute (shown, and checked for "known after apply"); `read` extracts the
+// nested value when the setting lives inside a block. Values are never printed by these rules.
+const PUBLIC_ACCESS_FLAGS = ['block_public_acls', 'block_public_policy', 'ignore_public_acls', 'restrict_public_buckets'];
 const WEAKENING_UPDATES = [
   { type: 'aws_db_instance', attr: 'deletion_protection', weakens: (b, a) => b === true && a === false, why: 'turns RDS deletion protection off' },
   { type: 'aws_db_instance', attr: 'skip_final_snapshot', weakens: (b, a) => b === false && a === true, why: 'skips the final snapshot on delete' },
   { type: 'aws_db_instance', attr: 'backup_retention_period', weakens: (b, a) => Number(b) > 0 && Number(a) === 0, why: 'turns automated backups and point-in-time recovery off' },
+  { type: 'aws_db_instance', attr: 'backup_retention_period', weakens: (b, a) => Number(a) > 0 && shortened(b, a), why: 'shortens the automated-backup / point-in-time recovery window' },
+  { type: 'aws_db_instance', attr: 'publicly_accessible', weakens: turnedOn, why: 'makes the database reachable from the internet' },
+  { type: 'aws_db_instance', attr: 'storage_encrypted', weakens: turnedOff, why: 'turns storage encryption off' },
+  { type: 'aws_db_instance', attr: 'multi_az', weakens: turnedOff, why: 'turns Multi-AZ off (no standby)' },
+  { type: 'aws_db_parameter_group', attr: 'parameter', read: param('rds.force_ssl'), weakens: (b, a) => b === '1' && a !== '1', why: 'stops forcing TLS on database connections (rds.force_ssl)' },
   { type: 'aws_db_instance', attr: 'delete_automated_backups', weakens: (b, a) => b === false && a === true, why: 'deletes the automated backups together with the instance' },
   { type: 'aws_rds_cluster', attr: 'deletion_protection', weakens: (b, a) => b === true && a === false, why: 'turns cluster deletion protection off' },
   { type: 'aws_rds_cluster', attr: 'skip_final_snapshot', weakens: (b, a) => b === false && a === true, why: 'skips the final snapshot on delete' },
@@ -86,6 +133,25 @@ const WEAKENING_UPDATES = [
   { type: 'aws_elasticache_replication_group', attr: 'snapshot_retention_limit', weakens: (b, a) => Number(b) > 0 && Number(a) === 0, why: 'turns Valkey snapshots off' },
   { type: 'aws_secretsmanager_secret', attr: 'recovery_window_in_days', weakens: (b, a) => Number(b) > 0 && Number(a) === 0, why: 'makes secret deletion immediate (no recovery window)' },
   { type: 'aws_ecr_repository', attr: 'force_delete', weakens: (b, a) => b !== true && a === true, why: 'lets Terraform delete the repository with its images' },
+  { type: 'aws_ecr_repository', attr: 'image_tag_mutability', weakens: (b, a) => String(b).startsWith('IMMUTABLE') && !String(a).startsWith('IMMUTABLE'), why: 'makes image tags mutable (a deployed SHA tag could be overwritten)' },
+  { type: 'aws_kms_key', attr: 'enable_key_rotation', weakens: turnedOff, why: 'turns KMS key rotation off' },
+  { type: 'aws_elasticache_replication_group', attr: 'transit_encryption_enabled', weakens: turnedOff, why: 'turns Valkey encryption in transit off' },
+  { type: 'aws_elasticache_replication_group', attr: 'at_rest_encryption_enabled', weakens: turnedOff, why: 'turns Valkey encryption at rest off' },
+  { type: 'aws_elasticache_replication_group', attr: 'automatic_failover_enabled', weakens: turnedOff, why: 'turns Valkey automatic failover off' },
+  { type: 'aws_elasticache_replication_group', attr: 'multi_az_enabled', weakens: turnedOff, why: 'turns Valkey Multi-AZ off' },
+  ...PUBLIC_ACCESS_FLAGS.map((flag) => ({ type: 'aws_s3_bucket_public_access_block', attr: flag, weakens: turnedOff, why: `turns S3 Block Public Access off for the bucket (${flag})` })),
+  ...PUBLIC_ACCESS_FLAGS.map((flag) => ({ type: 'aws_s3_account_public_access_block', attr: flag, weakens: turnedOff, why: `turns S3 Block Public Access off for the whole account (${flag})` })),
+  { type: 'aws_s3_bucket_versioning', attr: 'versioning_configuration', read: (o) => first(o && o.versioning_configuration).status, weakens: (b, a) => b === 'Enabled' && a !== 'Enabled', why: 'suspends bucket versioning (overwritten or deleted objects become unrecoverable)' },
+  { type: 'aws_s3_bucket_server_side_encryption_configuration', attr: 'rule', read: (o) => first(first(o && o.rule).apply_server_side_encryption_by_default).sse_algorithm, weakens: (b, a) => String(b).startsWith('aws:kms') && !String(a).startsWith('aws:kms'), why: 'moves bucket encryption off the customer-managed KMS key' },
+  { type: 'aws_cloudtrail', attr: 'enable_logging', weakens: turnedOff, why: 'stops CloudTrail logging' },
+  { type: 'aws_cloudtrail', attr: 'is_multi_region_trail', weakens: turnedOff, why: 'limits CloudTrail to one region' },
+  { type: 'aws_cloudtrail', attr: 'enable_log_file_validation', weakens: turnedOff, why: 'turns CloudTrail log-file integrity validation off' },
+  { type: 'aws_guardduty_detector', attr: 'enable', weakens: turnedOff, why: 'turns GuardDuty off' },
+  { type: 'aws_ebs_encryption_by_default', attr: 'enabled', weakens: turnedOff, why: 'turns default EBS encryption off' },
+  { type: 'aws_lb_listener', attr: 'protocol', weakens: (b, a) => b === 'HTTPS' && a !== 'HTTPS', why: 'moves an HTTPS listener to plain HTTP' },
+  { type: 'aws_backup_plan', attr: 'rule', read: minBackupDays, weakens: shortened, why: 'shortens how long AWS Backup keeps recovery points' },
+  { type: 'aws_backup_vault_lock_configuration', attr: 'min_retention_days', weakens: shortened, why: 'shortens the vault-lock minimum retention' },
+  { type: 'aws_cloudwatch_log_group', attr: 'retention_in_days', weakens: (b, a) => Number(a) > 0 && shortened(b, a), why: 'shortens log retention (audit evidence expires sooner)' },
 ];
 
 // Attributes whose before/after values are safe to print (never secrets). Anything else: name only.
@@ -97,6 +163,10 @@ const VALUE_SAFE = new Set([
   'node_type', 'num_cache_clusters', 'automatic_failover_enabled', 'multi_az_enabled',
   'snapshot_retention_limit', 'enable_deletion_protection', 'force_destroy', 'force_delete', 'is_enabled',
   'deletion_window_in_days', 'recovery_window_in_days', 'desired_count', 'nat_gateway_id', 'schedule',
+  'enable_key_rotation', 'transit_encryption_enabled', 'at_rest_encryption_enabled', 'storage_encrypted',
+  'image_tag_mutability', 'enable_logging', 'is_multi_region_trail', 'enable_log_file_validation', 'enable',
+  'ssl_policy', 'protocol', 'min_retention_days', 'retention_in_days', 'block_public_acls', 'block_public_policy',
+  'ignore_public_acls', 'restrict_public_buckets',
 ]);
 // Noise: mirrors `tags`, changes whenever default_tags change.
 const IGNORED_ATTRS = new Set(['tags_all']);
@@ -209,8 +279,9 @@ function evaluate(plan, allowList) {
     if (kind === 'update') {
       for (const rule of WEAKENING_UPDATES) {
         if (rule.type !== type) continue;
-        const before = change.before ? change.before[rule.attr] : undefined;
-        const after = change.after ? change.after[rule.attr] : undefined;
+        const pick = (obj) => (rule.read ? rule.read(obj || {}) : (obj ? obj[rule.attr] : undefined));
+        const before = pick(change.before);
+        const after = pick(change.after);
         if (!isUnknown(change, rule.attr) && rule.weakens(before, after)) findings.push(`update ${rule.why} (${rule.attr})`);
       }
     }

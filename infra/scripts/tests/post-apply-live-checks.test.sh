@@ -42,5 +42,18 @@ for id in SIA-03 SIA-12 SIA-13 SIA-14 SIA-15 SIA-18 SIA-19 SIA-21 SIA-23; do
   [[ "$OUT" == *"== $id "* ]] && ok "covers $id" || fail "missing $id"
 done
 
+# 4. Readiness section (specs/023): SECTIONS=readiness runs only it, still read-only, with every check present.
+: > "$CALLS"
+ROUT="$(env PATH="$TMP/bin:$PATH" AWS_REGION=eu-central-1 SECTIONS=readiness bash "$SCRIPT" 2>&1)"; RC=$?
+[[ "$RC" == "0" && "$ROUT" == *"done (read-only)"* && "$ROUT" != *"== F-01 "* ]] && ok "readiness-only run completes and skips the legacy sections" || fail "readiness run exit $RC"
+RBAD="$(awk '{print $2}' "$CALLS" | sort -u | grep -vE '^(describe|list|get|batch-get|simulate)-' || true)"
+[[ -z "$RBAD" ]] && ok "readiness calls are read-only" || fail "readiness mutating call(s): $RBAD"
+for id in R023-RDS R023-RDS-TLS R023-BACKUP-PLAN R023-BACKUP-JOBS R023-COPY-JOBS R023-VAULTS R023-RESTORE-TESTS R023-FRESHNESS-METRIC R023-ALARMS R023-ECS R023-NAT R023-VALKEY R023-KMS R023-S3 R023-STAGING; do
+  [[ "$ROUT" == *"== $id "* ]] && ok "covers $id" || fail "missing $id"
+done
+# The optional drift plan must never apply or take the state lock.
+grep -q 'terraform -chdir="$ROOT" plan -input=false -lock=false' "$SCRIPT" && ! grep -vE '^[[:space:]]*#' "$SCRIPT" | grep -qE 'terraform +(-chdir=[^ ]+ +)?(apply|destroy|import|state)' \
+  && ok "drift plan is lock-free and nothing applies" || fail "the script can apply or lock"
+
 echo; echo "passed: $pass  failed: $failn"
 [[ "$failn" == "0" ]]

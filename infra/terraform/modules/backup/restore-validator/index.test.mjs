@@ -45,6 +45,7 @@ const env = {
   SUBNET_IDS: '["subnet-a"]',
   SECURITY_GROUP_IDS: '["sg-worker"]',
   LOG_GROUP: '/ziyaratech/production/ops',
+  EXPECTED_KMS_KEY_ARN: 'arn:aws:kms:eu-central-1:111111111111:key/k1',
 };
 const { makeHandler, identifierFromArn } = await import('./index.mjs');
 const handler = makeHandler({ backup: client, rds: client, ecs: client, C, env, pollMs: 0 });
@@ -106,4 +107,16 @@ test('restore jobs from anything but our restore testing plan are ignored', asyn
 test('events without a restore job id do nothing', async () => {
   assert.deepEqual(await handler({}, ctx), { skipped: 'no restoreJobId' });
   assert.equal(state.sent.length, 0);
+});
+
+test('a copy encrypted with a different KMS key fails before any task runs', async () => {
+  reset({ db: { DBInstanceStatus: 'available', Endpoint: { Address: 'restored.host' }, StorageEncrypted: true, KmsKeyId: 'arn:aws:kms:eu-central-1:111111111111:key/aws-managed' } });
+  await assert.rejects(handler(event, ctx), /not the expected customer-managed key/);
+  assert.equal(state.sent.some((s) => s.n === 'RunTask'), false);
+  assert.deepEqual(reported().map((r) => r.ValidationStatus), ['FAILED']);
+});
+
+test('a copy whose key is not reported fails when a key is expected', async () => {
+  reset({ db: { DBInstanceStatus: 'available', Endpoint: { Address: 'restored.host' }, StorageEncrypted: true } });
+  await assert.rejects(handler(event, ctx), /unreported key/);
 });

@@ -263,6 +263,11 @@ run "restore_validation_is_wired_and_scoped" {
   }
 
   assert {
+    condition     = aws_lambda_function.restore_validator[0].environment[0].variables.EXPECTED_KMS_KEY_ARN == var.kms_key_arn
+    error_message = "The validator must require the restored copy to be under the production customer-managed key"
+  }
+
+  assert {
     condition     = aws_lambda_function.restore_validator[0].environment[0].variables.PRODUCTION_DB_IDENTIFIER == "zt-mock-pg"
     error_message = "The Lambda must know the production identifier so it can refuse it"
   }

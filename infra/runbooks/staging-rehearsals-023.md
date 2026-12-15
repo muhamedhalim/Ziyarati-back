@@ -29,6 +29,8 @@ aws ec2 describe-route-tables --filters Name=tag:Name,Values="zt-production-app-
 aws ec2 describe-route-tables --filters Name=tag:Name,Values="zt-production-data-*" \
   --query "RouteTables[].Routes[?DestinationCidrBlock=='0.0.0.0/0']"                                       # expect [] (data tier has no egress)
 ```
+The same facts, plus the rest of the readiness evidence, in one read-only run (writes nothing to AWS):
+`SECTIONS=readiness bash infra/scripts/post-apply-live-checks.sh > live-checks.txt` (section `R023-NAT`).
 Outbound check without touching anything: the worker's provider-failure alarms and `ProviderFailures` metrics stay
 quiet, and the canary is green. PASS = 1 NAT, every app route table points at it, data route tables have no default route.
 
@@ -101,7 +103,10 @@ touched.
    aws logs tail /aws/lambda/zt-staging-restore-validator --since 2h
    aws logs tail /ziyaratech/staging/ops --since 2h            # validator task output: each check, never row data
    ```
-   Expect `ValidationStatus = SUCCESSFUL` and a message naming the KMS key ("storage encrypted (…)").
+   Expect `ValidationStatus = SUCCESSFUL` and a message naming the KMS key ("storage encrypted (…)"). The task log
+   shows one `integrity <table>: N index(es) verified, 0 heap problem(s)` line per core table (amcheck
+   `bt_index_check` + `verify_heapam`, 2026-12-15). The Lambda fails a copy that is unencrypted or encrypted with
+   any key other than staging's customer-managed key (`EXPECTED_KMS_KEY_ARN`).
 4. **Secret versions**: the task log shows which master secret version logged in. If the staging secret has never
    rotated, AWSPREVIOUS does not exist yet: that is expected; record it.
 5. **Negative test**: set `restore_validation_max_data_age_hours = 1` (staging's newest synthetic row is older than
@@ -116,6 +121,66 @@ touched.
 PASS = step 3 SUCCESSFUL, step 5 FAILED + alarm, step 6 confirmed. Then production:
 `enable_restore_validation = true` (and, after launch, `restore_validation_max_data_age_hours = 192`), reviewed
 plan, owner go. First production run: the 1st of the next month, 05:00 UTC; check `ValidationStatus` that day.
+
+---
+
+## R4. RDS Multi-AZ conversion and forced failover (P0-5 / P1-7 rehearsal)
+
+**What is being proven:** the conversion is an in-place change (`~`, never `-/+`) with no outage; the endpoint
+does not change; the app (keepalive + `query_timeout`, P0-3) reconnects within 3 minutes after a forced failover
+and no request hangs past its timeout; backups keep working. Staging cost while it runs: about USD 0.02/h extra.
+
+1. Baseline (read-only): `aws rds describe-db-instances --db-instance-identifier zt-staging-pg --query
+   "DBInstances[0].[MultiAZ,AvailabilityZone,PendingModifiedValues,Endpoint.Address]"`. `PendingModifiedValues`
+   **must be empty** (apply_immediately also applies anything pending). Start light load (k6 against staging).
+2. Uncomment the R4 `db` block in `rehearsal-023.tfvars`. Plan. **Expect exactly**
+   `~ module.platform.module.rds.aws_db_instance.this` with `multi_az: false -> true` and
+   `apply_immediately: false -> true`; the guard lists it under REVIEW. Stop on anything else.
+3. Apply. Watch `describe-events --source-identifier zt-staging-pg --duration 120`, status `modifying` →
+   `available`, `WriteLatency`, `DiskQueueDepth`, API 5xx. Record the duration and the latency peak (this is
+   the production window estimate, scaled by data size: staging 20 GB vs production 50 GB).
+4. Forced failover (⚠ staging only): `aws rds reboot-db-instance --db-instance-identifier zt-staging-pg
+   --force-failover`. Record: event time of "Multi-AZ instance failover started/completed", the first failed and
+   the first successful request in the k6 output, readiness 503 → 200, and that no request ran longer than its
+   `query_timeout`. PASS = app healthy ≤ 3 min after "failover completed", same endpoint, AZ swapped.
+5. Confirm `SecondaryAvailabilityZone` is set and the next backup job in the staging vault COMPLETES.
+6. End: comment the block out, plan (expect `multi_az: true -> false`, which the guard BLOCKS as a weakening:
+   on staging pass `-var-file` only, review by eye, the CI guard is production-only), apply, stop staging.
+
+Production afterwards (separate go): REPORT §6.5 change, low-traffic window (not Friday), manual snapshot first.
+
+---
+
+## R5. Valkey failover and delayed-job loss (P1-6)
+
+**What is being proven:** how long queues and rate limiting are degraded by a Valkey failover, and which queued
+work is lost. Code review 2026-12-15 (readiness finalization):
+- Immediate jobs created through the transactional outbox are re-driven from PostgreSQL: safe.
+- Scheduled notifications are rows in `notifications` with `scheduled_at`; the maintenance sweep
+  `reapAndRequeue` re-enqueues due rows: safe (a late reminder at worst).
+- **Delayed workflow actions are NOT recoverable.** `workflow.processor.ts` fans a run out into one BullMQ job
+  per action with `delay = delayMinutes` (up to 43 200 min = 30 days). Only Valkey holds them; nothing in
+  PostgreSQL re-enqueues an action whose time has passed. Replication is asynchronous, so a failover can drop the
+  last writes, and a lost or rebuilt cluster drops every pending delayed action. The run then stays RUNNING forever.
+
+Steps (staging, synthetic data):
+1. Uncomment the R5 `redis` block (2 nodes, automatic failover). Plan: expect `~` on the replication group
+   (`num_cache_clusters 1 -> 2`, failover and Multi-AZ on) and no replacement. Apply.
+2. Create a test workflow with a 2-minute and a 60-minute delayed action and trigger 20 runs; create 20 scheduled
+   notifications 10 minutes ahead. Record run ids and `bullmq` delayed counts (`/admin/queues` or `ZCARD
+   bull:workflow:delayed` via the worker's redis-cli, read-only).
+3. Failover (⚠ staging only): `aws elasticache test-failover --replication-group-id zt-staging-valkey
+   --node-group-id 0001`. Record the time to "Failover complete", API 5xx/readiness, worker reconnect.
+4. After 70 minutes: every notification sent once (dedupe counters), every workflow action executed once
+   (`workflow_runs.results`). Any run still RUNNING with a missing action = confirmed loss.
+5. Worst case: flush is NOT run. Instead reason from step 4 and the snapshot age (production keeps 7 daily
+   snapshots; a cluster rebuilt from a snapshot has lost every delayed action created after it).
+6. End: comment the block out, apply (back to one node), stop staging.
+
+PASS criteria for production readiness: failover ≤ 2 min with no lost notifications. Delayed workflow actions:
+expected to FAIL step 4 only for actions written in the last instant before the failover; the cluster-loss case
+needs the proposed fix (a PostgreSQL-driven sweep that re-enqueues overdue missing actions; `claimAction` already
+makes a duplicate delivery harmless). That fix is application code and needs the owner's go.
 
 ---
 

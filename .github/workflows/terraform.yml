@@ -106,6 +106,8 @@ jobs:
         run: bash infra/scripts/tests/wait-ecs-rollout.test.sh
       - name: Offline test - rollback after a failed smoke test (ecs-deploy.sh)
         run: bash infra/scripts/tests/ecs-deploy-rollback.test.sh
+      - name: Offline test - production must decide on the pre-migration recovery point (ecs-deploy.sh predeploy_gate)
+        run: bash infra/scripts/tests/ecs-deploy-predeploy-gate.test.sh
       - name: Offline test - database-access bastion power switch (db-access-power.sh)
         run: bash infra/scripts/tests/db-access-power.test.sh
       - name: Offline test - HIGH image findings gate (ecr-high-gate.sh)
@@ -114,6 +116,8 @@ jobs:
         run: bash infra/scripts/tests/edge-token-tfvar.test.sh
       - name: Offline test - production release approval (require-release-approval.sh, SIA-06)
         run: bash infra/scripts/tests/require-release-approval.test.sh
+      - name: Offline test - apply environment protection (require-env-protection.sh)
+        run: bash infra/scripts/tests/require-env-protection.test.sh
       - name: Offline test - deploy gate variable watch (gate-variable-watch.sh, SIA-06)
         run: bash infra/scripts/tests/gate-variable-watch.test.sh
       - name: Offline test - edge proof report (edge-proof-report.sh, SIA-07)
@@ -270,7 +274,7 @@ jobs:
     needs: static
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    permissions: { contents: read, pull-requests: read, id-token: write }
+    permissions: { contents: read, pull-requests: read, id-token: write, actions: read }
     timeout-minutes: 30
     outputs:
       summary: ${{ steps.plan.outputs.summary }}
@@ -280,6 +284,12 @@ jobs:
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
+      # GitHub creates a missing environment WITHOUT protection the first time a job names it, so the
+      # gated apply job below must never be queued unless infra-<env> already has a required reviewer.
+      - name: apply gate is protected (infra-<env> exists with a required reviewer)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/scripts/require-env-protection.sh infra-${{ inputs.environment }}
       - name: region gate (a region must be approved before any plan or apply)
         run: bash infra/scripts/region-gate.sh deploy ${{ inputs.environment }}
       - name: production gate (technical checks block; legal items are reported)
@@ -336,7 +346,7 @@ jobs:
     needs: [static, preview]
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    permissions: { contents: read, pull-requests: read, id-token: write }
+    permissions: { contents: read, pull-requests: read, id-token: write, actions: read }
     timeout-minutes: 150 # first apply waits for ACM DNS validation
     environment: infra-${{ inputs.environment }}
     # Shared with deploy-aws.yml's `deploy-production`: an apply never overlaps a backend rollout / migration.
@@ -346,6 +356,12 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Hard gate: a reviewer must have APPROVED infra-<env> for THIS run. No hand-started fallback, so an
+      # environment that lost its reviewer rule (or was recreated unprotected) cannot apply.
+      - name: reviewer approval recorded for this run (strict)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/scripts/require-release-approval.sh infra-${{ inputs.environment }} --strict
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}

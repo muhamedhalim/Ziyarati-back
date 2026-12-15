@@ -120,6 +120,8 @@ resource "aws_lambda_function" "restore_validator" {
       SUBNET_IDS               = jsonencode(var.restore_validator_subnet_ids)
       SECURITY_GROUP_IDS       = jsonencode(var.restore_validator_security_group_ids)
       LOG_GROUP                = var.restore_validator_log_group_name
+      # The restored copy must be under the same customer-managed key as production (RDS and the vault use it).
+      EXPECTED_KMS_KEY_ARN = var.kms_key_arn
     }
   }
 

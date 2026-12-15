@@ -306,9 +306,10 @@ jobs:
           ROLLOUT_TIMEOUT_SECONDS: ${{ vars.ECS_ROLLOUT_TIMEOUT_SECONDS || '900' }}
           # Migration wait deadline (wait-ecs-task.sh); the task is never stopped on timeout.
           MIGRATE_TIMEOUT_SECONDS: ${{ vars.MIGRATE_TIMEOUT_SECONDS || '1800' }}
-          # P2-08, OPT-IN (all off unless the repository variables are set): an AWS Backup recovery point of the
-          # database before the migration. Needs predeploy_backup_* in Terraform first.
-          PREDEPLOY_RECOVERY_POINT: ${{ vars.PREDEPLOY_RECOVERY_POINT || 'off' }}
+          # P2-08: an AWS Backup recovery point of the database before the migration (needs predeploy_backup_* in
+          # Terraform). Production must decide: an UNSET variable refuses the deploy before anything changes
+          # (ecs-deploy.sh predeploy_gate); "off" is a deliberate opt-out that is warned about in the run summary.
+          PREDEPLOY_RECOVERY_POINT: ${{ vars.PREDEPLOY_RECOVERY_POINT || 'unset' }}
           PREDEPLOY_BACKUP_VAULT: ${{ vars.PREDEPLOY_BACKUP_VAULT }}
           PREDEPLOY_BACKUP_RDS_ARN: ${{ vars.PREDEPLOY_BACKUP_RDS_ARN }}
           PREDEPLOY_BACKUP_ROLE_ARN: ${{ vars.PREDEPLOY_BACKUP_ROLE_ARN }}

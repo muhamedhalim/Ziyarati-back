@@ -3,7 +3,11 @@
 # the code cannot see (environment protection rules are ignored on private repositories under some
 # plans, and visibility changed on 2026-11-22).
 #
-#   bash infra/scripts/require-release-approval.sh <environment>
+#   bash infra/scripts/require-release-approval.sh <environment> [--strict]
+#
+# --strict (Terraform apply, readiness finalization 2026-12-15): ONLY (a) passes. A hand-started run
+# without a recorded approval fails, so an apply can never run in an environment whose required-reviewer
+# rule is missing (GitHub creates a missing environment on first use WITHOUT any protection).
 #
 # Passes when EITHER
 #   (a) GitHub recorded an APPROVED review of <environment> for THIS workflow run (the required
@@ -17,7 +21,9 @@
 # GITHUB_EVENT_NAME. Uses `gh api`.
 set -uo pipefail
 
-ENV_NAME="${1:?usage: require-release-approval.sh <environment>}"
+ENV_NAME="${1:?usage: require-release-approval.sh <environment> [--strict]}"
+STRICT=false
+[[ "${2:-}" == "--strict" ]] && STRICT=true
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_EVENT_NAME:?}"
 
 APPROVALS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
@@ -36,6 +42,11 @@ fi
 if [[ ",${APPROVALS}," == *",approved,"* ]]; then
   echo "release approved: a reviewer approved the ${ENV_NAME} environment for run ${GITHUB_RUN_ID}."
   exit 0
+fi
+
+if [[ "$STRICT" == true ]]; then
+  echo "::error::no reviewer approval was recorded for the '${ENV_NAME}' environment of run ${GITHUB_RUN_ID}. This step requires one (--strict): configure a required reviewer on '${ENV_NAME}' (Settings -> Environments) and re-run. Nothing was changed."
+  exit 1
 fi
 
 if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then

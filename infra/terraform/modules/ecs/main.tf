@@ -272,8 +272,8 @@ resource "aws_ecs_task_definition" "psql" {
 
 # P1-4 (specs/023): data checks on the instance AWS Backup restore testing creates each month. The
 # backup module's validator Lambda runs this task with PGHOST set to the RESTORED instance and reports
-# the exit code to AWS Backup (PutRestoreValidationResult). Read-only queries; it refuses the
-# production endpoint. Uses the master password as of the snapshot: RDS rotates the managed secret
+# the exit code to AWS Backup (PutRestoreValidationResult). Read-only queries, except CREATE EXTENSION
+# amcheck on the THROWAWAY copy (the integrity check needs it); it refuses the production endpoint. Uses the master password as of the snapshot: RDS rotates the managed secret
 # every 7 days, so the previous version is tried when the current one is newer than the snapshot.
 locals {
   restore_validator_script = <<-SH
@@ -311,6 +311,17 @@ locals {
       echo "hours since the newest appointment/user row: $age"
       [ "$age" -le "$MAX_DATA_AGE_HOURS" ] || fail "newest data is $age h old (limit $MAX_DATA_AGE_HOURS h): stale recovery point"
     fi
+    # Physical integrity (readiness finalization 2026-12-15): B-tree structure of every valid index and
+    # every heap page of the core tables. Only on the throwaway restored copy, which AWS Backup deletes.
+    q 'create extension if not exists amcheck' >/dev/null || fail "cannot enable amcheck on the restored copy"
+    core="tenants users patients appointments migrations"
+    [ "$REQUIRE_DATA_KEYS" = "1" ] && core="$core data_encryption_keys"
+    for t in $core; do
+      ix=$(q "select count(*) from (select bt_index_check(i.indexrelid) from pg_index i join pg_class c on c.oid = i.indexrelid join pg_am a on a.oid = c.relam where i.indrelid = '$t'::regclass and a.amname = 'btree' and i.indisvalid and i.indisready) s") || fail "B-tree index corruption (or check error) on table $t"
+      hp=$(q "select count(*) from verify_heapam('$t'::regclass)") || fail "heap check could not run on table $t"
+      echo "integrity $t: $ix index(es) verified, $hp heap problem(s)"
+      [ "$hp" -eq 0 ] || fail "heap corruption reported in table $t"
+    done
     bad=$(q 'select count(*) from pg_index where not indisvalid') || bad="unknown"
     echo "invalid indexes (reported, not failed): $bad"
     echo "RESTORE-VALIDATION PASSED"

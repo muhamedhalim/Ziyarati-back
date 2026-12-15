@@ -217,3 +217,101 @@ test('allow_destroy is an optional dispatch input that defaults to empty', () =>
   const text = fs.readFileSync(WORKFLOW, 'utf8');
   assert.match(text, /\n      allow_destroy:\n[\s\S]*?type: string\n[\s\S]*?required: false\n[\s\S]*?default: ""/);
 });
+
+// ── Security settings switched off in place (readiness finalization 2026-12-15) ──────────────────
+const SEC_CASES = [
+  ['RDS made public', RDS, 'aws_db_instance', { publicly_accessible: false }, { publicly_accessible: true }, /reachable from the internet/],
+  ['RDS Multi-AZ off', RDS, 'aws_db_instance', { multi_az: true }, { multi_az: false }, /Multi-AZ off/],
+  ['RDS retention shortened', RDS, 'aws_db_instance', { backup_retention_period: 35 }, { backup_retention_period: 7 }, /shortens the automated-backup/],
+  ['rds.force_ssl off', 'module.platform.module.rds.aws_db_parameter_group.this', 'aws_db_parameter_group',
+    { parameter: [{ name: 'rds.force_ssl', value: '1', apply_method: 'pending-reboot' }, { name: 'log_min_duration_statement', value: '500' }] },
+    { parameter: [{ name: 'rds.force_ssl', value: '0', apply_method: 'pending-reboot' }, { name: 'log_min_duration_statement', value: '500' }] }, /rds\.force_ssl/],
+  ['rds.force_ssl removed', 'module.platform.module.rds.aws_db_parameter_group.this', 'aws_db_parameter_group',
+    { parameter: [{ name: 'rds.force_ssl', value: '1' }] }, { parameter: [] }, /rds\.force_ssl/],
+  ['Valkey TLS off', 'module.platform.module.elasticache.aws_elasticache_replication_group.this', 'aws_elasticache_replication_group',
+    { transit_encryption_enabled: true }, { transit_encryption_enabled: false }, /encryption in transit off/],
+  ['KMS rotation off', 'module.platform.module.kms.aws_kms_key.data', 'aws_kms_key', { enable_key_rotation: true }, { enable_key_rotation: false }, /rotation off/],
+  ['bucket public access block off', 'module.platform.module.s3.aws_s3_bucket_public_access_block.uploads', 'aws_s3_bucket_public_access_block',
+    { block_public_policy: true, block_public_acls: true }, { block_public_policy: false, block_public_acls: true }, /Block Public Access off for the bucket \(block_public_policy\)/],
+  ['account public access block off', 'module.guard.aws_s3_account_public_access_block.this', 'aws_s3_account_public_access_block',
+    { restrict_public_buckets: true }, { restrict_public_buckets: false }, /whole account/],
+  ['versioning suspended', 'module.platform.module.s3.aws_s3_bucket_versioning.uploads', 'aws_s3_bucket_versioning',
+    { versioning_configuration: [{ status: 'Enabled', mfa_delete: '' }] }, { versioning_configuration: [{ status: 'Suspended', mfa_delete: '' }] }, /suspends bucket versioning/],
+  ['bucket encryption off KMS', 'module.platform.module.s3.aws_s3_bucket_server_side_encryption_configuration.uploads', 'aws_s3_bucket_server_side_encryption_configuration',
+    { rule: [{ apply_server_side_encryption_by_default: [{ sse_algorithm: 'aws:kms', kms_master_key_id: 'k' }], bucket_key_enabled: true }] },
+    { rule: [{ apply_server_side_encryption_by_default: [{ sse_algorithm: 'AES256', kms_master_key_id: '' }], bucket_key_enabled: false }] }, /off the customer-managed KMS key/],
+  ['CloudTrail stopped', 'module.security.aws_cloudtrail.this', 'aws_cloudtrail', { enable_logging: true }, { enable_logging: false }, /stops CloudTrail/],
+  ['GuardDuty off', 'module.security.aws_guardduty_detector.this', 'aws_guardduty_detector', { enable: true }, { enable: false }, /GuardDuty off/],
+  ['ECR tags mutable', 'module.platform.module.ecr.aws_ecr_repository.api', 'aws_ecr_repository', { image_tag_mutability: 'IMMUTABLE' }, { image_tag_mutability: 'MUTABLE' }, /mutable/],
+  ['HTTPS listener to HTTP', 'module.platform.module.alb.aws_lb_listener.https', 'aws_lb_listener', { protocol: 'HTTPS', port: 443 }, { protocol: 'HTTP', port: 443 }, /plain HTTP/],
+  ['backup retention shortened', 'module.platform.module.backup.aws_backup_plan.this', 'aws_backup_plan',
+    { rule: [{ rule_name: 'daily', schedule: 'cron(30 3 * * ? *)', lifecycle: [{ delete_after: 35 }], copy_action: [{ lifecycle: [{ delete_after: 35 }] }] }] },
+    { rule: [{ rule_name: 'daily', schedule: 'cron(30 3 * * ? *)', lifecycle: [{ delete_after: 35 }], copy_action: [{ lifecycle: [{ delete_after: 7 }] }] }] }, /AWS Backup keeps recovery points/],
+  ['vault lock shortened', 'module.platform.module.backup.aws_backup_vault_lock_configuration.primary', 'aws_backup_vault_lock_configuration',
+    { min_retention_days: 7 }, { min_retention_days: 1 }, /vault-lock minimum/],
+  ['log retention shortened', 'module.platform.module.monitoring.aws_cloudwatch_log_group.cloudtrail', 'aws_cloudwatch_log_group',
+    { retention_in_days: 365 }, { retention_in_days: 30 }, /log retention/],
+];
+for (const [name, address, type, before, after, why] of SEC_CASES) {
+  test(`security downgrade is blocked: ${name}`, () => {
+    const r = run(plan(rc(address, type, ['update'], before, after)));
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, why);
+    assert.equal(run(plan(rc(address, type, ['update'], before, after)), ['--allow', address]).status, 0, 'a reviewed allow_destroy entry lets it through');
+    assert.equal(run(plan(rc(address, type, ['update'], before, after)), ['--mode', 'report']).status, 0, 'report mode never fails');
+  });
+}
+
+test('security-neutral and strengthening updates are not blocked', () => {
+  const p = plan(
+    rc(RDS, 'aws_db_instance', ['update'], { multi_az: false, backup_retention_period: 7 }, { multi_az: true, backup_retention_period: 35 }),
+    rc('module.platform.module.backup.aws_backup_plan.this', 'aws_backup_plan', ['update'],
+      { rule: [{ schedule: 'cron(30 0 * * ? *)', lifecycle: [{ delete_after: 35 }] }] },
+      { rule: [{ schedule: 'cron(30 3 * * ? *)', lifecycle: [{ delete_after: 35 }] }] }),
+    rc('module.platform.module.rds.aws_db_parameter_group.this', 'aws_db_parameter_group', ['update'],
+      { parameter: [{ name: 'rds.force_ssl', value: '1' }] }, { parameter: [{ name: 'rds.force_ssl', value: '1' }, { name: 'lock_timeout', value: '5000' }] }),
+    rc('module.platform.module.monitoring.aws_cloudwatch_log_group.app', 'aws_cloudwatch_log_group', ['update'], { retention_in_days: 30 }, { retention_in_days: 0 }),
+  );
+  const r = run(p);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /REVIEW   update .*aws_db_instance\.this: .*multi_az: false -> true/);
+});
+
+test('a security attribute that is only known after apply is not judged (no false block)', () => {
+  const p = plan(rc(RDS, 'aws_db_instance', ['update'], { publicly_accessible: false }, {}, { after_unknown: { publicly_accessible: true } }));
+  assert.equal(run(p).status, 0);
+});
+
+test('deleting an account-level security control is blocked', () => {
+  for (const [addr, type] of [['module.security.aws_guardduty_detector.this', 'aws_guardduty_detector'], ['module.guard.aws_s3_account_public_access_block.this', 'aws_s3_account_public_access_block']]) {
+    const r = run(plan(rc(addr, type, ['delete'], {}, null)));
+    assert.equal(r.status, 1, `${type}: ${r.stdout}`);
+  }
+});
+
+// ── Approval gate wiring (readiness finalization 2026-12-15) ──────────────────────────────────────
+test('preview refuses to queue the gated apply unless infra-<env> exists with a required reviewer, before any AWS access', () => {
+  const preview = job('preview', 'apply');
+  const gate = preview.indexOf('require-env-protection.sh infra-${{ inputs.environment }}');
+  assert.ok(gate > 0, 'preview does not check the apply environment protection');
+  assert.ok(gate < preview.indexOf('configure-aws-credentials'), 'the protection check must run before AWS credentials');
+  assert.match(preview, /permissions: \{[^}]*actions: read/);
+});
+
+test('apply requires a recorded reviewer approval (strict, no dispatch fallback) before credentials and terraform', () => {
+  const apply = job('apply');
+  assert.match(apply, /environment: infra-\$\{\{ inputs\.environment \}\}/);
+  const approval = apply.indexOf('require-release-approval.sh infra-${{ inputs.environment }} --strict');
+  assert.ok(approval > 0, 'apply does not require a recorded approval');
+  assert.ok(approval < apply.indexOf('configure-aws-credentials'), 'approval must be checked before AWS credentials');
+  assert.ok(approval < apply.indexOf('terraform apply -input=false tfplan'));
+  assert.match(apply, /permissions: \{[^}]*actions: read/);
+  assert.doesNotMatch(apply, /-auto-approve/);
+});
+
+test('nothing in the Terraform workflow applies outside the gated job', () => {
+  const text = fs.readFileSync(WORKFLOW, 'utf8');
+  const before = text.slice(0, text.indexOf('\n  apply:'));
+  assert.doesNotMatch(before, /terraform apply/);
+  assert.doesNotMatch(text, /-auto-approve/);
+});
