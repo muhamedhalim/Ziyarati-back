@@ -79,7 +79,8 @@ items:
     kind: technical
     status: ci_verified
     checks:
-      - src/common/logging/redacting-logger.spec.ts
+      - src/common/logging/redaction.spec.ts
+      - src/common/logging/logger-privacy.spec.ts
       - src/common/utils/log-scrubber.util.spec.ts
       - src/queue/job-pii-redaction.spec.ts
       - src/modules/activity-log/activity-redaction.spec.ts

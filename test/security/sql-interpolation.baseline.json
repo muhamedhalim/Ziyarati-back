@@ -21,7 +21,8 @@
       "write.perTenantPerMin": 1
     },
     "config/run-migrations-with-lock.ts": {
-      "MIGRATION_LOCK_ID % 2 ** 32": 1
+      "MIGRATION_LOCK_ID % 2 ** 32": 1,
+      "timeout": 1
     },
     "credentials-reencrypt.ts": {
       "col": 4,
@@ -601,6 +602,7 @@
     "modules/staff/provider-eligibility.ts": {
       "assignedServicesCoverSql('sp', '$3::uuid[]')": 1,
       "classificationCoversSql('sp', '$3::uuid[]')": 1,
+      "classificationCoversSql('sp', 'ARRAY[pe_t.id]')": 1,
       "compatibleWithServicesSql('sp', 'ARRAY[pe_t.id]')": 1,
       "eligibleProviderSql('sp')": 1,
       "where.join(' AND ')": 1

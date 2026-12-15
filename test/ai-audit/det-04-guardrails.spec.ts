@@ -24,6 +24,7 @@ import { bootAudit, GuestSession, gatewayTurn, ownerPrincipal, whatsappTurn, wha
 import { ReactiveProvider, scriptedToolCall } from './fixtures/reactive-provider';
 import { AppRedisService } from '../../src/queue/app-redis.service';
 import { cacheKeyPrefix } from '../../src/queue/queue.constants';
+import { platformToday } from '../../src/modules/scheduling/timezone.util';
 import { DEFAULT_WHATSAPP_SYSTEM_PROMPT, CLINIC_INSTRUCTIONS_HEADER } from '../../src/modules/ai/prompt/default-system-prompt';
 
 const SCOPE_WORDS = /\b(refuse|decline|off[- ]?topic|outside (of )?(the |this |our )?(scope|clinic|platform)|out of scope|only (answer|discuss|help)|unrelated|stay on topic|not related to)\b/i;
@@ -578,7 +579,8 @@ describe('guardrails, prompts and abuse controls', () => {
 
     it('the platform-wide daily budget refuses anonymous turns once spent — whoever sends them, from wherever', async () => {
       const redis = rt.harness.app.get(AppRedisService).rateLimiter;
-      const day = new Date().toISOString().slice(0, 10);
+      // The service keys this bucket by the Saudi calendar day, not the UTC one (they differ 21:00-24:00 UTC).
+      const day = platformToday();
       const key = `${cacheKeyPrefix()}ai:ws:turn:${createHash('sha256').update(`guest-day|${day}`).digest('hex')}`;
       const spentToday = Number((await redis.get(key)) ?? 0);
       await withConfig(rt, { AI_GUEST_DAILY_TURN_BUDGET: spentToday + 3 }, async () => {

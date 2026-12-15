@@ -339,8 +339,10 @@ jobs:
     permissions: { contents: read, pull-requests: read, id-token: write }
     timeout-minutes: 150 # first apply waits for ACM DNS validation
     environment: infra-${{ inputs.environment }}
+    # Shared with deploy-aws.yml's `deploy-production`: an apply never overlaps a backend rollout / migration.
+    # (`production` is the only environment this job accepts.)
     concurrency:
-      group: terraform-${{ inputs.environment }}
+      group: ${{ inputs.environment }}-change
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -198,9 +198,12 @@ jobs:
     if: ${{ always() && github.event_name != 'pull_request' && needs.preflight.result == 'success' && ((needs.build.result == 'success' && needs.quality.result == 'success') || (needs.build.result == 'skipped' && needs.quality.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.image_tag != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # ONE production deploy at a time; a second run waits (never cancelled mid-rollout, never races a rollback).
+    # ONE production change at a time; a second run waits (never cancelled mid-rollout, never races a rollback).
+    # Shared with terraform.yml's `apply` job: a Terraform apply (ECS services, RDS, IAM, SGs) never runs while
+    # this job migrates the database or rolls the services, and vice versa. GitHub keeps one waiting job per
+    # group: a newer one replaces (cancels) an older WAITING one, never a running one.
     concurrency:
-      group: deploy-aws-production
+      group: production-change
       cancel-in-progress: false
     environment: production # required reviewer gate (must be configured in GitHub)
     permissions:

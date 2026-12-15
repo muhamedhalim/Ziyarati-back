@@ -16,6 +16,7 @@ import { SeedDataSource } from '../../seed/data-source';
 import { VisitCheckoutService } from './visit-checkout.service';
 import { PatientQueueService } from '../patient-queue/patient-queue.service';
 import { closeLiveQueueEntry } from '../patient-queue/queue-entry-close';
+import { zonedYmd } from '../scheduling/timezone.util';
 import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
 import {
   issueInvoiceForAppointment,
@@ -1434,6 +1435,14 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
 
   describe('queue skip — before and after arrival', () => {
     const now = () => new Date();
+    // Attendance is same-day only (branch zone). In the first hour of a Riyadh day "N minutes ago"
+    // is yesterday there, so shift the whole set an hour forward: these tests only compare order.
+    const minutesAgo = (minutes: number) => {
+      const t = Date.now();
+      const sameDay =
+        zonedYmd(new Date(t - 60 * 60_000), TZ) === zonedYmd(new Date(t), TZ);
+      return new Date((sameDay ? t : t + 60 * 60_000) - minutes * 60_000);
+    };
     // One doctor per appointment: a doctor cannot have two overlapping visits (appointments_no_overlap).
     const qAppt = async (o: Parameters<typeof mkAppt>[0]) =>
       mkAppt({ ...o, staff: await mkDoc(randomUUID().slice(0, 6)) });
@@ -1509,11 +1518,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     it('the skip PERSISTS after arrival: they join the back of the waiting line, behind patients who were not skipped; same row, skip kept', async () => {
       const early = await qAppt({
         status: AppointmentStatus.CONFIRMED,
-        start: new Date(Date.now() - 20 * 60_000),
+        start: minutesAgo(20),
       });
       const later = await qAppt({
         status: AppointmentStatus.CONFIRMED,
-        start: new Date(Date.now() - 10 * 60_000),
+        start: minutesAgo(10),
       });
       await skip(early); // earliest appointment, skipped BEFORE arriving
       const rowBefore = await entryOf(early);
@@ -1551,11 +1560,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     it('on the board a not-arrived skipped patient stays EXPECTED (no position) and is listed after the other expected ones', async () => {
       const skippedA = await qAppt({
         status: AppointmentStatus.CONFIRMED,
-        start: new Date(Date.now() - 30 * 60_000),
+        start: minutesAgo(30),
       });
       const plain = await qAppt({
         status: AppointmentStatus.CONFIRMED,
-        start: new Date(Date.now() - 5 * 60_000),
+        start: minutesAgo(5),
       });
       await skip(skippedA);
       const day = await queue.day(
@@ -1602,11 +1611,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     it('skipping works for an arrived patient too, keeps their state and sends them to the back', async () => {
       const a = await qAppt({
         status: AppointmentStatus.CONFIRMED,
-        start: new Date(Date.now() - 20 * 60_000),
+        start: minutesAgo(20),
       });
       const b = await qAppt({
         status: AppointmentStatus.CONFIRMED,
-        start: new Date(Date.now() - 10 * 60_000),
+        start: minutesAgo(10),
       });
       await arrive(a);
       await arrive(b);
