@@ -2,6 +2,10 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { AppointmentStatus } from '../../entities/enums';
 import { WHATSAPP_TEMPLATE_VARIABLE_SOURCE as SRC } from '../whatsapp/whatsapp.constants';
 import {
+  TEXT_PLACEHOLDER_SOURCES,
+  textPlaceholderNames,
+} from './text-placeholders';
+import {
   orderedBodyParameters,
   urlButtonParameters,
 } from '../whatsapp/template-variables.util';
@@ -126,24 +130,12 @@ const SOURCE_TO_LINK: Record<string, LinkVariable> = {
   [SRC.REVIEW_TOKEN]: LINK_VARIABLE.REVIEW,
 };
 
-/** Placeholder names a free-text (email) body may use for a link. */
-const TEXT_LINK_NAMES: Record<string, LinkVariable> = {
-  cancel_url: LINK_VARIABLE.CANCEL,
-  cancelUrl: LINK_VARIABLE.CANCEL,
-  reschedule_url: LINK_VARIABLE.RESCHEDULE,
-  rescheduleUrl: LINK_VARIABLE.RESCHEDULE,
-  review_url: LINK_VARIABLE.REVIEW,
-  reviewUrl: LINK_VARIABLE.REVIEW,
-};
-const TEXT_PLACEHOLDER =
-  /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-
 /** Links a free-text body asks for (`{cancelUrl}`, `{{reschedule_url}}` …). */
 export function linksInText(text?: string | null): Set<LinkVariable> {
   const out = new Set<LinkVariable>();
-  if (!text) return out;
-  for (const m of text.matchAll(TEXT_PLACEHOLDER)) {
-    const link = TEXT_LINK_NAMES[m[1] ?? m[2]];
+  for (const name of textPlaceholderNames(text)) {
+    const source = TEXT_PLACEHOLDER_SOURCES[name];
+    const link = source ? SOURCE_TO_LINK[source] : undefined;
     if (link) out.add(link);
   }
   return out;

@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Per-user ceiling for the owner's trial-feedback submission
  * (`PUT /subscriptions/trial-feedback`). One answer per trial is all a clinic
@@ -9,7 +11,7 @@ export const TRIAL_FEEDBACK_LIMIT = 10;
 
 export const TRIAL_FEEDBACK_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : TRIAL_FEEDBACK_LIMIT,
+    limit: testAwareLimit(TRIAL_FEEDBACK_LIMIT),
     ttl: 60_000,
   },
 };

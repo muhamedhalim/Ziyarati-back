@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
@@ -76,7 +77,7 @@ export class InvoiceItemService {
       where: { invoice: { id: invoiceId }, tenant: { id: tenantId } },
     });
     const totalCents = items.reduce(
-      (sum, it) => sum + Math.round(Number(it.total_price) * 100),
+      (sum, it) => sum + toCents(it.total_price),
       0,
     );
     const total = totalCents / 100;

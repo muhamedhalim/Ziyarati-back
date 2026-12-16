@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
-import { fromCents } from '../../common/utils/money.util';
+import { fromCents, round2 } from '../../common/utils/money.util';
 import {
   BranchScopeService,
   type BranchScope,
@@ -135,7 +135,7 @@ export class TreasuryQueryService {
       accountLast4: r.account_last4,
       isSystem: r.is_system,
       archivedAt: r.archived_at ? r.archived_at.toISOString() : null,
-      balance: Math.round((balances.get(r.id) ?? 0) * 100) / 100,
+      balance: round2(balances.get(r.id) ?? 0),
     }));
     return {
       asOf,

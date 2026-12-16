@@ -3,8 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { User } from '../../entities/Auth&RBAC/User';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 export const WEBHOOK_AUDIT_ACTION = {
   CREATE: 'webhook.create',
@@ -45,20 +44,18 @@ export class WebhookAuditService {
     ip: string | undefined,
     details?: Record<string, unknown>,
   ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
-          user: userId ? ({ id: userId } as User) : undefined,
-          action,
-          entity_type: entityType,
-          entity_id: entityId,
-          ip_address: ip,
-          new_values: details,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(`Webhook audit write failed (${action}): ${(err as Error)?.message}`);
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action,
+        entityType,
+        entityId,
+        actorUserId: userId,
+        ip,
+        after: details,
+      },
+      this.logger,
+    );
   }
 }

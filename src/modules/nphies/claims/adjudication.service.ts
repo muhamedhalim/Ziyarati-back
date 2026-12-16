@@ -1,3 +1,4 @@
+import { round2 } from '../../../common/utils/money.util';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -233,9 +234,7 @@ export class AdjudicationService {
       const adjudicatedTax =
         r.adjudicated === null ? null : Number(r.adjudicated);
       const difference =
-        adjudicatedTax === null
-          ? null
-          : Math.round((adjudicatedTax - claimedTax) * 100) / 100;
+        adjudicatedTax === null ? null : round2(adjudicatedTax - claimedTax);
       return {
         sequence: Number(r.sequence),
         claimedTax,

@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 /**
  * Activation quote — what a clinic pays to leave its free trial
  * (subscription audit 2026-11-11, SUB-04 / SUB-13, owner decision D3).
@@ -137,7 +138,7 @@ export function priceOverage(
 
 /** `'199.00'` (numeric column) → 19900. Rounds, so float noise can never leak into money. */
 export function toMinor(major: string | number): number {
-  return Math.round(Number(major) * 100);
+  return toCents(major);
 }
 
 export function fromMinor(minor: number): number {

@@ -1,3 +1,4 @@
+import { toCents } from '../common/utils/money.util';
 import { recordOnlineCaptureMovement } from '../modules/treasury/treasury-hooks';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { UnrecoverableError } from 'bullmq';
@@ -352,7 +353,7 @@ export class PaymentOutcomeService {
         WHERE "paymentId" = $1 AND status = 'SUCCEEDED'`,
       [payment.id],
     );
-    const refundedMinor = Math.round(Number(rows?.[0]?.sum ?? 0) * 100);
+    const refundedMinor = toCents(rows?.[0]?.sum ?? 0);
     await this.resources.applyRefund(payment.id, refundId, refundedMinor);
     consumers.push('resource-entitlement');
   }

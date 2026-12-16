@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Spec 014 (Clinic Platform Completion) — Phase 11 (US7, T134).
  *
@@ -10,16 +12,14 @@ export const UNSUBSCRIBE_CONFIRM_LIMIT = 10;
 
 export const UNSUBSCRIBE_RESOLVE_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test' ? 1_000_000 : UNSUBSCRIBE_RESOLVE_LIMIT,
+    limit: testAwareLimit(UNSUBSCRIBE_RESOLVE_LIMIT),
     ttl: 60_000,
   },
 };
 
 export const UNSUBSCRIBE_CONFIRM_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test' ? 1_000_000 : UNSUBSCRIBE_CONFIRM_LIMIT,
+    limit: testAwareLimit(UNSUBSCRIBE_CONFIRM_LIMIT),
     ttl: 60_000,
   },
 };

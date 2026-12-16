@@ -63,6 +63,7 @@ import {
   WHATSAPP_TEMPLATE_STATUSES,
   WHATSAPP_TEMPLATE_VARIABLE_SOURCES,
 } from './whatsapp.constants';
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
 
 const S_ERROR = {
   type: 'object',
@@ -171,7 +172,7 @@ const S_SEND_RESULT = {
  */
 const LIBRARY_BULK_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 3,
+    limit: testAwareLimit(3),
     ttl: 60_000,
   },
 };

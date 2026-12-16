@@ -54,20 +54,28 @@ export async function lockDoctorLedger(
  * Pending(staff) = Σ entries − Σ EXECUTED payouts, in integer cents, for one
  * currency. The ONE definition: statements' closing and the payout execution
  * check agree because they sum the same two tables.
+ *
+ * With `before`, the same balance as it stood at the start of that clinic-local
+ * day (a statement's opening balance): entries earned before the date, payouts
+ * executed before it in the clinic's zone `tz`.
  */
 export async function pendingCents(
   m: Pick<EntityManager, 'query'>,
   tenantId: string,
   staffId: string,
   currency: string,
+  before?: { date: string; tz: string },
 ): Promise<number> {
   const [row] = (await m.query(
     `SELECT (SELECT COALESCE(SUM("amount"), 0) FROM "compensation_entries"
-              WHERE "tenantId" = $1 AND "staffId" = $2 AND "currency" = $3) AS earned,
+              WHERE "tenantId" = $1 AND "staffId" = $2 AND "currency" = $3
+                AND ($4::date IS NULL OR "earned_on" < $4::date)) AS earned,
             (SELECT COALESCE(SUM("amount"), 0) FROM "compensation_payouts"
               WHERE "tenantId" = $1 AND "staffId" = $2 AND "currency" = $3
-                AND "status" = 'EXECUTED') AS paid`,
-    [tenantId, staffId, currency],
+                AND "status" = 'EXECUTED'
+                AND ($4::date IS NULL
+                     OR ("executed_at" AT TIME ZONE $5::text)::date < $4::date)) AS paid`,
+    [tenantId, staffId, currency, before?.date ?? null, before?.tz ?? null],
   )) as Array<{ earned: string; paid: string }>;
   return toCents(row.earned) - toCents(row.paid);
 }

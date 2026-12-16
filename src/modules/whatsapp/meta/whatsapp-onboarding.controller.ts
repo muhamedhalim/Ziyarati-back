@@ -34,6 +34,7 @@ import { TenantContextService } from '../../../core/tenant-context/tenant-contex
 import { ActiveTenantGuard } from '../../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { testAwareLimit } from '../../../common/throttler/test-aware-limit';
 
 // `complete` and `templates/sync` each trigger several outbound Meta Graph
 // API calls per request. Authenticated (unlike the webhook endpoints), but a
@@ -42,7 +43,7 @@ import { FeatureKey } from '../../subscription-billing/feature-registry';
 // same reason as the app-wide default in app.module.ts.
 const META_GRAPH_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 20,
+    limit: testAwareLimit(20),
     ttl: 60_000,
   },
 };
@@ -52,7 +53,7 @@ const META_GRAPH_THROTTLE = {
 // runaway client cannot flood the log group.
 const DIAGNOSTIC_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 60,
+    limit: testAwareLimit(60),
     ttl: 60_000,
   },
 };

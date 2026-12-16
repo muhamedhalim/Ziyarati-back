@@ -3,8 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { User } from '../../entities/Auth&RBAC/User';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 /** FND-013 — additive action values only; never repurpose an existing one (Principle XX). */
 export const NOTIFICATION_AUDIT_ACTION = {
@@ -42,19 +41,17 @@ export class NotificationAuditService {
     notificationId: string,
     details?: Record<string, unknown>,
   ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
-          user: userId ? ({ id: userId } as User) : undefined,
-          action,
-          entity_type: 'ScheduledNotification',
-          entity_id: notificationId,
-          new_values: details,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(`Notification audit write failed (${action}): ${(err as Error)?.message}`);
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action,
+        entityType: 'ScheduledNotification',
+        entityId: notificationId,
+        actorUserId: userId,
+        after: details,
+      },
+      this.logger,
+    );
   }
 }

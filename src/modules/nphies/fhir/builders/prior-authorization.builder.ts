@@ -1,3 +1,4 @@
+import { toCents } from '../../../../common/utils/money.util';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -127,7 +128,6 @@ export interface PriorAuthorizationInput {
 }
 
 const urn = (id: string): string => `urn:uuid:${id}`;
-const cents = (n: number): number => Math.round(n * 100);
 
 function assertSequences(label: string, list: Array<{ sequence: number }>) {
   const seen = new Set<number>();
@@ -271,7 +271,7 @@ export function buildPriorAuthorizationRequest(
     );
   }
   const [currency] = [...currencies];
-  const totalCents = input.items.reduce((s, i) => s + cents(i.net), 0);
+  const totalCents = input.items.reduce((s, i) => s + toCents(i.net), 0);
 
   const items = input.items.map((i) => ({
     sequence: i.sequence,

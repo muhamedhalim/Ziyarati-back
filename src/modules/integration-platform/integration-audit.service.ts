@@ -3,8 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { User } from '../../entities/Auth&RBAC/User';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 /** Integration-platform audit actions (Phase 3). */
 export const INTEGRATION_AUDIT_ACTION = {
@@ -80,20 +79,18 @@ export class IntegrationAuditService {
     actor: { userId?: string; ip?: string },
     details?: Record<string, unknown>,
   ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
-          user: actor.userId ? ({ id: actor.userId } as User) : undefined,
-          action,
-          entity_type: entityType,
-          entity_id: entityId,
-          ip_address: actor.ip,
-          new_values: details,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(`integration audit write failed (${action}): ${(err as Error)?.message}`);
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action,
+        entityType,
+        entityId,
+        actorUserId: actor.userId,
+        ip: actor.ip,
+        after: details,
+      },
+      this.logger,
+    );
   }
 }

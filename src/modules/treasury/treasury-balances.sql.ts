@@ -9,6 +9,9 @@
  * transfer, and the clearing-out leg of a payout) and `PAYOUT_RECEIVED` (the bank-in
  * leg of that payout, whose money was already counted when the gateway captured it).
  */
+
+import { round2 as roundMoney2 } from '../../common/utils/money.util';
+
 interface Db {
   query(sql: string, params?: unknown[]): Promise<any>;
 }
@@ -78,12 +81,12 @@ export async function queryNetCashFlow(
       a.branchIds,
     ],
   );
-  const inflow = Math.round(Number(row.inflow) * 100) / 100;
-  const outflow = Math.round(Number(row.outflow) * 100) / 100;
+  const inflow = round2(row.inflow);
+  const outflow = round2(row.outflow);
   return {
     in: inflow,
     out: outflow,
-    net: Math.round((inflow - outflow) * 100) / 100,
+    net: round2(inflow - outflow),
   };
 }
 
@@ -95,7 +98,7 @@ export interface CashFlowByCategoryRow {
   excludedFromNet: boolean;
 }
 
-const round2 = (v: unknown): number => Math.round(Number(v) * 100) / 100;
+const round2 = (v: unknown): number => roundMoney2(Number(v));
 
 /**
  * Cash flow by movement category — ONE grouped statement over the SAME rows and

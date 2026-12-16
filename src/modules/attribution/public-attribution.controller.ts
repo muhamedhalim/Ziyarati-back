@@ -20,11 +20,12 @@ import {
 } from './attribution.constants';
 import { AttributionService } from './attribution.service';
 import { AttributionVisitDto } from './dto/attribution.dto';
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
 
 /** 30 a minute per client: a person follows a handful of links, a script follows thousands. */
 export const ATTRIBUTION_VISIT_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 30,
+    limit: testAwareLimit(30),
     ttl: 60_000,
   },
 };

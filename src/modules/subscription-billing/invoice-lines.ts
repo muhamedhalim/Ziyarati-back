@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import type { DataSource, EntityManager } from 'typeorm';
 
 import type { ActivationQuote } from './trial-usage.service';
@@ -33,7 +34,7 @@ export async function insertInvoiceLines(
   invoice: { id: string; tenant_id: string; amount: string },
   quote: ActivationQuote,
 ): Promise<void> {
-  const invoiceMinor = Math.round(Number(invoice.amount) * 100);
+  const invoiceMinor = toCents(invoice.amount);
   if (invoiceMinor !== quote.totalMinor) {
     throw new Error(
       `invoice ${invoice.id}: lines total ${quote.totalMinor} but the invoice is ${invoiceMinor}`,

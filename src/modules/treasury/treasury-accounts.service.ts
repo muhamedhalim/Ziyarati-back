@@ -112,7 +112,7 @@ export class TreasuryAccountsService {
         [id],
         '9999-12-31',
       );
-      if (Math.round((balances.get(id) ?? 0) * 100) !== 0) {
+      if (toCents(balances.get(id) ?? 0) !== 0) {
         throw new AppError(ErrorCode.INVALID_STATE, {
           message: 'An account can only be archived at a zero balance',
         });

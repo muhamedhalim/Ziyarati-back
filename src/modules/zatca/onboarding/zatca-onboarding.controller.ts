@@ -30,11 +30,12 @@ import {
   RevokeZatcaDeviceDto,
 } from './dto/zatca-device.dto';
 import { ZatcaStatusService } from './zatca-status.service';
+import { testAwareLimit } from '../../../common/throttler/test-aware-limit';
 
 /** Calls that reach the provider, per client per minute. */
 const PROVIDER_CALL_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 6,
+    limit: testAwareLimit(6),
     ttl: 60_000,
   },
 };

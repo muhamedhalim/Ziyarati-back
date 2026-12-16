@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Spec 014 (Clinic Platform Completion) — T069 (FR-P014). Per-IP throttle
  * ceilings for `PublicDiscoveryController`'s `@Public()` routes, following
@@ -22,30 +24,21 @@ export const PUBLIC_DISCOVERY_CLINIC_DETAIL_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_CITIES_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_CITIES_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_CITIES_LIMIT),
     ttl: 60_000,
   },
 };
 
 export const PUBLIC_DISCOVERY_CLINICS_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_CLINICS_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_CLINICS_LIMIT),
     ttl: 60_000,
   },
 };
 
 export const PUBLIC_DISCOVERY_CLINIC_DETAIL_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_CLINIC_DETAIL_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_CLINIC_DETAIL_LIMIT),
     ttl: 60_000,
   },
 };
@@ -58,10 +51,7 @@ export const PUBLIC_DISCOVERY_MARKETPLACE_CLINIC_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_MARKETPLACE_CLINIC_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_MARKETPLACE_CLINIC_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_MARKETPLACE_CLINIC_LIMIT),
     ttl: 60_000,
   },
 };
@@ -71,10 +61,7 @@ export const PUBLIC_DISCOVERY_SPECIALTIES_LIMIT = 60;
 
 export const PUBLIC_DISCOVERY_SPECIALTIES_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_SPECIALTIES_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_SPECIALTIES_LIMIT),
     ttl: 60_000,
   },
 };
@@ -86,10 +73,7 @@ export const PUBLIC_DISCOVERY_CATEGORIES_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_CATEGORIES_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_CATEGORIES_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_CATEGORIES_LIMIT),
     ttl: 60_000,
   },
 };
@@ -99,10 +83,7 @@ export const PUBLIC_DISCOVERY_SPECIALTY_DETAIL_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_SPECIALTY_DETAIL_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_SPECIALTY_DETAIL_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_SPECIALTY_DETAIL_LIMIT),
     ttl: 60_000,
   },
 };
@@ -112,10 +93,7 @@ export const PUBLIC_DISCOVERY_DOCTORS_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_DOCTORS_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_DOCTORS_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_DOCTORS_LIMIT),
     ttl: 60_000,
   },
 };
@@ -125,10 +103,7 @@ export const PUBLIC_DISCOVERY_DOCTOR_DETAIL_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_DOCTOR_DETAIL_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_DOCTOR_DETAIL_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_DOCTOR_DETAIL_LIMIT),
     ttl: 60_000,
   },
 };
@@ -139,10 +114,7 @@ export const PUBLIC_DISCOVERY_SERVICES_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_SERVICES_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_SERVICES_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_SERVICES_LIMIT),
     ttl: 60_000,
   },
 };
@@ -152,10 +124,7 @@ export const PUBLIC_DISCOVERY_SERVICE_DETAIL_LIMIT = 30;
 
 export const PUBLIC_DISCOVERY_SERVICE_DETAIL_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_SERVICE_DETAIL_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_SERVICE_DETAIL_LIMIT),
     ttl: 60_000,
   },
 };
@@ -168,10 +137,7 @@ export const PUBLIC_DISCOVERY_DOCTOR_AVATAR_LIMIT = 120;
 
 export const PUBLIC_DISCOVERY_DOCTOR_AVATAR_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_DOCTOR_AVATAR_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_DOCTOR_AVATAR_LIMIT),
     ttl: 60_000,
   },
 };
@@ -181,10 +147,7 @@ export const PUBLIC_DISCOVERY_REVIEWS_LIMIT = 60;
 
 export const PUBLIC_DISCOVERY_REVIEWS_THROTTLE = {
   default: {
-    limit:
-      process.env.NODE_ENV === 'test'
-        ? 1_000_000
-        : PUBLIC_DISCOVERY_REVIEWS_LIMIT,
+    limit: testAwareLimit(PUBLIC_DISCOVERY_REVIEWS_LIMIT),
     ttl: 60_000,
   },
 };

@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Spec 014 (Clinic Platform Completion) — T025 (FR-P014). Per-IP throttle
  * ceilings for the `@Public()` public booking routes, as
@@ -23,14 +25,14 @@ export const PUBLIC_BOOKING_CONFIRM_LIMIT = 10;
 
 export const PUBLIC_AVAILABILITY_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : PUBLIC_AVAILABILITY_LIMIT,
+    limit: testAwareLimit(PUBLIC_AVAILABILITY_LIMIT),
     ttl: 60_000,
   },
 };
 
 export const PUBLIC_BOOKING_CONFIRM_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : PUBLIC_BOOKING_CONFIRM_LIMIT,
+    limit: testAwareLimit(PUBLIC_BOOKING_CONFIRM_LIMIT),
     ttl: 60_000,
   },
 };

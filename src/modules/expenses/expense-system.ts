@@ -1,6 +1,6 @@
 import type { EntityManager } from 'typeorm';
 
-import { fromCents } from '../../common/utils/money.util';
+import { fromCents, toCents } from '../../common/utils/money.util';
 import { allocateLargestRemainder } from '../../common/utils/money.util';
 import { scheduleFinanceCacheBust } from '../finance-periods/finance-cache-bust';
 import { recordTransition } from '../finance-periods/finance-transitions';
@@ -104,7 +104,7 @@ export async function recordPayoutFeeExpense(
     currency: string;
   }>;
   if (!movement) return null;
-  const feeCents = Math.round(Number(movement.amount) * 100);
+  const feeCents = toCents(movement.amount);
 
   const recorded = a.paymentIds.length
     ? ((await m.query(

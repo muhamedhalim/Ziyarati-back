@@ -14,6 +14,7 @@ import {
 import {
   inclusiveDays,
   loadStaff,
+  pendingCents,
   readClinicCurrency,
   ymd,
 } from './compensation-core';
@@ -159,18 +160,12 @@ export class CompensationLedgerService {
       tenantId,
     );
 
-    const [openingRow, entries, payouts, requested, unmatched] =
+    const [openingCents, entries, payouts, requested, unmatched] =
       await Promise.all([
-        this.dataSource.query(
-          `SELECT (SELECT COALESCE(SUM("amount"), 0) FROM "compensation_entries"
-                  WHERE "tenantId" = $1 AND "staffId" = $2 AND "currency" = $3
-                    AND "earned_on" < $4::date)
-              - (SELECT COALESCE(SUM("amount"), 0) FROM "compensation_payouts"
-                  WHERE "tenantId" = $1 AND "staffId" = $2 AND "currency" = $3
-                    AND "status" = 'EXECUTED'
-                    AND ("executed_at" AT TIME ZONE $5)::date < $4::date) AS opening`,
-          [tenantId, staffId, currency, from, tz],
-        ) as Promise<Array<{ opening: string }>>,
+        pendingCents(this.dataSource, tenantId, staffId, currency, {
+          date: from,
+          tz,
+        }),
         this.dataSource.query(
           `SELECT e."id", e."kind", e."amount", e."earned_on", e."original_earned_on", e."branchId",
                 e."appointmentId", e."appointmentServiceId", e."refundId", e."period",
@@ -260,7 +255,6 @@ export class CompensationLedgerService {
     const adjustments = by('ADJUSTMENT', 'OPENING_BALANCE');
     const periodic = by('PERIODIC', 'MINIMUM_TOPUP');
     const paidCents = payouts.reduce((a, p) => a + toCents(p.amount), 0);
-    const openingCents = toCents(openingRow[0]?.opening ?? 0);
     const closingCents =
       openingCents +
       sum(earned) +

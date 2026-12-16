@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Spec 014 (Clinic Platform Completion) — T025 (FR-C016). Per-IP throttle
  * ceilings for the `@Public()` patient action-link routes, following
@@ -21,14 +23,14 @@ export const PATIENT_ACTION_LINK_CONFIRM_LIMIT = 10;
 
 export const PATIENT_ACTION_LINK_RESOLVE_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : PATIENT_ACTION_LINK_RESOLVE_LIMIT,
+    limit: testAwareLimit(PATIENT_ACTION_LINK_RESOLVE_LIMIT),
     ttl: 60_000,
   },
 };
 
 export const PATIENT_ACTION_LINK_CONFIRM_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : PATIENT_ACTION_LINK_CONFIRM_LIMIT,
+    limit: testAwareLimit(PATIENT_ACTION_LINK_CONFIRM_LIMIT),
     ttl: 60_000,
   },
 };

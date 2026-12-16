@@ -1,3 +1,4 @@
+import { toCents } from '../../../../common/utils/money.util';
 /**
  * Tap Payments wire types and amount helpers.
  *
@@ -216,5 +217,5 @@ export function toDomainMinorUnits(
   if (amount === undefined || amount === null || amount === '')
     return undefined;
   const n = Number(amount);
-  return Number.isFinite(n) ? Math.round(n * 100) : undefined;
+  return Number.isFinite(n) ? toCents(n) : undefined;
 }

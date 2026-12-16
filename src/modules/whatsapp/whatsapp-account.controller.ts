@@ -45,6 +45,7 @@ import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
 
 const S_ERROR = {
   type: 'object',
@@ -60,7 +61,7 @@ const S_ERROR = {
 // Meta allows 10 registration attempts per number per 72 hours.
 const REGISTER_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 5,
+    limit: testAwareLimit(5),
     ttl: 60_000,
   },
 };

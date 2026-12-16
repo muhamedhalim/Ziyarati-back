@@ -3,8 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
-import { User } from '../../entities/Auth&RBAC/User';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 /** Additive only — mirrors `INVOICE_AUDIT_ACTION`'s convention. */
 export const REPORT_EXPORT_AUDIT_ACTION = {
@@ -76,21 +75,17 @@ export class ReportExportAuditService {
     actorUserId: string | undefined,
     new_values: Record<string, unknown>,
   ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
-          user: actorUserId ? ({ id: actorUserId } as User) : undefined,
-          action: REPORT_EXPORT_AUDIT_ACTION.EXPORTED,
-          entity_type: 'ExportJob',
-          entity_id: exportJobId,
-          new_values,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Report-export audit write failed (${new_values.stage}): ${(err as Error)?.message}`,
-      );
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action: REPORT_EXPORT_AUDIT_ACTION.EXPORTED,
+        entityType: 'ExportJob',
+        entityId: exportJobId,
+        actorUserId,
+        after: new_values,
+      },
+      this.logger,
+    );
   }
 }

@@ -1,3 +1,4 @@
+import { round2 } from '../../common/utils/money.util';
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
@@ -363,7 +364,7 @@ export class SalesEmployeeService {
       out.set(
         uid,
         [...byCurrency.entries()]
-          .map(([currency, amount]) => ({ currency, amount: Math.round(amount * 100) / 100 }))
+          .map(([currency, amount]) => ({ currency, amount: round2(amount) }))
           .sort((a, b) => a.currency.localeCompare(b.currency)),
       );
     }
@@ -395,8 +396,8 @@ export class SalesEmployeeService {
     return [...groups.values()]
       .map((g) => ({
         ...g,
-        target: Math.round(g.target * 100) / 100,
-        achieved: Math.round(g.achieved * 100) / 100,
+        target: round2(g.target),
+        achieved: round2(g.achieved),
         percentage: computeMetricProgress(g.target, g.achieved).percentage,
       }))
       .sort(

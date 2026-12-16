@@ -3,9 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { User } from '../../entities/Auth&RBAC/User';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { LOG_EVENT } from '../../common/logging/log-events';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 export const API_KEY_AUDIT_ACTION = {
   CREATE: 'api_key.create',
@@ -57,20 +56,18 @@ export class ApiKeyAuditService {
       tenant_id: tenantId ?? undefined,
       user_id: userId,
     });
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: tenantId ? ({ id: tenantId } as Tenant) : undefined,
-          user: userId ? ({ id: userId } as User) : undefined,
-          action,
-          entity_type: 'ApiKey',
-          entity_id: keyId,
-          ip_address: ip,
-          new_values: details,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(`API key audit write failed (${action}): ${(err as Error)?.message}`);
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action,
+        entityType: 'ApiKey',
+        entityId: keyId,
+        actorUserId: userId,
+        ip,
+        after: details,
+      },
+      this.logger,
+    );
   }
 }

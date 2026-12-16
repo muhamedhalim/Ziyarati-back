@@ -7,6 +7,11 @@
  * set and every test.
  */
 
+import {
+  TEST_RELAXED_LIMIT,
+  testAwareLimit,
+} from '../../common/throttler/test-aware-limit';
+
 /**
  * Closed enum of every limiter this feature defines. Mirrors the
  * `auth_abuse_limiter_events_total{limiter,...}` metric label set in
@@ -52,14 +57,13 @@ export const AUTH_ABUSE_KEY_NAMESPACE = 'auth:abuse:';
 export const AUTH_ABUSE_ENDPOINT_WIDE_SUBJECT = 'all';
 
 /**
- * Multiplies every configured limit under `NODE_ENV=test`, mirroring
- * `PUBLIC_WEBHOOK_THROTTLE`'s `NODE_ENV === 'test' ? 1_000_000 : ...` shape
- * (whatsapp-webhook.controller.ts:52-54). Load-bearing: without it, the
- * existing e2e suites' request bursts — which land in one shared
- * test-process bucket — would trip these bounds instead of the assertions
- * they exist to prove (FR-021).
+ * The limit every configured bound becomes under `NODE_ENV=test`. Load-bearing:
+ * without it, the existing e2e suites' request bursts — which land in one
+ * shared test-process bucket — would trip these bounds instead of the
+ * assertions they exist to prove (FR-021). Defined once in
+ * `common/throttler/test-aware-limit.ts`.
  */
-export const AUTH_ABUSE_TEST_RELAXED_LIMIT = 1_000_000;
+export const AUTH_ABUSE_TEST_RELAXED_LIMIT = TEST_RELAXED_LIMIT;
 
 /**
  * F-50 / R2-1: per-client ceilings on the two credential endpoints, tighter than the app-wide
@@ -82,11 +86,7 @@ export const CHANGE_PASSWORD_THROTTLE = {
   default: { limit: relaxedLimit(10), ttl: 60_000 },
 };
 
-export function isTestEnvironment(): boolean {
-  return process.env.NODE_ENV === 'test';
-}
-
 /** Applies the test-environment relaxation to a configured limit. */
 export function relaxedLimit(configuredLimit: number): number {
-  return isTestEnvironment() ? AUTH_ABUSE_TEST_RELAXED_LIMIT : configuredLimit;
+  return testAwareLimit(configuredLimit);
 }

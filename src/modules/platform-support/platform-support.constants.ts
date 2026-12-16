@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * ============================================================================
  *  SUPPORT OPERATIONS CONSOLE — shared constants
@@ -132,5 +134,5 @@ export const SUPPORT_AUDIT_ENTITY = 'SupportDiagnostics';
  * patients. Relaxed under Jest for the same reason as the app-wide default.
  */
 export const SUPPORT_ACTION_THROTTLE = {
-  default: { limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 10, ttl: 60_000 },
+  default: { limit: testAwareLimit(10), ttl: 60_000 },
 };

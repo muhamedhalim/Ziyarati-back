@@ -90,7 +90,10 @@ describe('CampaignExecutionService — Phase 11 (US7) additions', () => {
         { provide: WhatsappTemplateService, useValue: templates },
         {
           provide: TenantContextService,
-          useValue: { getCorrelationId: () => 'cid-1' },
+          useValue: {
+            getCorrelationId: () => 'cid-1',
+            getUser: () => ({ id: 'user-1' }),
+          },
         },
         { provide: CustomerSegmentService, useValue: segments },
         { provide: CampaignAuditService, useValue: audit },
@@ -173,6 +176,7 @@ describe('CampaignExecutionService — Phase 11 (US7) additions', () => {
         TENANT,
         CAMPAIGN_ID,
         expect.objectContaining({ runId: 'run-1', channel: 'EMAIL' }),
+        'user-1',
       );
     });
   });

@@ -1,7 +1,7 @@
 import type { EntityManager } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
-import { fromCents } from '../../common/utils/money.util';
+import { fromCents, toCents } from '../../common/utils/money.util';
 import {
   isTrackedAt,
   readFinanceSettings,
@@ -258,7 +258,7 @@ export async function recordOnlineCaptureMovement(
   return recordTreasuryMovement(m, {
     account,
     direction: 'IN',
-    amountCents: Math.round(Number(p.amount) * 100),
+    amountCents: toCents(p.amount),
     currency,
     category: 'GATEWAY_CAPTURE',
     paymentMethod: 'gateway',

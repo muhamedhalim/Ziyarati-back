@@ -14,11 +14,12 @@ import type { Request } from 'express';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { Public } from '../../auth/decorators/public.decorator';
 import { ZatcaWebhookService } from './zatca-webhook.service';
+import { testAwareLimit } from '../../../common/throttler/test-aware-limit';
 
 /** The signature is the defence; this only bounds what an unsigned flood costs. */
 const THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 600,
+    limit: testAwareLimit(600),
     ttl: 60_000,
   },
 };

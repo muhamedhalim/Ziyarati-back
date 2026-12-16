@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Per-IP ceiling for `POST /public/contact`. An anonymous form that writes a row and sends an email
  * to staff is an easy spam/mail-bomb target, so it is far tighter than the global 300/min default.
@@ -8,7 +10,7 @@ export const PUBLIC_CONTACT_LIMIT = 5;
 
 export const PUBLIC_CONTACT_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : PUBLIC_CONTACT_LIMIT,
+    limit: testAwareLimit(PUBLIC_CONTACT_LIMIT),
     ttl: 60_000,
   },
 };

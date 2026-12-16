@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -142,18 +143,13 @@ export class SettlementService {
       }
 
       // Exact integer-cent aggregation.
-      const grossC = claimed.reduce(
-        (c, p) => c + Math.round(Number(p.amount) * 100),
-        0,
-      );
+      const grossC = claimed.reduce((c, p) => c + toCents(p.amount), 0);
       // Fees FROZEN on each payment at capture (gateway fee + platform
       // commission) — the clinic is owed NET of these, so the batch deducts
       // them. Zero on legacy/dev data (no fee data recorded ⇒ net = gross).
       const frozenFeesC = claimed.reduce(
         (c, p) =>
-          c +
-          Math.round(Number(p.gateway_fee ?? 0) * 100) +
-          Math.round(Number(p.platform_fee ?? 0) * 100),
+          c + toCents(p.gateway_fee ?? 0) + toCents(p.platform_fee ?? 0),
         0,
       );
       const refundedC = claimed.length
@@ -215,7 +211,7 @@ export class SettlementService {
        WHERE "paymentId" = ANY($1) AND status = 'SUCCEEDED'`,
       [paymentIds],
     );
-    return Math.round(Number(row[0]?.sum ?? 0) * 100);
+    return toCents(row[0]?.sum ?? 0);
   }
 
   async list(

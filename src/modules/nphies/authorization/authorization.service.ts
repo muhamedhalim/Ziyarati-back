@@ -1,3 +1,4 @@
+import { round2 } from '../../../common/utils/money.util';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -189,7 +190,6 @@ const GUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ITEMS = 100;
-const money2 = (n: number): number => Math.round(n * 100) / 100;
 
 type Json = Record<string, any>;
 
@@ -1325,7 +1325,7 @@ export class AuthorizationService {
         factor,
         tax,
         // net = (quantity x unit price) x factor + tax (V2.7 §3.5), to two decimals
-        net: money2(quantity * unitPrice * factor + tax),
+        net: round2(quantity * unitPrice * factor + tax),
         servicedStart: i.servicedStart ?? null,
       };
     });

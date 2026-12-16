@@ -1005,7 +1005,7 @@ function halalas(value: unknown): number | undefined {
     value === '' ||
     !Number.isFinite(n)
     ? undefined
-    : Math.round(n * 100);
+    : toCents(n);
 }
 
 function after(ms: number): Date {

@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'node:crypto';
@@ -82,7 +83,7 @@ export class PaymentLinkService {
       }
       if (
         dto.amount != null &&
-        Math.round(Number(dto.amount) * 100) !== Math.round(bookingAmount * 100)
+        toCents(dto.amount) !== toCents(bookingAmount)
       ) {
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
           message:

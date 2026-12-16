@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { recordRefundMovement } from '../treasury/treasury-hooks';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -245,7 +246,7 @@ export class PaymentWebhookService {
             tenantId,
             paymentId: payment.id,
             outcome: PAYMENT_OUTCOME.REFUNDED,
-            refundedMinor: Math.round(Number(payment.refunded_amount) * 100),
+            refundedMinor: toCents(payment.refunded_amount),
           });
         }
         if (recordedEvent) {
@@ -341,7 +342,7 @@ export class PaymentWebhookService {
             paymentId: payment.id,
             details: {
               source: 'webhook',
-              expectedAmountCents: Math.round(Number(payment.amount) * 100),
+              expectedAmountCents: toCents(payment.amount),
               expectedCurrency: payment.currency,
               reportedAmountCents: event.capturedMinorUnits ?? null,
               reportedCurrency: event.capturedCurrency ?? null,
@@ -549,7 +550,7 @@ export class PaymentWebhookService {
     event: GatewayWebhookEvent,
   ): Promise<{ status: PaymentStatus; recordedEvent?: RefundRecordedEvent }> {
     const eventId = event.dedupeKey;
-    const paymentCents = Math.round(Number(payment.amount) * 100);
+    const paymentCents = toCents(payment.amount);
 
     // The provider reports the cumulative refunded total in minor units (== our
     // cents). Absent on a refund
@@ -719,7 +720,7 @@ export class PaymentWebhookService {
       .where('p.id = :pid', { pid: paymentId })
       .andWhere('r.status IN (:...st)', { st: statuses })
       .getRawOne<{ sum: string }>();
-    return Math.round(Number(row?.sum ?? 0) * 100);
+    return toCents(row?.sum ?? 0);
   }
 
   /**
@@ -749,7 +750,7 @@ export class PaymentWebhookService {
   ): boolean {
     const reportedAmount = event.capturedMinorUnits;
     if (reportedAmount != null) {
-      const expectedC = Math.round(Number(payment.amount) * 100);
+      const expectedC = toCents(payment.amount);
       if (reportedAmount !== expectedC) return false;
     }
     const reportedCurrency = event.capturedCurrency;

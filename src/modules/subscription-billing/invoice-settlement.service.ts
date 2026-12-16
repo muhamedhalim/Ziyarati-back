@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -483,7 +484,7 @@ export class InvoiceSettlementService {
       if (!evidence.capturedCurrency) return 'no captured currency reported';
     }
     if (evidence.capturedMinorUnits != null) {
-      const expected = Math.round(Number(inv.amount) * 100);
+      const expected = toCents(inv.amount);
       if (evidence.capturedMinorUnits !== expected) {
         return `${evidence.capturedMinorUnits} minor units, expected ${expected}`;
       }

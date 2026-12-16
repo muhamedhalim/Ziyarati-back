@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Payments domain constants.
  *
@@ -192,7 +194,7 @@ export const PAYMENT_LINK_STATUS = {
  */
 const publicThrottle = (limit: number) => ({
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : limit,
+    limit: testAwareLimit(limit),
     ttl: 60_000,
   },
 });

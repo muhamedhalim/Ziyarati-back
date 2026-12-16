@@ -3,11 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
-import { User } from '../../entities/Auth&RBAC/User';
-import { Branch } from '../../entities/SaaS-Core/Branch';
 
-import { ACTIVITY_ENTITY_LABEL_MAX } from './activity-log.constants';
+import { writeAuditLog } from './audit-writer';
 
 /**
  * The single INSERT path for clinic-wide activity written to `audit_logs`.
@@ -25,10 +22,11 @@ import { ACTIVITY_ENTITY_LABEL_MAX } from './activity-log.constants';
  * decides what is ever surfaced (`activity-allowlist.ts`) belong together, so
  * adding an action and forgetting to make it visible stays a one-file review.
  *
- * The pre-existing per-domain audit services (`CampaignAuditService`,
- * `InvoiceAuditService`, `ApiKeyAuditService`, …) are deliberately left
- * exactly as they are. `AppointmentAuditService` delegates here rather than
- * duplicating the INSERT, because it needed the new context fields anyway.
+ * The per-domain audit services (`CampaignAuditService`,
+ * `InvoiceAuditService`, `ApiKeyAuditService`, …) keep their typed APIs but
+ * build and write their rows through the same `writeAuditLog` core
+ * (`audit-writer.ts`), so the row shape and failure handling are defined
+ * once. `AppointmentAuditService` delegates here.
  *
  * ── The rules every caller must honour ──────────────────────────────────
  *
@@ -42,7 +40,7 @@ import { ACTIVITY_ENTITY_LABEL_MAX } from './activity-log.constants';
  * AFTER THE FACT, NEVER INSIDE THE TRANSACTION. Call this once the business
  * operation has actually succeeded and committed. Every write here is
  * best-effort: it can never turn a successful appointment into a failed one.
- * A failure is logged at `error` with a stable, greppable marker so a
+ * A failure is logged at `error` with the stable marker `[audit] write failed` so a
  * persistently failing audit path stays observable rather than silent.
  *
  * SAFE METADATA ONLY. `before`/`after` are for small, structured, factual
@@ -70,36 +68,7 @@ export class ActivityAuditService {
   ) {}
 
   async record(entry: ActivityAuditEntry): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: entry.tenantId } as Tenant,
-          user: entry.actorUserId
-            ? ({ id: entry.actorUserId } as User)
-            : undefined,
-          branch: entry.branchId
-            ? ({ id: entry.branchId } as Branch)
-            : undefined,
-          action: entry.action,
-          entity_type: entry.entityType,
-          entity_id: entry.entityId ?? undefined,
-          entity_label: truncateLabel(entry.entityLabel),
-          old_values: entry.before ?? undefined,
-          new_values: entry.after ?? undefined,
-        }),
-      );
-    } catch (err) {
-      // `error`, not `warn`: an action this fails to record is an action with
-      // no accountability trail, which is exactly what the Activity log
-      // exists to prevent. Same reasoning as ClinicalAccessLogService.
-      // The stable `[activity-audit] write failed` prefix is what makes this
-      // alertable; the message never carries the metadata itself.
-      this.logger.error(
-        `[activity-audit] write failed (action=${entry.action}, ` +
-          `tenant=${entry.tenantId}, entity=${entry.entityType}:${entry.entityId ?? '-'}): ` +
-          `${(err as Error)?.message}`,
-      );
-    }
+    await writeAuditLog(this.auditLogs, entry, this.logger);
   }
 }
 
@@ -120,15 +89,4 @@ export interface ActivityAuditEntry {
   before?: Record<string, unknown> | null;
   /** Small, structured, non-sensitive resulting state. */
   after?: Record<string, unknown> | null;
-}
-
-/** Defence in depth against a call site passing something unexpectedly long —
- *  the column is `varchar(160)`, and a silent database truncation error would
- *  fail the (best-effort) audit write rather than shorten the label. */
-function truncateLabel(label?: string | null): string | undefined {
-  const trimmed = label?.trim();
-  if (!trimmed) return undefined;
-  return trimmed.length > ACTIVITY_ENTITY_LABEL_MAX
-    ? trimmed.slice(0, ACTIVITY_ENTITY_LABEL_MAX)
-    : trimmed;
 }

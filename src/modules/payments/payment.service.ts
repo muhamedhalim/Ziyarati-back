@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -536,8 +537,7 @@ export class PaymentService {
   private assertSameRequest(existing: Payment, dto: CreatePaymentDto): void {
     const differs =
       (dto.amount != null &&
-        Math.round(Number(existing.amount) * 100) !==
-          Math.round(Number(dto.amount) * 100)) ||
+        toCents(existing.amount) !== toCents(dto.amount)) ||
       (dto.currency != null &&
         existing.currency.toUpperCase() !== dto.currency.toUpperCase()) ||
       (dto.customerId != null &&
@@ -571,7 +571,7 @@ export class PaymentService {
     tenantId: string,
     dto: CreatePaymentDto,
   ): string {
-    const amountKey = dto.amount != null ? Math.round(dto.amount * 100) : 'na';
+    const amountKey = dto.amount != null ? toCents(dto.amount) : 'na';
     const customerKey = dto.customerId ?? 'anon';
     const minuteBucket = Math.floor(Date.now() / 60_000);
     return `mp:${tenantId}:${customerKey}:${amountKey}:${minuteBucket}`;
@@ -624,10 +624,7 @@ export class PaymentService {
     }
     const currency = appointment.currency || DEFAULT_PAYMENT_CURRENCY;
 
-    if (
-      dto.amount != null &&
-      Math.round(Number(dto.amount) * 100) !== Math.round(amount * 100)
-    ) {
+    if (dto.amount != null && toCents(dto.amount) !== toCents(amount)) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message:
           'Provided amount does not match the booking price. The booking price is read from the server.',
@@ -879,7 +876,7 @@ export class PaymentService {
         message: 'The charge does not belong to this clinic; payment cannot be confirmed',
       });
     }
-    const expectedC = Math.round(Number(payment.amount) * 100);
+    const expectedC = toCents(payment.amount);
     if (
       requireFigures &&
       (result.capturedMinorUnits == null || !result.capturedCurrency)

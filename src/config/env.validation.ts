@@ -1211,6 +1211,39 @@ export const validate = (config: Record<string, unknown>) => {
     ANTHROPIC_API_KEY: Joi.string().allow('', null),
     AZURE_OPENAI_API_KEY: Joi.string().allow('', null),
 
+    // Architecture audit 2026-12 (S-14): keys shipped code already read but
+    // this schema never declared. Same contract as the "previously-unvalidated
+    // operational keys" block above: shape only and NO `.default()` (several
+    // are read at module load, before validation writes defaults back), so
+    // each call site keeps owning its fallback and a value that is absent
+    // behaves exactly as before. `env-declared-invariant.spec.ts` keeps every
+    // future environment read declared here.
+    //
+    // AI admission reserve per turn (ai-execution.service.ts; default 1500).
+    AI_TOKEN_RESERVE: Joi.number().min(1).empty(''),
+    // Customer import upload bounds (customer-import.constants.ts).
+    CUSTOMER_IMPORT_MAX_BYTES: Joi.number().integer().greater(0).empty(''),
+    CUSTOMER_IMPORT_MAX_ROWS: Joi.number().integer().greater(0).empty(''),
+    // Report export bounds (report-export.constants.ts; 1000 / 7 / 2 / 10 / 10000).
+    EXPORT_SYNC_ROW_THRESHOLD: Joi.number().greater(0).empty(''),
+    EXPORT_RETENTION_DAYS: Joi.number().greater(0).empty(''),
+    EXPORT_CONCURRENCY_CAP_PER_TENANT: Joi.number().greater(0).empty(''),
+    EXPORT_PENDING_CAP_PER_TENANT: Joi.number().greater(0).empty(''),
+    FINANCE_EXPORT_ROW_CAP: Joi.number().greater(0).empty(''),
+    // Staff inbox retention and fan-out (internal-notification*.service.ts;
+    // 30 / 180 / 200). The readers have no NaN fallback, so a non-number here
+    // must fail boot instead of silently disabling the purge.
+    INTERNAL_NOTIFICATION_READ_RETENTION_DAYS: Joi.number().integer().min(1),
+    INTERNAL_NOTIFICATION_MAX_RETENTION_DAYS: Joi.number().integer().min(1),
+    INTERNAL_NOTIFICATION_MAX_FANOUT: Joi.number().integer().min(1),
+    // Queue-depth EMF log lines (queue-monitor.service.ts); only 'false' turns them off.
+    QUEUE_EMF_METRICS: Joi.string().valid('true', 'false'),
+    // Outbound webhook URL scheme (webhook-url-guard.ts); unset = allowed outside production.
+    WEBHOOK_ALLOW_INSECURE_HTTP: Joi.string().valid('true', 'false'),
+    // Observe SDK credentials (observe.ts); presence-only.
+    OBSERVE_APP_KEY: Joi.string().allow('', null),
+    OBSERVE_APP_SECRET: Joi.string().allow('', null),
+
     // ── NPHIES integration (spec 020, task T025) ──────────────────────────────
     // NAMES ONLY. No NPHIES URL, port, timeout, retry or polling value is known or
     // confirmed (OQ-NET-01/02/05, OQ-PLN-01), so none of these has a default and none is

@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import type { SalesBonusType } from '../../entities/Sales/SalesTarget';
 
 /** The bonus rule of a target, as stored / snapshotted. */
@@ -65,7 +66,7 @@ export function commissionRatePct(
 /** `numeric(8,2)` holds at most 999 999.99 — a wildly over-achieved tiny target must not overflow it. */
 const PCT_CAP = 999_999.99;
 
-const cents = (v: number): bigint => BigInt(Math.round(v * 100));
+const cents = (v: number): bigint => BigInt(toCents(v));
 
 /**
  * Whether `achieved` reaches `thresholdPct` % of `target`, decided in integer

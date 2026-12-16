@@ -3,8 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
-import { User } from '../../entities/Auth&RBAC/User';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 /** Additive only — mirrors `APPOINTMENT_AUDIT_ACTION`'s convention. */
 export const INVOICE_AUDIT_ACTION = {
@@ -38,20 +37,16 @@ export class InvoiceAuditService {
     invoiceId: string,
     actorUserId?: string,
   ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
-          user: actorUserId ? ({ id: actorUserId } as User) : undefined,
-          action,
-          entity_type: 'Invoice',
-          entity_id: invoiceId,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Invoice audit write failed (${action}): ${(err as Error)?.message}`,
-      );
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action,
+        entityType: 'Invoice',
+        entityId: invoiceId,
+        actorUserId,
+      },
+      this.logger,
+    );
   }
 }

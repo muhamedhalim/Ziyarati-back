@@ -202,11 +202,18 @@ export class CampaignExecutionService {
 
       // T139 — attributable, never leaking a recipient address: campaign id,
       // tenant, run id, channel and the aggregate audience size only.
-      await this.audit.record(CAMPAIGN_AUDIT_ACTION.LAUNCHED, tenantId, id, {
-        runId: run.id,
-        channel: campaign.channel,
-        totalRecipients: total,
-      });
+      // The signed-in launcher; a scheduled launch (worker) has none.
+      await this.audit.record(
+        CAMPAIGN_AUDIT_ACTION.LAUNCHED,
+        tenantId,
+        id,
+        {
+          runId: run.id,
+          channel: campaign.channel,
+          totalRecipients: total,
+        },
+        this.ctx.getUser()?.id,
+      );
     });
     return this.loadOwned(tenantId, id);
   }

@@ -1,7 +1,7 @@
 import type { EntityManager } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
-import { fromCents } from '../../common/utils/money.util';
+import { fromCents, toCents } from '../../common/utils/money.util';
 import { isValidTimeZone, todayInZone } from '../analytics/analytics.constants';
 import { queryReportingTimezone } from '../analytics/reporting-timezone.sql';
 import { assertFinancialDateOpen } from '../finance-periods/period-lock';
@@ -123,7 +123,7 @@ const toRecorded = (r: MovementRow, created: boolean): RecordedMovement => ({
   created,
   accountId: r.accountId,
   direction: r.direction,
-  amountCents: Math.round(Number(r.amount) * 100),
+  amountCents: toCents(r.amount),
   businessDate: asDate(r.business_date) as string,
   originalBusinessDate: asDate(r.original_business_date),
 });

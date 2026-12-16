@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { writeAuditLog } from '../activity-log/audit-writer';
 
 /** Mirrors `APPOINTMENT_AUDIT_ACTION`'s convention — additive only. Both
  *  values are already seeded in `activity-allowlist.ts`'s
@@ -44,21 +44,20 @@ export class CampaignAuditService {
     tenantId: string,
     entityId: string | undefined,
     details?: Record<string, unknown>,
+    /** The authenticated user who acted; omitted for scheduled/system actions. */
+    actorUserId?: string,
   ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
-          action,
-          entity_type: 'Campaign',
-          entity_id: entityId,
-          new_values: details,
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Campaign audit write failed (${action}): ${(err as Error)?.message}`,
-      );
-    }
+    await writeAuditLog(
+      this.auditLogs,
+      {
+        tenantId,
+        action,
+        entityType: 'Campaign',
+        entityId,
+        actorUserId,
+        after: details,
+      },
+      this.logger,
+    );
   }
 }

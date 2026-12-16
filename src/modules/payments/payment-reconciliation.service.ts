@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -351,7 +352,7 @@ export class PaymentReconciliationService {
 
     // Amount/currency reconciliation BEFORE booking paid (anti under/over-payment).
     if (verify.status === 'paid') {
-      const expectedC = Math.round(Number(payment.amount) * 100);
+      const expectedC = toCents(payment.amount);
       // PAY-001: strict mode only (verify.merchantId is undefined otherwise).
       if (
         payment.sub_merchant_id &&

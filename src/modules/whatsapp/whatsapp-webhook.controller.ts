@@ -41,6 +41,10 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
+import {
+  TEST_RELAXED_LIMIT,
+  testAwareLimit,
+} from '../../common/throttler/test-aware-limit';
 
 // These endpoints are @Public() — reachable by anyone, not just Meta — so they
 // get their own budget rather than the app-wide default. Relaxed under Jest for
@@ -50,7 +54,7 @@ const IS_TEST = process.env.NODE_ENV === 'test';
 
 // The GET handshake is only ever hit when someone registers the callback URL.
 const PUBLIC_WEBHOOK_THROTTLE = {
-  default: { limit: IS_TEST ? 1_000_000 : 60, ttl: 60_000 },
+  default: { limit: testAwareLimit(60), ttl: 60_000 },
 };
 
 /** Default POST budget, per IP per minute — see `eventsThrottleLimit`. */
@@ -71,7 +75,7 @@ export const WHATSAPP_EVENTS_THROTTLE_DEFAULT = 3000;
  * loaded. `WHATSAPP_WEBHOOK_THROTTLE_PER_MIN` overrides the default.
  */
 export function eventsThrottleLimit(): number {
-  if (IS_TEST) return 1_000_000;
+  if (IS_TEST) return TEST_RELAXED_LIMIT;
   const n = Number(process.env.WHATSAPP_WEBHOOK_THROTTLE_PER_MIN);
   return Number.isFinite(n) && n >= 1
     ? Math.floor(n)

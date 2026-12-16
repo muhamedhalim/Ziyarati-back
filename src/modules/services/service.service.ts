@@ -1,3 +1,4 @@
+import { toCents } from '../../common/utils/money.util';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CLINIC_CATALOG_EVENT } from '../../events/clinic-catalog.events';
@@ -677,7 +678,7 @@ export class ServiceService {
       const stillValid =
         service.base_price != null &&
         service.pricing_type !== PricingType.VARIABLE &&
-        Math.round(price * 100) < Math.round(Number(service.base_price) * 100);
+        toCents(price) < toCents(service.base_price);
       if (!stillValid) {
         service.promo_price = null;
         service.promo_starts_at = null;
@@ -715,9 +716,7 @@ export class ServiceService {
         'basePrice',
       );
     }
-    if (
-      !(Math.round(price * 100) < Math.round(Number(service.base_price) * 100))
-    ) {
+    if (!(toCents(price) < toCents(service.base_price))) {
       fail(
         PROMOTION_REFUSAL.NOT_BELOW_BASE,
         'The offer price must be lower than the original price',

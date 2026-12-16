@@ -1,3 +1,5 @@
+import { testAwareLimit } from '../../common/throttler/test-aware-limit';
+
 /**
  * Per-IP throttle ceiling for `PublicPlansController`'s anonymous route. The
  * marketing site loads this once per `/pricing` visit, so the platform-wide
@@ -8,7 +10,7 @@ export const PUBLIC_PLANS_LIMIT = 60;
 
 export const PUBLIC_PLANS_THROTTLE = {
   default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : PUBLIC_PLANS_LIMIT,
+    limit: testAwareLimit(PUBLIC_PLANS_LIMIT),
     ttl: 60_000,
   },
 };
