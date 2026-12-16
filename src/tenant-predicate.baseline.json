@@ -272,7 +272,7 @@
     "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
   },
   "modules/public-discovery/public-discovery.service.ts": {
-    "count": 7,
+    "count": 5,
     "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
   },
   "modules/public-discovery/public-reviews.service.ts": {
@@ -282,6 +282,10 @@
   "modules/resource-pricing/resource-purchase.service.ts": {
     "count": 1,
     "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/services/branch-catalog.ts": {
+    "count": 3,
+    "reason": "REVIEWED 2026-12-16: SQL fragments of the branch catalogue rule (correlated sub-selects on service_prices by the outer query's service id). Every caller composes them into a query that filters the service by tenant."
   },
   "modules/staff/compensation/compensation-agreements.service.ts": {
     "count": 1,

@@ -23,7 +23,11 @@
  */
 
 import { RESOURCE_COUNT_RULES } from '../subscription-billing/resource-counts';
-import { RESOURCE_LIMIT_MAP } from '../subscription-billing/usage-metric';
+import {
+  RESOURCE_LIMIT_MAP,
+  USAGE_METRIC,
+  USAGE_METRIC_MAP,
+} from '../subscription-billing/usage-metric';
 import type { ResourceMetric } from '../subscription-billing/usage-metric';
 import {
   LEDGER_CLINIC_SQL,
@@ -37,16 +41,26 @@ export type MetricUnit = 'tokens' | 'count' | 'bytes';
 /**
  * Metric → its `subscription_plans` limit column (metered + count-based), the
  * ONE mapping reused wherever a metric's plan limit is needed (cell builder,
- * platform summary, upgrade recommendation). Metered columns are literal; the
- * count-based ones come from the Subscription Module's `RESOURCE_LIMIT_MAP` so
- * there is a single source for those too.
+ * platform summary, upgrade recommendation). Both halves are DERIVED from the
+ * Subscription Module (audit S-09): metered columns from `USAGE_METRIC_MAP`,
+ * count-based ones from `RESOURCE_LIMIT_MAP`. Only the registry's own key names
+ * are listed here.
  */
+export const METERED_METRIC_KEYS = {
+  aiTokens: USAGE_METRIC.AI_TOKENS,
+  whatsappMessages: USAGE_METRIC.WHATSAPP_MESSAGES,
+  appointments: USAGE_METRIC.APPOINTMENTS,
+  campaigns: USAGE_METRIC.CAMPAIGNS,
+  invoices: USAGE_METRIC.INVOICES,
+} as const;
+
 export const PLAN_LIMIT_COLUMN: Record<string, string> = {
-  aiTokens: 'max_ai_tokens',
-  whatsappMessages: 'max_whatsapp_messages',
-  appointments: 'max_appointments',
-  campaigns: 'max_campaigns',
-  invoices: 'max_invoices',
+  ...Object.fromEntries(
+    Object.entries(METERED_METRIC_KEYS).map(([key, metric]) => [
+      key,
+      USAGE_METRIC_MAP[metric].limitColumn,
+    ]),
+  ),
   ...RESOURCE_LIMIT_MAP,
 };
 

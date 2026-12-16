@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { categorySelectedSql } from '../services/offerable-service.filter';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource, In, QueryFailedError } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -797,7 +798,10 @@ describe('AppointmentsService', () => {
         is_active: true,
       };
       const MAIN = '11111111-1111-4111-8111-111111111111';
-      const categorySql = (sql: string) => sql.includes('service_categories');
+      // The main-category guard's own query (the D5 category-state read also
+      // joins service_categories, so match on what only this one says).
+      const categorySql = (sql: string) =>
+        sql.includes('c.id = $3 OR c."parentId" = $3');
 
       it('refuses a service outside the chosen main category and books nothing', async () => {
         primeValidRefs();
@@ -832,6 +836,60 @@ describe('AppointmentsService', () => {
 
         const sqls = manager.query.mock.calls.map((c: unknown[]) => String(c[0]));
         expect(sqls.some(categorySql)).toBe(false);
+      });
+    });
+
+    // Owner decision D5: a service whose category the clinic switched off is
+    // refused on the write, for every caller of `create`.
+    describe('switched-off category (D5)', () => {
+      const fixed = {
+        id: 'svc1',
+        duration_minutes: 30,
+        base_price: 100,
+        pricing_type: PricingType.FIXED,
+        is_active: true,
+      };
+      const stateSql = (sql: string) =>
+        sql.includes('service_categories') && sql.includes('NOT (');
+
+      it('refuses the booking and saves nothing', async () => {
+        primeValidRefs();
+        repo(Service).find.mockResolvedValue([fixed]);
+        manager.query.mockImplementation(async (sql: string) =>
+          stateSql(sql) ? [{ service_id: 'svc1' }] : [],
+        );
+
+        await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject(
+          {
+            code: ErrorCode.SERVICE_CATEGORY_DISABLED,
+            publicContext: { serviceIds: ['svc1'] },
+          },
+        );
+        expect(repo(Appointment).save).not.toHaveBeenCalled();
+      });
+
+      it('checks with the clinic id and the same selected-category rule the catalog reads', async () => {
+        primeValidRefs();
+        repo(Service).find.mockResolvedValue([fixed]);
+
+        await service.create(TENANT, USER, dto);
+
+        const call = manager.query.mock.calls.find((c: unknown[]) =>
+          stateSql(String(c[0])),
+        );
+        expect(call).toBeDefined();
+        expect(String(call![0])).toContain(categorySelectedSql('c', 'p'));
+        expect(call![1]).toEqual([TENANT, ['svc1']]);
+      });
+
+      it('ignores ids the query returns that were not asked for', async () => {
+        primeValidRefs();
+        repo(Service).find.mockResolvedValue([fixed]);
+        manager.query.mockImplementation(async (sql: string) =>
+          stateSql(sql) ? [{ service_id: 'other' }, { '?column?': 1 }] : [],
+        );
+
+        await expect(service.create(TENANT, USER, dto)).resolves.toBeDefined();
       });
     });
 
@@ -2116,6 +2174,49 @@ describe('AppointmentsService', () => {
           new Date('2026-07-01T10:00:00Z').getTime() + endMinutes * 60_000,
         ),
       });
+
+    // D5: a switched-off category refuses NEW services only; a service that
+    // is already on the appointment may stay, so re-saving it never fails.
+    it('D5: keeps a service already on the appointment, refuses a newly added one', async () => {
+      const disabledCategory = (sql: string) =>
+        sql.includes('service_categories') && sql.includes('NOT (');
+      repo(Service).find.mockResolvedValue([
+        { id: 'svc1', duration_minutes: 45, base_price: 150, is_active: true },
+        { id: 'svc2', duration_minutes: 15, base_price: 50, is_active: true },
+      ]);
+      // svc1 is already on the appointment.
+      repo(AppointmentServiceEntity).find.mockResolvedValue([
+        { service: { id: 'svc1' } },
+      ]);
+      manager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('AS classified')) return [{ classified: true, assigned: true }];
+        if (disabledCategory(sql))
+          return (params![1] as string[])
+            .filter((id) => id === 'svc1' || id === 'svc2')
+            .map((service_id) => ({ service_id }));
+        return [];
+      });
+
+      existing();
+      await expect(
+        service.setServices(TENANT, USER, 'appt-1', {
+          serviceIds: ['svc1', 'svc2'],
+        } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.SERVICE_CATEGORY_DISABLED,
+        publicContext: { serviceIds: ['svc2'] },
+      });
+
+      repo(Service).find.mockResolvedValue([
+        { id: 'svc1', duration_minutes: 45, base_price: 150, is_active: true },
+      ]);
+      existing();
+      await expect(
+        service.setServices(TENANT, USER, 'appt-1', {
+          serviceIds: ['svc1'],
+        } as any),
+      ).resolves.toBeDefined();
+    });
 
     it('replaces services and recomputes the window/total', async () => {
       existing();

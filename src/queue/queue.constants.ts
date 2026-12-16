@@ -150,7 +150,6 @@ export const JOB = {
   CAMPAIGNS_FANOUT_CHUNK: 'campaigns.fanoutChunk',
   CAMPAIGNS_PROCESS_RECIPIENT: 'campaigns.processRecipient',
   CAMPAIGNS_DLQ: 'campaigns.dlq',
-  AI_EXECUTE: 'ai.execute',
   AI_MEMORY_CLEANUP: 'ai.memoryCleanup',
   /** AI-008 (FR-029c): repeatable sweep purging attempt-only ai_tool_calls rows past the retention window. */
   AI_TOOL_CALL_RETENTION: 'ai.toolCallRetention',
@@ -352,8 +351,7 @@ export function defaultJobOptions(config: ConfigService): DefaultJobOptions {
 /**
  * Shorter failed-job retention for the queues whose payload carries
  * patient-identifying content — `email.send` (recipient + template
- * `variables`), `whatsapp.send`/`.retry` (template `variables`), `ai.execute`
- * (raw message `content`, currently unreachable — see M1's §13 entry) —
+ * `variables`), `whatsapp.send`/`.retry` (template `variables`) —
  * versus the default 7-day window (gap-closure — see
  * docs/CACHING_QUEUES_AUDIT.md M1). A failed job's payload sits in Redis,
  * readable by anyone with Redis access (a snapshot, a `MONITOR` session, an
@@ -480,7 +478,7 @@ export function dispatchLimiter(): { max: number; duration: number } {
  * ordinary tail latency on a healthy (non-hung) call can outlive the lock,
  * and BullMQ's stall detector hands the job to a second worker while the
  * first is still legitimately running it — a false stall, not a real hang.
- * Examples: `ai.execute`'s OpenAI call alone is bounded at
+ * Examples: an OpenAI call alone is bounded at
  * `OPENAI_REQUEST_TIMEOUT_MS` (default 30_000ms) — i.e. the SAME as the
  * default lock, before any DB persistence/metering work after it; a
  * multi-page `integration.sync`/`integration.import` run issues several

@@ -89,6 +89,12 @@ import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { resolveEffectivePrice, sumMoney } from '../services/service-pricing';
+import { servicesInUnselectedCategories } from '../services/offerable-service.filter';
+import { clinicTimezoneOrDefault } from '../tenant/tenant-locale.defaults';
+import {
+  loadBranchPriceRows,
+  resolveBranchOffers,
+} from '../services/branch-catalog';
 import { normalizeCurrencyCode } from '../../common/utils/currency-code.util';
 import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
 import { recordCompensationForCompletedVisit } from '../staff/compensation/compensation-earning';
@@ -935,6 +941,9 @@ export class AppointmentsService {
         tenantId,
         appointment.branch!.id,
         dto.serviceIds,
+        // D5 refuses NEW services of a switched-off category; one already on
+        // this appointment may stay, so re-saving it never fails.
+        new Set(await this.bookedServiceIds(manager, appointment.id)),
       );
       await assertProviderCompatible(
         manager,
@@ -2170,6 +2179,7 @@ export class AppointmentsService {
     tenantId: string,
     branchId: string,
     serviceIds: string[] | undefined,
+    alreadyBooked: ReadonlySet<string> = new Set(),
   ): Promise<PricedService[]> {
     if (!serviceIds || serviceIds.length === 0) return [];
 
@@ -2199,6 +2209,20 @@ export class AppointmentsService {
       });
     }
 
+    // D5 (2026-12-16): the category rule the catalog and the assistant read
+    // (`offerable-service.filter.ts`) now also holds on the write, for every
+    // caller of `create`/`setServices` — no channel books around it.
+    const disabled = await servicesInUnselectedCategories(
+      manager,
+      tenantId,
+      services.map((s) => s.id).filter((id) => !alreadyBooked.has(id)),
+    );
+    if (disabled.length > 0) {
+      throw new AppError(ErrorCode.SERVICE_CATEGORY_DISABLED, {
+        publicContext: { serviceIds: disabled },
+      });
+    }
+
     return this.resolveBranchPrices(manager, tenantId, branchId, services);
   }
 
@@ -2215,27 +2239,15 @@ export class AppointmentsService {
   ): Promise<PricedService[]> {
     const ids = services.map((s) => s.id);
 
-    // Two narrow reads instead of a per-service loop: the rows for THIS branch,
-    // and which services are branch-configured at all.
-    const rows: { serviceId: string; price: string; branchId: string }[] =
-      await manager.query(
-        `SELECT "serviceId", "branchId", price
-         FROM service_prices
-        WHERE "tenantId" = $1 AND "serviceId" = ANY($2) AND is_active = true`,
-        [tenantId, ids],
-      );
-
-    const priceHere = new Map<string, number>();
-    const configuredAnywhere = new Set<string>();
-    for (const row of rows) {
-      configuredAnywhere.add(row.serviceId);
-      if (row.branchId === branchId)
-        priceHere.set(row.serviceId, Number(row.price));
-    }
-
-    const notOffered = services.filter(
-      (s) => configuredAnywhere.has(s.id) && !priceHere.has(s.id),
+    // The branch catalogue rule's TS twin (`services/branch-catalog.ts`), the
+    // same rule the catalogue and the assistants read in SQL (audit S-04).
+    const offers = resolveBranchOffers(
+      await loadBranchPriceRows(manager, tenantId, ids),
+      ids,
+      branchId,
     );
+
+    const notOffered = services.filter((s) => !offers.get(s.id)?.offered);
     if (notOffered.length > 0) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'One or more services are not offered at the selected branch',
@@ -2251,7 +2263,7 @@ export class AppointmentsService {
       const priced = resolveEffectivePrice(
         service,
         at,
-        priceHere.get(service.id),
+        offers.get(service.id)?.branchPrice,
       );
       return {
         service,
@@ -2298,12 +2310,12 @@ export class AppointmentsService {
           select: { id: true, timezone: true },
         })
       : null;
-    if (branch?.timezone) return resolveZone(branch.timezone);
+    if (branch?.timezone) return clinicTimezoneOrDefault(null, branch.timezone);
     const tenant = await this.dataSource.getRepository(Tenant).findOne({
       where: { id: tenantId },
       select: { id: true, default_timezone: true },
     });
-    return resolveZone(tenant?.default_timezone);
+    return clinicTimezoneOrDefault(tenant?.default_timezone);
   }
 
   /** Computes end time (from services unless explicit) and the total amount. */

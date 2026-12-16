@@ -1,4 +1,8 @@
-import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
+import type {
+  EntityManager,
+  ObjectLiteral,
+  SelectQueryBuilder,
+} from 'typeorm';
 
 /**
  * "Can this service be offered for booking?" — the single definition shared by
@@ -25,4 +29,36 @@ export function joinServiceCategory<T extends ObjectLiteral>(
   s = 's',
 ): SelectQueryBuilder<T> {
   return qb.leftJoin(`${s}.category`, 'c').leftJoin('c.parent', 'p');
+}
+
+/**
+ * The WRITE half of the rule (owner decision D5, 2026-12-16): of `serviceIds`,
+ * the ones whose category is NOT selected, so booking can refuse them on every
+ * channel — dashboard, public API, integrations, the staff and patient
+ * assistants. Until D5 only the readers (catalog, discovery, the assistant's
+ * lists) applied {@link categorySelectedSql}; `AppointmentService` booked any
+ * active service. Same SQL fragment, so the two halves cannot drift.
+ *
+ * Tenant-scoped: an id of another clinic is never returned (it is reported as
+ * "not found" by the caller's own tenant-scoped lookup instead).
+ */
+export async function servicesInUnselectedCategories(
+  manager: Pick<EntityManager, 'query'>,
+  tenantId: string,
+  serviceIds: readonly string[],
+): Promise<string[]> {
+  if (serviceIds.length === 0) return [];
+  const rows: { service_id?: string }[] = await manager.query(
+    `SELECT s.id AS service_id
+       FROM services s
+       LEFT JOIN service_categories c ON c.id = s."categoryId"
+       LEFT JOIN service_categories p ON p.id = c."parentId"
+      WHERE s."tenantId" = $1 AND s.id = ANY($2::uuid[])
+        AND NOT ${categorySelectedSql('c', 'p')}`,
+    [tenantId, serviceIds],
+  );
+  const wanted = new Set(serviceIds);
+  return rows
+    .map((r) => r.service_id)
+    .filter((id): id is string => !!id && wanted.has(id));
 }

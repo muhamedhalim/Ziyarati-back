@@ -60,6 +60,24 @@ export function clinicIsMarketplaceApproved(alias = 't'): string {
 }
 
 /**
+ * THE "is this clinic offered to the public?" predicate (audit S-07, task 2.5): approved, active,
+ * not deleted, public booking switched on, listing approved — plus the booking lock when `lock` is
+ * `'bookable'` ({@link CLINIC_HAS_PLATFORM_ACCESS}), or the explicit {@link VISIBLE_WHILE_LOCKED}
+ * marker when it is `'visible'`. Before this, five queries in three modules restated it by hand.
+ *
+ * Requires the caller to alias `tenants` as `t` and LEFT JOIN `tenant_settings` as `ts`. A missing
+ * settings row means public booking is OFF.
+ */
+export function eligibleClinicSql(opts: { lock: 'visible' | 'bookable' }): string {
+  return `t.approval_status = 'APPROVED'
+   AND t.is_active = true
+   AND t.deleted_at IS NULL
+   AND COALESCE(ts.public_booking_enabled, false) = true
+   AND ${opts.lock === 'bookable' ? CLINIC_HAS_PLATFORM_ACCESS : VISIBLE_WHILE_LOCKED}
+   AND ${clinicIsMarketplaceApproved()}`;
+}
+
+/**
  * Refusal for a clinic that is VISIBLE on ZiyaraBooking but cannot take an online booking right now
  * (see {@link CLINIC_HAS_PLATFORM_ACCESS}). Raised only by the booking pipeline. Names no billing state.
  */

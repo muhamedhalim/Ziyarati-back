@@ -188,8 +188,11 @@ export const validate = (config: Record<string, unknown>) => {
     // are refused deterministically (FR-049), never silently dropped.
     AI_MAX_TOOL_CALLS_PER_ITERATION: Joi.number().min(1).default(10),
 
+    // UNUSED since owner decision D2 removed the `ai.execute` job and its
+    // producer; still declared so a deploy that sets it keeps validating.
+    // Remove together with `.env.example` and the config inventory.
     // AI-014 (FR-059, R8): application-level bound on QueueService's AI-
-    // specific enqueue producer (queue.service.ts:263) — the shared BullMQ
+    // specific enqueue producer — the shared BullMQ
     // producer profile deliberately has NO commandTimeout (Phase 0
     // correction, redis.config.ts:54-65, left unchanged by this key). Long
     // enough that a brief Redis blip is still buffered (FR-061); short

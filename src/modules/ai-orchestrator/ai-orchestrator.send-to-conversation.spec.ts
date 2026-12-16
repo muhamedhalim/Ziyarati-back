@@ -101,22 +101,6 @@ describe('AiOrchestratorService.sendToConversation (X-01)', () => {
     expect(execution.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('a server-enqueued job is trusted like the bridge and keeps its BACKGROUND_JOB transport', async () => {
-    const { service, execution } = setup({ channel: 'WHATSAPP' });
-    await service.sendToConversation(
-      't1',
-      'conv-1',
-      dto as never,
-      'BACKGROUND_JOB',
-    );
-    expect(execution.sendMessage).toHaveBeenCalledWith(
-      't1',
-      'conv-1',
-      dto,
-      'BACKGROUND_JOB',
-    );
-  });
-
   it('never re-stamps the channel, session or agent of the conversation', async () => {
     const { service, sessions } = setup();
     await service.sendToConversation('t1', 'conv-1', dto as never);

@@ -265,6 +265,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     const offered = await this.discovery.listBranchServices(
       booking.tenantId,
       booking.branchId,
+      { serviceIds },
     );
     const offeredIds = new Set(offered.map((s) => s.id));
 
@@ -275,6 +276,20 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         error:
           'One or more of those services are not offered at the selected branch.',
         rejectedServiceIds: rejected,
+      };
+    }
+    // D8: same bookability rule as the WhatsApp catalogue (and the REST flow).
+    const unbookable = offered.filter((s) => s.bookable === false);
+    if (unbookable.length > 0) {
+      return {
+        success: false,
+        error:
+          'One or more of those services cannot be booked online. Tell the patient why (unbookableReason) and offer another service or the clinic team.',
+        unbookable: unbookable.map((s) => ({
+          serviceId: s.id,
+          name: s.name,
+          unbookableReason: s.unbookableReason,
+        })),
       };
     }
 

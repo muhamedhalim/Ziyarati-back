@@ -373,6 +373,34 @@ describe('ServiceService', () => {
         category: { id: 's1', parent: { id: 'm1', name: 'Main' } },
       });
     });
+
+    // Audit S-04: the staff booking selector applies the branch catalogue rule.
+    it('with a branchId: only what the branch offers, priced at its branch price (no offer on top)', async () => {
+      const now = Date.now();
+      const row = (id: string) => ({
+        id, name: id, duration_minutes: 30, pricing_type: 'FIXED', base_price: '100.00',
+        promo_price: '80.00',
+        promo_starts_at: new Date(now - 86_400_000),
+        promo_ends_at: new Date(now + 86_400_000),
+      });
+      dataSource.query.mockResolvedValueOnce([
+        { serviceId: 'a', branchId: 'b1', price: '150.00' },
+      ]);
+      const { qb, out } = await run({ branchId: 'b1' }, [row('a'), row('b')]);
+
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('bc_pr."branchId" = :branchId'),
+        { branchId: 'b1' },
+      );
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(sql).toContain('"tenantId" = $1');
+      expect(params).toEqual([T, ['a', 'b']]);
+      // a: the branch price governs, as at booking; b: its own (promo) price.
+      expect(out.map((s: any) => [s.id, s.effective_price, !!s.promotion])).toEqual([
+        ['a', 150, false],
+        ['b', 80, true],
+      ]);
+    });
   });
 
   describe('stats', () => {

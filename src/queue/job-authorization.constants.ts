@@ -145,7 +145,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     tier: 'tenant',
     featureKey: FeatureKey.CAMPAIGNS,
   },
-  [JOB.AI_EXECUTE]: { tier: 'tenant', featureKey: FeatureKey.AI_ASSISTANT },
   [JOB.AI_MEMORY_CLEANUP]: SYSTEM,
   [JOB.AI_TOOL_CALL_RETENTION]: SYSTEM,
   [JOB.AI_BATCH_POLL]: SYSTEM,
@@ -354,7 +353,6 @@ export const OUTBOUND_JOBS: ReadonlySet<JobName> = new Set<JobName>([
   JOB.CAMPAIGNS_LAUNCH,
   JOB.CAMPAIGNS_FANOUT_CHUNK,
   JOB.CAMPAIGNS_PROCESS_RECIPIENT,
-  JOB.AI_EXECUTE,
   JOB.WORKFLOW_RUN,
   JOB.WORKFLOW_ACTION,
 ]);

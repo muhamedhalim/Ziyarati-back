@@ -2,7 +2,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import {
+  CLINIC_HAS_PLATFORM_ACCESS,
+  VISIBLE_WHILE_LOCKED,
   clinicIsMarketplaceApproved,
+  eligibleClinicSql,
   isListingApprovalEnforced,
 } from './public-eligibility';
 
@@ -90,7 +93,12 @@ describe('Spec 022 — the marketplace listing gate is on every public clinic qu
   it('every file using CLINIC_HAS_PLATFORM_ACCESS also applies the listing gate (or is allow-listed)', () => {
     const missing = files
       .filter(({ text }) => text.includes('CLINIC_HAS_PLATFORM_ACCESS'))
-      .filter(({ text }) => !text.includes('clinicIsMarketplaceApproved('))
+      // `eligibleClinicSql(` (audit S-07) applies the listing gate itself.
+      .filter(
+        ({ text }) =>
+          !text.includes('clinicIsMarketplaceApproved(') &&
+          !text.includes('eligibleClinicSql('),
+      )
       .map(({ file }) => key(file))
       .filter((k) => !(k in NOT_MARKETPLACE_EXPOSURE));
     expect(missing).toEqual([]);
@@ -104,6 +112,22 @@ describe('Spec 022 — the marketplace listing gate is on every public clinic qu
     }
   });
 
+  // Audit S-07 (task 2.5): the predicate is written once, in `eligibleClinicSql`.
+  // A query that offers a clinic calls it; only the toggle's reporters read the
+  // column themselves.
+  it('only public-eligibility.ts spells out the public_booking_enabled gate', () => {
+    const restated = files
+      .filter(({ file }) => !(key(file) in READS_THE_TOGGLE_ONLY))
+      .filter(({ file }) => key(file) !== 'modules/public-discovery/public-eligibility.ts')
+      .filter(({ text }) =>
+        /COALESCE\(ts\.public_booking_enabled, false\) = true/.test(
+          text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, ''),
+        ),
+      )
+      .map(({ file }) => key(file));
+    expect(restated).toEqual([]);
+  });
+
   it('the detector flags an ungated public query and accepts a gated one', () => {
     const ungated =
       'q(`SELECT 1 FROM tenants t WHERE COALESCE(ts.public_booking_enabled, false) = true`)';
@@ -111,6 +135,32 @@ describe('Spec 022 — the marketplace listing gate is on every public clinic qu
       'q(`SELECT 1 FROM tenants t WHERE COALESCE(ts.public_booking_enabled, false) = true AND ${clinicIsMarketplaceApproved()}`)';
     expect(ungatedPublicQueries(ungated)).toEqual([1]);
     expect(ungatedPublicQueries(gated)).toEqual([]);
+  });
+});
+
+describe('eligibleClinicSql — one predicate, two lock policies (S-07)', () => {
+  it('visible: shown while locked, explicitly', () => {
+    const sql = eligibleClinicSql({ lock: 'visible' });
+    expect(sql).toContain(VISIBLE_WHILE_LOCKED);
+    expect(sql).not.toContain(CLINIC_HAS_PLATFORM_ACCESS);
+  });
+
+  it('bookable: the platform-access lock applies', () => {
+    const sql = eligibleClinicSql({ lock: 'bookable' });
+    expect(sql).toContain(CLINIC_HAS_PLATFORM_ACCESS);
+    expect(sql).not.toContain(VISIBLE_WHILE_LOCKED);
+  });
+
+  it.each(['visible', 'bookable'] as const)('%s: every other condition is present', (lock) => {
+    const sql = eligibleClinicSql({ lock });
+    for (const part of [
+      "t.approval_status = 'APPROVED'",
+      't.is_active = true',
+      't.deleted_at IS NULL',
+      'COALESCE(ts.public_booking_enabled, false) = true',
+      clinicIsMarketplaceApproved(),
+    ])
+      expect(sql).toContain(part);
   });
 });
 

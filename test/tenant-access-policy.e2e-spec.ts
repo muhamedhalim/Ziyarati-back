@@ -981,7 +981,7 @@ describe('Tenant access policy — real Postgres', () => {
 
     it('worker: rejects a tenant-scoped job for the denied tenant', async () => {
       await expect(
-        workerAuth.assertAuthorized(JOB.AI_EXECUTE, {
+        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
           tenantId: denied.tenantId,
         }),
       ).rejects.toBeInstanceOf(UnrecoverableError);
@@ -989,7 +989,7 @@ describe('Tenant access policy — real Postgres', () => {
 
     it('worker: admits the SAME job for the granted tenant', async () => {
       await expect(
-        workerAuth.assertAuthorized(JOB.AI_EXECUTE, {
+        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
           tenantId: granted.tenantId,
         }),
       ).resolves.toBeUndefined();

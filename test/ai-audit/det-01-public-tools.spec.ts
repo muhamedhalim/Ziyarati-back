@@ -99,8 +99,10 @@ describe('public widget — tool behaviour through real gateway turns', () => {
     expect(info.workingHoursConfigured).toBe(true);
     const byStatus = (info.workingHours as any[]).map((d) => d.status);
     expect(byStatus.filter((s) => s === 'OPEN')).toHaveLength(5); // Sun-Thu
-    expect(byStatus).toContain('CLOSED'); // Friday explicitly closed
-    expect(byStatus).toContain('NOT_PUBLISHED'); // Saturday never entered
+    // Friday explicitly closed; Saturday never entered is CLOSED too (owner
+    // decision D1: booking offers no slot on an unlisted weekday).
+    expect(byStatus.filter((s) => s === 'CLOSED')).toHaveLength(2);
+    expect(byStatus).not.toContain('NOT_PUBLISHED');
   });
 
   it('F-01 FIXED: a model-supplied branchId is ignored on the public surface — the session is the only source, so an injected id cannot point at another clinic', () => {

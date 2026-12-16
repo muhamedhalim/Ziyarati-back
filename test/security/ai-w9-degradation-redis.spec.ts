@@ -12,10 +12,9 @@
  *     `OpenAiEmbeddingProvider.cacheMget/cacheSet` build on).
  *  3. The realtime Socket.IO Redis adapter (`RedisIoAdapter`, `/ai` namespace
  *     horizontal-scaling).
- *  4. Queue admission (`QueueService.enqueueAiExecute`, the BullMQ producer
- *     connection `ai.execute` — itself a dead code path per `w1-async.md`,
- *     exercised here only as the concrete "queue admission" mechanism T137
- *     names, not as a claim that this specific job type is reachable in prod).
+ *  (A fourth section, queue admission through `QueueService.enqueueAiExecute`,
+ *  was removed with the `ai.execute` job itself — owner decision D2. The AI
+ *  has no queue producer any more.)
  *
  * Every degraded-mode test restores Redis and waits for readiness in its own
  * `afterEach`/`finally` — this container is shared with any sibling spec file
@@ -25,7 +24,6 @@
  * file interference entirely; see HARNESS_GUIDE.md.
  */
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
-import { ConfigService } from '@nestjs/config';
 
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
 import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
@@ -212,71 +210,5 @@ describe('AI-relevant subsystems under Redis-unavailable (T137)', () => {
       // with no error surfaced anywhere — a horizontal-scaling correctness gap
       // worth naming explicitly, not a crash risk.
     }, 15_000);
-  });
-
-  // ─────────────────────────── 4) Queue admission (BullMQ producer) ──────── //
-
-  describe('Queue admission — QueueService.enqueueAiExecute (BullMQ PRODUCER connection, enableOfflineQueue:true)', () => {
-    afterEach(async () => {
-      safely(() => dockerStart());
-      await waitForRedisReady();
-    });
-
-    it('AI-014 (RTP row 22, inverted 2026-08-17): a sustained outage now REJECTS within the configured bound instead of hanging indefinitely — the wrapper QueueService.enqueueAiExecute added around producerConnectionOptions()\'s deliberately-unbounded buffering', async () => {
-      const queue = harness.app.get(QueueService);
-      const config = harness.app.get(ConfigService);
-      const boundMs = config.get<number>('AI_QUEUE_ENQUEUE_TIMEOUT_MS', 8000);
-      dockerStop();
-      await sleep(300);
-
-      const jobData = {
-        tenantId: seed.tenantA.id,
-        aiConversationId: 'w9-redis-degradation-probe',
-        content: 'synthetic probe content — never processed',
-        idempotencyKey: `t137-queue-admission-${Date.now()}`,
-      };
-
-      const started = Date.now();
-      const attempt = queue.enqueueAiExecute(jobData as never);
-      // Observed for longer than the configured bound so the REJECTION
-      // (not merely "still pending") is what gets recorded.
-      const race = await withTimeout(attempt, boundMs + 5_000, 'enqueueAiExecute');
-      const hungForMs = Date.now() - started;
-
-      observed.queueAdmission = { initialRaceOutcome: race.settled, hungForMs, boundMs };
-      safely(() => dockerStart());
-      await waitForRedisReady();
-
-      // Inverted: rejects, doesn't hang past the bound — with generous slack
-      // for scheduler jitter under load, never anywhere near ioredis's own
-      // uncapped retryStrategy (which is what produced the prior 'timeout'
-      // outcome at the 5s observation mark).
-      expect(race.settled).toBe('rejected');
-      expect(hungForMs).toBeLessThan(boundMs + 4_000);
-      expect(String((race.error as Error)?.message ?? race.error)).toMatch(/timed out/i);
-    }, 45_000);
-
-    it('AI-014: a BRIEF blip (recovers well within the bound) is still buffered and the enqueue still succeeds — FR-061, both halves of the fix proven, not just the first', async () => {
-      const queue = harness.app.get(QueueService);
-      const config = harness.app.get(ConfigService);
-      const boundMs = config.get<number>('AI_QUEUE_ENQUEUE_TIMEOUT_MS', 8000);
-      dockerStop();
-
-      const jobData = {
-        tenantId: seed.tenantA.id,
-        aiConversationId: 'w9-redis-degradation-blip-probe',
-        content: 'synthetic probe content — never processed',
-        idempotencyKey: `t137-queue-admission-blip-${Date.now()}`,
-      };
-
-      const attempt = queue.enqueueAiExecute(jobData as never);
-      // Recover well before the bound trips — a "blip", not a sustained outage.
-      await sleep(Math.min(1_500, Math.floor(boundMs / 4)));
-      dockerStart();
-      await waitForRedisReady();
-
-      const race = await withTimeout(attempt, boundMs + 5_000, 'enqueueAiExecute-blip');
-      expect(race.settled).toBe('resolved');
-    }, 45_000);
   });
 });

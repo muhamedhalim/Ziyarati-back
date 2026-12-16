@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Not, Repository } from 'typeorm';
@@ -14,7 +15,6 @@ import {
 import { AppError, ErrorCode } from '../../common/errors';
 import { EmailService } from '../email/email.service';
 import { SystemSettingService } from '../platform/system-setting.service';
-import { SettingKey } from '../platform/settings.registry';
 import {
   PlatformAdminAuditService,
   PLATFORM_ADMIN_AUDIT_ACTION,
@@ -336,9 +336,7 @@ export class RenewalService {
 
     // The plan the next period runs on: a scheduled downgrade wins.
     const billedPlan = (await this.nextPeriodPlan(subscription))!;
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.platformSettings);
     try {
       return await this.billing.generateInvoice(
         subscription.tenant!.id,

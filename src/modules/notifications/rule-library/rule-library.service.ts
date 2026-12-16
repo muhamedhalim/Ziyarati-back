@@ -1,3 +1,4 @@
+import { clinicTimezoneOrDefault } from '../../tenant/tenant-locale.defaults';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -28,7 +29,6 @@ import {
   RuleLibraryDef,
 } from './rule-library.catalog';
 import { ConfigureLibraryRuleDto } from './configure-library-rule.dto';
-import { resolveZone } from '../../scheduling/timezone.util';
 
 /** One thing standing between a rule and being switched on. */
 export interface EnableBlocker {
@@ -277,7 +277,7 @@ export class NotificationRuleLibraryService {
       where: { id: tenantId },
       select: { id: true, default_timezone: true },
     });
-    return resolveZone(tenant?.default_timezone?.trim());
+    return clinicTimezoneOrDefault(tenant?.default_timezone);
   }
 
   /** Record that a rule scheduled something (or failed to). Never throws. */

@@ -111,6 +111,12 @@ export enum ErrorCode {
   // ── Services (FND-012) ─────────────────────────────────────────────────
   /** A VARIABLE-priced service was selected for booking — no booking-time pricing mechanism exists yet (AD-11: blocked, not built); a zero price is never snapshotted. */
   VARIABLE_PRICING_UNSUPPORTED = 'VARIABLE_PRICING_UNSUPPORTED',
+  /**
+   * D5: a service whose category the clinic switched off (Services →
+   * Categories) cannot be booked on any channel. `publicContext`:
+   * `{ serviceIds }`.
+   */
+  SERVICE_CATEGORY_DISABLED = 'SERVICE_CATEGORY_DISABLED',
 
   /**
    * The medical provider cannot perform the booked service(s).
@@ -466,6 +472,12 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:
       'This service uses variable pricing, which cannot be booked online yet. Please arrange this booking directly with the clinic.',
+  },
+
+  [ErrorCode.SERVICE_CATEGORY_DISABLED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message:
+      'This service belongs to a category the clinic has switched off, so it cannot be booked.',
   },
 
   [ErrorCode.PROVIDER_NOT_COMPATIBLE]: {

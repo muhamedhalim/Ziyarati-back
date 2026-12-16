@@ -187,20 +187,22 @@ describe('W10 — correlation id across 4 hops: orchestrator → tool dispatch �
     // as long as the job exists), is hop 3's ledger.
     const job = await tenantContext.run(async () => {
       tenantContext.setCorrelationId(marker);
-      return queueService.enqueueAiExecute({
+      // Was `enqueueAiExecute` until the `ai.execute` job was removed (owner
+      // decision D2). The stamping lives in the shared `add()`, so any
+      // tenant-scoped producer proves the same hop.
+      return queueService.enqueueAnalyticsReport({
         tenantId: seed.tenantA.id,
-        aiConversationId: convId,
-        content: 'queued hop test',
-        idempotencyKey: `w10-cid-${randomUUID()}`,
+        kind: 'daily',
+        date: '2000-01-01',
       });
     });
-    const fetchedJob = await queueService.queue(QUEUE.AI).getJob(job.id!);
+    const fetchedJob = await queueService.queue(QUEUE.ANALYTICS).getJob(job.id!);
     expect(fetchedJob).toBeDefined();
     const hop3Found = fetchedJob!.data.correlationId === marker;
     expect(hop3Found).toBe(true); // positive result — the ONE hop with a durable, inspectable trace
     hops.push({
-      hop: '3. queued QUEUE.AI job',
-      durableRecord: `BullMQ job data (queue=${QUEUE.AI}, jobId=${job.id})`,
+      hop: '3. queued job',
+      durableRecord: `BullMQ job data (queue=${QUEUE.ANALYTICS}, jobId=${job.id})`,
       idFound: hop3Found,
       detail: 'QueueService.add() auto-stamps correlationId from TenantContextService onto every job payload (queue.service.ts:673-680) — the only hop of the 4 where the id survives into an inspectable durable record',
     });

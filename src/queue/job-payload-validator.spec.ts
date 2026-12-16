@@ -49,17 +49,6 @@ describe('validateJobPayload', () => {
     ).toThrow(UnrecoverableError);
   });
 
-  it('rejects ai.execute missing any of its three required string fields', () => {
-    expect(() =>
-      validateJobPayload(JOB.AI_EXECUTE, {
-        tenantId: 't1',
-        aiConversationId: 'c1',
-        content: 'hi',
-        // idempotencyKey missing
-      }),
-    ).toThrow(/idempotencyKey/);
-  });
-
   it('validates both a string and a numeric required field for workflow.action', () => {
     expect(() =>
       validateJobPayload(JOB.WORKFLOW_ACTION, {

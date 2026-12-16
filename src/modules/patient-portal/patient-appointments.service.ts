@@ -1,3 +1,4 @@
+import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -112,7 +113,7 @@ const DEPENDENT_HISTORY_SQL = `(l."relationship" <> 'DEPENDENT' OR l."link_sourc
 const SELECT_FROM = `
   SELECT a."id", a."tenantId", a."start_at", a."end_at", a."status"::text AS "status",
          a."payment_status"::text AS "payment_status", a."total_amount", a."currency",
-         COALESCE(b."timezone", a."booked_timezone", t."default_timezone", 'Asia/Riyadh') AS "timezone",
+         COALESCE(b."timezone", a."booked_timezone", t."default_timezone", '${PLATFORM_TIME_ZONE}') AS "timezone",
          t."name" AS "clinic_name", t."slug" AS "clinic_slug", t."logo_url" AS "clinic_logo",
          b."name" AS "branch_name", ci."name_ar" AS "city_ar", ci."name_en" AS "city_en",
          u."full_name" AS "doctor_name", sp."public_slug" AS "doctor_slug",

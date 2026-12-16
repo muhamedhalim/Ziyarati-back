@@ -1,3 +1,4 @@
+import { readClinicCurrency } from '../tenant/tenant-locale.defaults';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -20,15 +21,11 @@ export class FinanceSettingsService {
   ) {}
 
   async get(tenantId: string) {
-    const [settings, tz, currencyRow] = await Promise.all([
+    const [settings, tz, currency] = await Promise.all([
       readFinanceSettings(this.dataSource.manager, tenantId),
       queryReportingTimezone(this.dataSource, tenantId),
-      this.dataSource.query(
-        `SELECT "currency" FROM "tenant_settings" WHERE "tenant_id" = $1`,
-        [tenantId],
-      ) as Promise<Array<{ currency: string | null }>>,
+      readClinicCurrency(this.dataSource, tenantId),
     ]);
-    const currency = (currencyRow[0]?.currency ?? 'SAR').trim().toUpperCase();
     const starts = [
       settings.treasuryTrackingStartedAt,
       settings.compensationTrackingStartedAt,

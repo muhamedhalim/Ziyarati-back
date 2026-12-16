@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { eligibleProviderSql } from '../staff/provider-eligibility.sql';
+import { offeredAtBranchSql } from '../services/branch-catalog';
 
 /**
  * Spec 022 (T032, FR-L002) — the requirement codes a clinic must meet before its marketplace
@@ -88,13 +89,11 @@ export class ListingReadinessService {
         EXISTS (
           SELECT 1 FROM services s CROSS JOIN ab
            WHERE s."tenantId" = $1 AND s.is_active = true AND s.deleted_at IS NULL
-             AND (
-               EXISTS (SELECT 1 FROM service_prices pr
-                        WHERE pr."serviceId" = s.id AND pr."branchId" = ab.id AND pr.is_active = true)
-               OR (s.base_price IS NOT NULL
-                   AND NOT EXISTS (SELECT 1 FROM service_prices pr2
-                                    WHERE pr2."serviceId" = s.id AND pr2.is_active = true))
-             )
+             AND ${offeredAtBranchSql('ab.id')}
+             -- A branch price row is a price; otherwise the service needs its own.
+             AND (s.base_price IS NOT NULL
+                  OR EXISTS (SELECT 1 FROM service_prices pr
+                              WHERE pr."serviceId" = s.id AND pr."branchId" = ab.id AND pr.is_active = true))
         ) AS priced_service,
         EXISTS (
           SELECT 1 FROM staff_profiles sp

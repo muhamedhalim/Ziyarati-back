@@ -117,77 +117,6 @@ describe('QueueService (producer facade)', () => {
     );
   });
 
-  it('forces paid AI jobs to one BullMQ attempt with a deterministic idempotent job id', async () => {
-    const data = {
-      tenantId: 't1',
-      aiConversationId: 'c1',
-      content: 'hello',
-      idempotencyKey: 'request-12345678',
-    };
-    await service.enqueueAiExecute(data);
-    await service.enqueueAiExecute(data);
-    const first = record[QUEUE.AI].add.mock.calls[0];
-    const second = record[QUEUE.AI].add.mock.calls[1];
-    expect(first[2]).toEqual(
-      expect.objectContaining({
-        attempts: 1,
-        jobId: expect.stringMatching(/^ai-/),
-      }),
-    );
-    expect(second[2].jobId).toBe(first[2].jobId);
-    expect(first[2].jobId).not.toContain(':');
-  });
-
-  // AI-014 (T127, FR-059-FR-061, I-9): the bounded application-level timeout
-  // on enqueueAiExecute — the shared BullMQ producer profile's own deliberate
-  // absence of a commandTimeout (redis.config.ts, unchanged) is NOT
-  // exercised here; this is a unit-level pin of QueueService's OWN wrapper.
-  describe('enqueueAiExecute bounded timeout (T127)', () => {
-    const data = {
-      tenantId: 't1',
-      aiConversationId: 'c1',
-      content: 'hello',
-      idempotencyKey: 'bound-test-key',
-    };
-
-    it('rejects once the configured bound elapses, without the underlying enqueue ever settling', async () => {
-      config.get.mockImplementation((key: string, def?: unknown) =>
-        key === 'AI_QUEUE_ENQUEUE_TIMEOUT_MS' ? 30 : def,
-      );
-      record[QUEUE.AI].add.mockImplementation(
-        () => new Promise(() => undefined), // never settles — simulates a sustained outage
-      );
-
-      await expect(service.enqueueAiExecute(data as never)).rejects.toThrow(
-        /timed out/i,
-      );
-    });
-
-    it('still resolves when the underlying enqueue settles BEFORE the bound — a brief blip is still buffered, exactly as today (FR-061)', async () => {
-      config.get.mockImplementation((key: string, def?: unknown) =>
-        key === 'AI_QUEUE_ENQUEUE_TIMEOUT_MS' ? 200 : def,
-      );
-      record[QUEUE.AI].add.mockImplementation(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(() => resolve({ id: 'recovered-job' }), 20),
-          ),
-      );
-
-      await expect(service.enqueueAiExecute(data as never)).resolves.toEqual(
-        expect.objectContaining({ id: 'recovered-job' }),
-      );
-    });
-
-    it('uses the configured default (8000ms) when AI_QUEUE_ENQUEUE_TIMEOUT_MS is unset', async () => {
-      await service.enqueueAiExecute(data as never);
-      expect(config.get).toHaveBeenCalledWith(
-        'AI_QUEUE_ENQUEUE_TIMEOUT_MS',
-        8000,
-      );
-    });
-  });
-
   // Regression: every EmailService idempotency key (`invite:<token>`,
   // `verify:<token>`, `auto:<hash>`, …) contains ':'. BullMQ throws
   // synchronously on a custom job id containing ':' unless it splits into
@@ -238,17 +167,6 @@ describe('QueueService (producer facade)', () => {
           templateId: 'tpl',
         } as any),
       QUEUE.WHATSAPP_OUTBOUND,
-    ],
-    [
-      'ai execute',
-      () =>
-        service.enqueueAiExecute({
-          tenantId: 't1',
-          aiConversationId: 'c1',
-          content: 'hi',
-          idempotencyKey: 'k1',
-        } as any),
-      QUEUE.AI,
     ],
   ])(
     'shortens removeOnFail retention for the PII-bearing %s payload (M1)',
@@ -317,11 +235,6 @@ describe('QueueService (producer facade)', () => {
         'campaign fanout',
         () => service.enqueueCampaignFanoutChunk({ runId: 'r1' } as any),
         QUEUE.CAMPAIGNS_FANOUT,
-      ],
-      [
-        'ai execute',
-        () => service.enqueueAiExecute({ tenantId: 't1' } as any),
-        QUEUE.AI,
       ],
       [
         'analytics aggregate',

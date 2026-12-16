@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoice';
@@ -355,8 +356,8 @@ export class PlanFitService {
     manager?: EntityManager,
   ): Promise<PlanFitCandidate[]> {
     if (fitting.length === 0) return [];
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
+    const currency = await platformBillingCurrency(
+      this.platformSettings,
       manager,
     );
     return fitting.map(({ plan, resources }) => ({

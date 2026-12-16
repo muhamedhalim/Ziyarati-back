@@ -11,17 +11,8 @@ export const ymd = (v: string | Date): string =>
     ? v.slice(0, 10)
     : `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
 
-/** The clinic's currency setting (default SAR), upper-cased. */
-export async function readClinicCurrency(
-  m: Pick<EntityManager, 'query'>,
-  tenantId: string,
-): Promise<string> {
-  const rows = (await m.query(
-    `SELECT "currency" FROM "tenant_settings" WHERE "tenant_id" = $1`,
-    [tenantId],
-  )) as Array<{ currency: string | null }>;
-  return (rows[0]?.currency ?? 'SAR').trim().toUpperCase();
-}
+/** The clinic currency — one reader for all finance code (audit S-01). */
+export { readClinicCurrency } from '../../tenant/tenant-locale.defaults';
 
 /** The doctor row of this tenant, or 404 (a foreign tenant's id is indistinguishable from a missing one). */
 export async function loadStaff(

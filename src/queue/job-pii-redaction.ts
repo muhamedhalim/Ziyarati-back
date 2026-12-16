@@ -4,10 +4,11 @@ import type { Job } from 'bullmq';
 import { JOB } from './queue.constants';
 
 /**
- * Redis payload minimisation for the three job types that carry content
- * (residency plan P6): `email.send` (recipient + template variables),
- * `whatsapp.send` / `whatsapp.retry` (recipient + template variables) and
- * `ai.execute` (raw message text).
+ * Redis payload minimisation for the job types that carry content
+ * (residency plan P6): `email.send` (recipient + template variables) and
+ * `whatsapp.send` / `whatsapp.retry` (recipient + template variables).
+ * (`ai.execute`, which carried raw message text, was removed with owner
+ * decision D2 — it had no producer.)
  *
  * The payload is needed for exactly one reason: to run the job, and to retry it
  * if it fails. Once a job has COMPLETED nothing reads it again, yet BullMQ keeps
@@ -82,14 +83,6 @@ export function minimizeJobData(
         [MINIMIZED_FLAG]: true,
       };
     }
-
-    case JOB.AI_EXECUTE:
-      // Dropped: `content` (the raw patient/user message).
-      return {
-        ...pick(d, BASE_KEYS),
-        ...pick(d, ['aiConversationId', 'idempotencyKey']),
-        [MINIMIZED_FLAG]: true,
-      };
 
     default:
       return null;

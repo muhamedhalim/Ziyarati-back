@@ -141,7 +141,13 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
     expect(a.hours).toEqual([
       { dayOfWeek: 0, open: '09:00', close: '13:00', closed: false },
       { dayOfWeek: 0, open: '16:00', close: '21:00', closed: false },
-      { dayOfWeek: 5, open: null, close: null, closed: true },
+      // D1: a weekday the configured branch does not list is closed.
+      ...[1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+        dayOfWeek,
+        open: null,
+        close: null,
+        closed: true,
+      })),
     ]);
     expect(b.location).toBeNull();
     expect(b.hours).toEqual([]);

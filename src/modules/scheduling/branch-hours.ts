@@ -79,6 +79,34 @@ export function branchOpenWindowsForWeekday(
 }
 
 /**
+ * The status of one weekday, as every reader must report it (owner decision
+ * D1, 2026-12-16): the same answer booking acts on.
+ *
+ *  - `NOT_CONFIGURED` — the branch has no hours at all; nothing can be said.
+ *  - `CLOSED` — hours exist and this weekday has no open window (unlisted, or
+ *    an explicit `is_closed` row).
+ *  - `OPEN` — with the windows booking uses, overnight tails included.
+ *
+ * Before D1 the assistant's `branchInfo` reported an unlisted weekday as "not
+ * published" while booking offered no slot on it.
+ */
+export type BranchDayStatus =
+  | { status: 'NOT_CONFIGURED'; windows: [] }
+  | { status: 'CLOSED'; windows: [] }
+  | { status: 'OPEN'; windows: MinuteWindow[] };
+
+export function branchDayStatus(
+  rows: readonly BranchHoursRow[],
+  weekday: number,
+): BranchDayStatus {
+  const windows = branchOpenWindowsForWeekday(rows, weekday);
+  if (windows === null) return { status: 'NOT_CONFIGURED', windows: [] };
+  return windows.length
+    ? { status: 'OPEN', windows }
+    : { status: 'CLOSED', windows: [] };
+}
+
+/**
  * A staff member's shift on one weekday, clipped to the branch's open windows
  * for that weekday — THE "schedule ∩ branch hours" rule.
  *

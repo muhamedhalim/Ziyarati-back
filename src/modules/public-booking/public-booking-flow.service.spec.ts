@@ -194,6 +194,36 @@ describe('PublicBookingFlowService.selectService', () => {
     ).rejects.toMatchObject({ code: 'UNPROCESSABLE_ENTITY' });
   });
 
+  // D8: the website refuses what WhatsApp's catalogue would never offer, with
+  // the D4 reason, instead of failing later at the doctor or booking step.
+  it('refuses an offered service that cannot be booked, naming the reason', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue({
+      tenantId: TENANT,
+      branchId: 'branch-1',
+    });
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', bookable: true, unbookableReason: null },
+      { id: 'svc-2', bookable: false, unbookableReason: 'VARIABLE_PRICE' },
+    ]);
+
+    await expect(
+      service.selectService(TENANT, CONV, PRINCIPAL, ['svc-1', 'svc-2']),
+    ).rejects.toMatchObject({
+      code: 'UNPROCESSABLE_ENTITY',
+      publicContext: {
+        unbookable: [{ serviceId: 'svc-2', reason: 'VARIABLE_PRICE' }],
+      },
+    });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+    // Looked up by exact id, so the list cap can never hide a valid choice.
+    expect(discovery.listBranchServices).toHaveBeenCalledWith(
+      TENANT,
+      'branch-1',
+      { serviceIds: ['svc-1', 'svc-2'] },
+    );
+  });
+
   it('accepts every id that is offered and resets doctor/slot', async () => {
     const { service, bookingContext, discovery } = build();
     bookingContext.requireContext.mockResolvedValue({

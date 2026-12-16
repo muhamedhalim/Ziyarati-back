@@ -1,5 +1,3 @@
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 
 import {
   isMinimized,
@@ -75,21 +73,6 @@ describe('minimizeJobData', () => {
       });
     },
   );
-
-  it('drops the raw message text from a completed ai.execute job', () => {
-    const out = minimizeJobData(JOB.AI_EXECUTE, {
-      tenantId: 't1',
-      aiConversationId: 'conv-1',
-      content: 'I have had chest pain since Tuesday',
-      idempotencyKey: 'k1',
-    })!;
-    expect(JSON.stringify(out)).not.toContain('chest pain');
-    expect(out).toMatchObject({
-      aiConversationId: 'conv-1',
-      idempotencyKey: 'k1',
-      [MINIMIZED_FLAG]: true,
-    });
-  });
 
   it('leaves job types that carry no content alone', () => {
     expect(
@@ -182,32 +165,5 @@ describe('minimizeCompletedJob', () => {
     await expect(
       minimizeCompletedJob(undefined, logger),
     ).resolves.toBeUndefined();
-  });
-});
-
-/**
- * `ai.execute` carries the raw patient/user message (`content`). It has no live
- * caller today, which is the only reason that is acceptable. If a producer is
- * added it must persist the message and pass the row id instead (see the note
- * on `AiExecuteJob`), and this guard must be revisited deliberately — not
- * satisfied by adding a caller to the allow-list.
- */
-describe('ai.execute has no producer', () => {
-  const srcRoot = path.resolve(__dirname, '..');
-
-  function sourceFiles(dir: string): string[] {
-    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) return sourceFiles(full);
-      return full.endsWith('.ts') && !full.endsWith('.spec.ts') ? [full] : [];
-    });
-  }
-
-  it('is enqueued by nothing outside the queue service itself', () => {
-    const callers = sourceFiles(srcRoot)
-      .filter((f) => !f.endsWith(path.join('queue', 'queue.service.ts')))
-      .filter((f) => fs.readFileSync(f, 'utf8').includes('enqueueAiExecute('))
-      .map((f) => path.relative(srcRoot, f));
-    expect(callers).toEqual([]);
   });
 });

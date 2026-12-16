@@ -1,3 +1,4 @@
+import { clinicTimezoneOrDefault } from '../tenant/tenant-locale.defaults';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -1080,7 +1081,7 @@ export class NotificationDispatchService {
         where: { id: tenantId },
         select: { id: true, default_timezone: true },
       });
-      return resolveZone(tenant?.default_timezone?.trim());
+      return clinicTimezoneOrDefault(tenant?.default_timezone);
     } catch {
       return resolveZone();
     }

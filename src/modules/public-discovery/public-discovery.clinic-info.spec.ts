@@ -1,4 +1,8 @@
 import { PublicDiscoveryService } from './public-discovery.service';
+import {
+  branchOpenWindowsForWeekday,
+  minutesToHhmm,
+} from '../scheduling/branch-hours';
 import { ErrorCode } from '../../common/errors';
 
 /**
@@ -114,12 +118,42 @@ describe('PublicDiscoveryService.branchInfo', () => {
       day: 'Friday',
       status: 'CLOSED',
     });
-    // ...while a day with no row at all was simply never published. Collapsing
-    // the two would have the assistant announce a closure nobody declared.
+    // D1: once the branch lists any hours, an unlisted weekday is CLOSED —
+    // the same answer booking gives (it offers no slot that day).
     expect(info.workingHours[6]).toMatchObject({
       day: 'Saturday',
-      status: 'NOT_PUBLISHED',
+      status: 'CLOSED',
+      hours: [],
     });
+  });
+
+  it('agrees with the booking rule on every weekday, overnight tails included (D1 parity)', async () => {
+    const hours = [
+      // Sunday 09:00–13:00 and 16:00–21:00; Thursday overnight 22:00–02:00;
+      // Friday explicitly closed; the rest unlisted.
+      { day_of_week: 0, start_time: '09:00:00', end_time: '13:00:00', is_closed: false },
+      { day_of_week: 0, start_time: '16:00:00', end_time: '21:00:00', is_closed: false },
+      { day_of_week: 4, start_time: '22:00:00', end_time: '02:00:00', is_closed: false },
+      { day_of_week: 5, start_time: '00:00:00', end_time: '00:00:00', is_closed: true },
+    ];
+    const { service } = build({ branch: [BRANCH_ROW], hours });
+
+    const info = await service.branchInfo(BRANCH);
+
+    for (let day = 0; day < 7; day++) {
+      const booking = branchOpenWindowsForWeekday(hours, day);
+      const reported = info.workingHours[day];
+      expect(reported.status).toBe(booking!.length ? 'OPEN' : 'CLOSED');
+      expect(reported.hours).toEqual(
+        booking!.map((w) => ({
+          start: minutesToHhmm(w.start),
+          end: minutesToHhmm(w.end),
+        })),
+      );
+    }
+    // Friday is explicitly closed, so Thursday's overnight tail does not open it.
+    expect(info.workingHours[5].status).toBe('CLOSED');
+    expect(info.workingHours[4].hours).toEqual([{ start: '22:00', end: '24:00' }]);
   });
 
   it('reports "not configured" rather than inventing hours', async () => {

@@ -1,3 +1,4 @@
+import { clinicCurrencyOrDefault } from '../../tenant/tenant-locale.defaults';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -396,7 +397,7 @@ export class PatientJourneyService {
     const settingsRow = await this.tenantSettings.findOne({
       where: { tenant: { id: tenantId } },
     });
-    const currency = settingsRow?.currency ?? 'SAR';
+    const currency = clinicCurrencyOrDefault(settingsRow?.currency);
     const remindersEnabled = settingsRow?.reminders_enabled ?? false;
     const reminderLeadMinutes = settingsRow?.reminder_lead_minutes ?? [];
 

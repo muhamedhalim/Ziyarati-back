@@ -397,7 +397,7 @@ describe('WorkerAuthorizationService', () => {
       tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
       access.resolve.mockRejectedValueOnce(new Error('db down'));
       await expect(
-        service.assertAuthorized(JOB.AI_EXECUTE, { tenantId: 't1' }),
+        service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
       ).rejects.toBeInstanceOf(UnrecoverableError);
     });
 
@@ -418,7 +418,6 @@ describe('WorkerAuthorizationService', () => {
       it.each([
         [JOB.WHATSAPP_SEND, FeatureKey.WHATSAPP],
         [JOB.CAMPAIGNS_PROCESS_RECIPIENT, FeatureKey.CAMPAIGNS],
-        [JOB.AI_EXECUTE, FeatureKey.AI_ASSISTANT],
         [JOB.NOTIFICATIONS_DISPATCH, FeatureKey.NOTIFICATIONS],
         [JOB.REMINDERS_SCHEDULE, FeatureKey.NOTIFICATIONS],
         [JOB.WORKFLOW_RUN, FeatureKey.AUTOMATIONS],
@@ -518,7 +517,7 @@ describe('WorkerAuthorizationService', () => {
       access.shouldBlock.mockReturnValue(false);
 
       await expect(
-        service.assertAuthorized(JOB.AI_EXECUTE, { tenantId: 't1' }),
+        service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
       ).rejects.toBeInstanceOf(UnrecoverableError);
       expect(access.shouldBlock).not.toHaveBeenCalled();
     });

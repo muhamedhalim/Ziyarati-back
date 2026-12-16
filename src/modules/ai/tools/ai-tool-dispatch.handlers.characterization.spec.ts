@@ -405,6 +405,21 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', { selectedServiceIds: [UUID] });
     });
 
+    // D8: same bookability rule as the WhatsApp catalogue; D4 reason passed on.
+    it('select_service refuses a listed service that cannot be booked, with its reason', async () => {
+      const { call, discovery, bookingContext } = build();
+      bookingContext.requireContext.mockResolvedValue({ tenantId: 'clinic', branchId: 'b1' });
+      discovery.listBranchServices.mockResolvedValue([
+        { id: UUID, name: 'Implant', bookable: false, unbookableReason: 'NO_PROVIDER' },
+      ]);
+      expect(await call('select_service', { serviceIds: [UUID] }, GUEST)).toMatchObject({
+        success: false,
+        unbookable: [{ serviceId: UUID, name: 'Implant', unbookableReason: 'NO_PROVIDER' }],
+      });
+      expect(discovery.listBranchServices).toHaveBeenLastCalledWith('clinic', 'b1', { serviceIds: [UUID] });
+      expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+    });
+
     it('select_doctor accepts only a doctor of the branch and clears the chosen time', async () => {
       const { call, discovery, bookingContext } = build();
       bookingContext.requireContext.mockResolvedValue({ tenantId: 'clinic', branchId: 'b1' });

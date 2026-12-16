@@ -150,7 +150,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
     name: AI_TOOL.GET_BRANCH_INFO,
     description:
       'WHERE a branch is and WHEN it is open — its address, city, phone, timezone, and its published weekly working hours. This is the ONLY tool that answers "what are your working hours?", "when do you open?", "where are you?", "what is your address/phone?". NEVER answer any of those by checking a doctor\'s availability, and never invent hours or a location. ' +
-      'Each day comes back as OPEN (with hours), CLOSED (the clinic marked it closed) or NOT_PUBLISHED (the clinic never entered hours for that day) — report those three differently: NOT_PUBLISHED means "the clinic has not published hours for that day", NOT "we are closed". ' +
+      'Each day comes back as OPEN (with hours) or CLOSED (the branch is not open that day, so nothing can be booked). Only when workingHoursConfigured is false does every day come back NOT_PUBLISHED: the clinic has entered no hours at all, so say it has not published them, NOT "we are closed". ' +
       'A null address or phone means the clinic has not published it: say so and offer what you do have, never guess. ' +
       "Also returns the clinic's live cancellation/self-service/payment settings (`policies`), holiday closures in the next 30 days (`upcomingClosures`), its specialties, and the insurers it has listed (`acceptedInsurance`). " +
       'These settings win over any wording in <knowledge>. When `insuranceListConfigured` is false the insurers are NOT LISTED — never say insurance is not accepted; use <knowledge> notes if any. When `insuranceListPartial` is true, an insurer missing from the list may still be accepted.',

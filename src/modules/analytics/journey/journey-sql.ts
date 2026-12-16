@@ -1,3 +1,4 @@
+import { PLATFORM_TIME_ZONE } from '../../scheduling/timezone.util';
 import {
   JOURNEY_KNOWN_TIMEZONES,
   JOURNEY_LIMITS,
@@ -127,7 +128,7 @@ function buildFactsCtes(opts: JourneyQueryOptions): FactsCtes {
         CASE
           WHEN a.booked_timezone = ANY(${zonesParam}::text[]) THEN a.booked_timezone
           WHEN b.timezone = ANY(${zonesParam}::text[]) THEN b.timezone
-          ELSE 'Asia/Riyadh'
+          ELSE '${PLATFORM_TIME_ZONE}'
         END AS tz,
         (
           COALESCE(a.booked_timezone = ANY(${zonesParam}::text[]), false) = false

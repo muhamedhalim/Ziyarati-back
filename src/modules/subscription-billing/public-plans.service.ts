@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -7,7 +8,6 @@ import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { BillingCycle, CustomCycleUnit } from '../../entities/enums';
 import { SystemSettingService } from '../platform/system-setting.service';
-import { SettingKey } from '../platform/settings.registry';
 import { PLAN_LIMIT_FIELDS } from './plan-admin.service';
 import { PlanLimitStatusService } from './plan-limit-status.service';
 import { planAllowanceFeaturesOf } from './feature-registry';
@@ -84,7 +84,7 @@ export class PublicPlansService {
   async getCatalog(): Promise<PublicPlanCatalog> {
     const [plans, currency] = await Promise.all([
       this.subscriptions.listPlans(),
-      this.settings.getTyped<string>(SettingKey.DEFAULT_CURRENCY),
+      platformBillingCurrency(this.settings),
     ]);
     if (plans.length === 0) return { currency, plans: [] };
 

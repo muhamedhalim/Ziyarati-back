@@ -1,4 +1,6 @@
+import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
 import { Injectable } from '@nestjs/common';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { SALES_METRIC } from '../../entities/Sales/SalesTarget';
@@ -149,9 +151,7 @@ export class SalesProgressService {
   }
 
   async defaultCurrency(): Promise<string> {
-    return String(
-      await this.settings.getTyped<string>(SettingKey.DEFAULT_CURRENCY),
-    ).toUpperCase();
+    return platformBillingCurrency(this.settings);
   }
 
   // ─────────────────────────────── targets ─────────────────────────────── //
@@ -217,7 +217,7 @@ export class SalesProgressService {
         ? runner
             .query(
               `SELECT a.sales_user_id AS uid,
-                      to_char(a.assigned_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM') AS period,
+                      to_char(a.assigned_at AT TIME ZONE '${PLATFORM_TIME_ZONE}', 'YYYY-MM') AS period,
                       COUNT(*)::int AS n
                  FROM sales_clinic_assignments a
                 INNER JOIN tenants t ON t.id = a.tenant_id
@@ -238,7 +238,7 @@ export class SalesProgressService {
         ? runner
             .query(
               `SELECT a.sales_user_id AS uid,
-                      to_char(i.paid_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM') AS period,
+                      to_char(i.paid_at AT TIME ZONE '${PLATFORM_TIME_ZONE}', 'YYYY-MM') AS period,
                       i.currency AS currency,
                       SUM(i.amount) AS amount
                  FROM sales_clinic_assignments a
@@ -264,7 +264,7 @@ export class SalesProgressService {
         ? runner
             .query(
               `SELECT a.sales_user_id AS uid,
-                      to_char(fp.first_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM') AS period,
+                      to_char(fp.first_at AT TIME ZONE '${PLATFORM_TIME_ZONE}', 'YYYY-MM') AS period,
                       COUNT(DISTINCT a.tenant_id)::int AS n
                  FROM sales_clinic_assignments a
                 INNER JOIN LATERAL (

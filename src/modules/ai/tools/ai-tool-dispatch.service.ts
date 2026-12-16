@@ -708,7 +708,7 @@ export class AiToolDispatchService {
           toolResult: {
             success: true,
             guidance: info.workingHoursConfigured
-              ? `Report only the days listed. ${published.length} day(s) are OPEN; a day marked CLOSED is a closure the clinic set, and NOT_PUBLISHED means the clinic never entered hours for it — say that, never "we are closed" and never a guessed time. A date in upcomingClosures is closed whatever the weekly hours say.`
+              ? `Report only the days listed. ${published.length} day(s) are OPEN; a day marked CLOSED is closed (no booking is possible that day) — say so plainly, never a guessed time. A date in upcomingClosures is closed whatever the weekly hours say.`
               : 'This clinic has NOT published any working hours. Say exactly that and offer to connect the visitor with the clinic team. Never invent hours.',
             ...info,
           },

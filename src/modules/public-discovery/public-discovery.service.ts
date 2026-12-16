@@ -1,8 +1,18 @@
 import { effectivePriceSql } from '../services/service-pricing';
 import { categorySelectedSql } from '../services/offerable-service.filter';
+import {
+  branchOffersServiceSql,
+  branchPriceJoinSql,
+  LIVE_CATEGORY_SQL,
+  providerBranchOffersServiceSql,
+  serviceCategoryJoinsSql,
+  UnbookableReason,
+  unbookableReasonSql,
+} from '../services/branch-catalog';
 import { holidayAppliesOn } from '../scheduling/holiday.service';
 import {
   BranchHoursRow,
+  branchDayStatus,
   branchOpenWindowsForWeekday,
   clipShiftToBranchHours,
   hhmmToMinutes,
@@ -17,8 +27,7 @@ import { AvailabilityService } from '../scheduling/availability.service';
 import { DEFAULT_CHANGE_WINDOW_HOURS } from '../patient-actions/patient-change-window.service';
 import {
   CLINIC_HAS_PLATFORM_ACCESS,
-  VISIBLE_WHILE_LOCKED,
-  clinicIsMarketplaceApproved,
+  eligibleClinicSql,
   onlineBookingUnavailable,
 } from './public-eligibility';
 import { PublicDiscoveryAccessService } from './public-discovery-access.service';
@@ -103,51 +112,17 @@ const isUuid = (value: string): boolean => UUID_RE.test(value.trim());
  * `MARKETPLACE_LISTING_APPROVAL_ENFORCED` is off. A function, not a constant, so the flag is read
  * per query.
  */
-export const eligibleClinic = (): string => `t.approval_status = 'APPROVED'
-   AND t.is_active = true
-   AND t.deleted_at IS NULL
-   AND COALESCE(ts.public_booking_enabled, false) = true
-   AND ${VISIBLE_WHILE_LOCKED}
-   AND ${clinicIsMarketplaceApproved()}`;
+export const eligibleClinic = (): string =>
+  eligibleClinicSql({ lock: 'visible' });
 
 /**
- * "Explicit configuration wins" — the branch-scoped service rule (D1).
- *
- * `service_prices (serviceId, branchId, price, is_active)` already existed with
- * `UNIQUE(serviceId, branchId)`; nothing read it. Now:
- *
- *  - a service with AT LEAST ONE active `service_prices` row is offered ONLY at
- *    the branches that have one, at that row's price; and
- *  - a service with NO rows at all is unconfigured legacy data — offered
- *    everywhere at `services.base_price`.
- *
- * So a clinic that never touches branch pricing keeps working exactly as before,
- * while a clinic that does configure it gets real per-branch restriction and
- * per-branch pricing. Requires `sp` to be the LEFT JOIN for THIS branch.
+ * The branch catalogue rule lives in `services/branch-catalog.ts` (one owner
+ * for the readers here, the booking write and listing readiness — audit S-04).
+ * `BRANCH_OFFERS_SERVICE` requires `sp` to be the price row of THIS branch;
+ * `PROVIDER_BRANCH_OFFERS_SERVICE` needs `s` (services) and `sp` (staff_profiles).
  */
-const BRANCH_OFFERS_SERVICE = `(
-     sp.id IS NOT NULL
-     OR NOT EXISTS (
-       SELECT 1 FROM service_prices sp2
-        WHERE sp2."serviceId" = s.id AND sp2.is_active = true
-     )
-   )`;
-
-/**
- * The service is offered where the provider works: not restricted by branch, or priced at one of
- * their scheduled branches. Shared by the doctor profile and the service page, so each lists the
- * other. Needs the `s` (services) and `sp` (staff_profiles) aliases.
- */
-const PROVIDER_BRANCH_OFFERS_SERVICE = `(
-  NOT EXISTS (
-    SELECT 1 FROM service_prices pr
-     WHERE pr."serviceId" = s.id AND pr.is_active = true)
-  OR EXISTS (
-    SELECT 1 FROM service_prices pr
-      JOIN staff_schedules ssc ON ssc."branchId" = pr."branchId"
-       AND ssc."staffId" = sp.id AND ssc.is_active = true
-     WHERE pr."serviceId" = s.id AND pr.is_active = true)
-)`;
+const BRANCH_OFFERS_SERVICE = branchOffersServiceSql();
+const PROVIDER_BRANCH_OFFERS_SERVICE = providerBranchOffersServiceSql('s', 'sp');
 
 /**
  * A service belongs to a public category when it is attached to that MAIN
@@ -170,8 +145,7 @@ const CATEGORY_OR_ACTIVE_SUBS = `(
  * Services → Categories (or whose main category it has not) takes its services
  * out. Same rule as `ServiceService.available()`. Needs the `s` (services) alias.
  */
-const SERVICE_CATEGORY_JOINS = `LEFT JOIN service_categories c ON c.id = s."categoryId"
-         LEFT JOIN service_categories p ON p.id = c."parentId"`;
+const SERVICE_CATEGORY_JOINS = serviceCategoryJoinsSql();
 
 /** Every service the clinic `$1` offers, clinic-wide. */
 const TENANT_SERVICES_FROM = `FROM services s
@@ -257,7 +231,12 @@ const CLINIC_CURRENCY_SQL = `COALESCE(NULLIF(btrim(ts.currency), ''), t.default_
 const MARKETPLACE_PROFILE_JOIN = `LEFT JOIN clinic_marketplace_listings mpl ON mpl.tenant_id = t.id`;
 const MARKETPLACE_PROFILE_COLUMNS = `mpl.status AS listing_status, mpl.description_ar, mpl.description_en, mpl.cover_storage_key`;
 
-/** One `working_hours` row of a branch as the marketplace shows it (0 = Sunday … 6 = Saturday). */
+/**
+ * One `working_hours` row of a branch as the marketplace shows it (0 = Sunday …
+ * 6 = Saturday). D1: once a branch lists any hours, each weekday it does not
+ * list is added as `closed` — booking treats it as closed, so the page must
+ * not leave it looking unknown. A branch with no rows still has no entries.
+ */
 interface BranchHours {
   dayOfWeek: number;
   open: string | null;
@@ -852,6 +831,14 @@ export class PublicDiscoveryService {
       });
       hoursByBranch.set(h.branch_id as string, list);
     }
+    for (const list of hoursByBranch.values()) {
+      const listed = new Set(list.map((h) => h.dayOfWeek));
+      for (let day = 0; day < 7; day++) {
+        if (!listed.has(day))
+          list.push({ dayOfWeek: day, open: null, close: null, closed: true });
+      }
+      list.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+    }
     const profileApproved = tenant.listing_status === 'APPROVED';
     const pricesByService = new Map<
       string,
@@ -967,8 +954,20 @@ export class PublicDiscoveryService {
   async listBranchServices(
     tenantId: string,
     branchId: string,
-    opts: { staffId?: string } = {},
-  ) {
+    opts: { staffId?: string; serviceIds?: string[] } = {},
+  ): Promise<
+    {
+      id: string;
+      name: string;
+      description: string | null;
+      durationMinutes: number;
+      price: number | null;
+      pricingType: string;
+      /** D4: false when it cannot be booked here now; `unbookableReason` says why. */
+      bookable: boolean;
+      unbookableReason: UnbookableReason | null;
+    }[]
+  > {
     const params: unknown[] = [tenantId, branchId];
     let doctorScope = '';
     if (opts.staffId) {
@@ -986,20 +985,28 @@ export class PublicDiscoveryService {
                AND ${eligibleProviderSql('ds_sp')}
                AND ${configuredServicesSql('ds_sp', 'ARRAY[s.id]')})`;
     }
+    // An exact lookup (validating a selection) is never cut by the list cap.
+    let idScope = '';
+    if (opts.serviceIds) {
+      params.push(opts.serviceIds);
+      idScope = `
+          AND s.id = ANY($${params.length}::uuid[])`;
+    }
     const rows = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
               COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
-              s.pricing_type
+              s.pricing_type,
+              ${unbookableReasonSql('$1', '$2::uuid')} AS unbookable_reason
          FROM services s
-         LEFT JOIN service_prices sp
-                ON sp."serviceId" = s.id AND sp."branchId" = $2 AND sp.is_active = true
+         ${branchPriceJoinSql('$2')}
          ${SERVICE_CATEGORY_JOINS}
         WHERE s."tenantId" = $1
           AND s.is_active = true
           AND s.deleted_at IS NULL
           AND ${categorySelectedSql()}
-          AND ${BRANCH_OFFERS_SERVICE}${doctorScope}
-        ORDER BY s.name LIMIT 50`,
+          AND ${LIVE_CATEGORY_SQL}
+          AND ${BRANCH_OFFERS_SERVICE}${doctorScope}${idScope}
+        ORDER BY s.name LIMIT ${opts.serviceIds ? 200 : 50}`,
       params,
     );
     return rows.map((r: Record<string, unknown>) => ({
@@ -1009,6 +1016,8 @@ export class PublicDiscoveryService {
       durationMinutes: n(r.duration_minutes),
       price: r.price == null ? null : n(r.price),
       pricingType: r.pricing_type as string,
+      bookable: r.unbookable_reason == null,
+      unbookableReason: (r.unbookable_reason as UnbookableReason) ?? null,
     }));
   }
 
@@ -1050,6 +1059,9 @@ export class PublicDiscoveryService {
       subcategoryName: string | null;
     }[]
   > {
+    // D8: the SAME filters and bookability test `listBranchServices` flags
+    // with (D4); this catalogue keeps only the bookable rows, because the
+    // WhatsApp steps offer nothing a patient could not book.
     const rows: Record<string, unknown>[] = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
               COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
@@ -1058,27 +1070,15 @@ export class PublicDiscoveryService {
               COALESCE(p.sort_order, c.sort_order) AS main_category_sort,
               CASE WHEN p.id IS NOT NULL THEN c.name END AS subcategory_name
          FROM services s
-         LEFT JOIN service_prices sp
-                ON sp."serviceId" = s.id AND sp."branchId" = $2 AND sp.is_active = true
+         ${branchPriceJoinSql('$2')}
          ${SERVICE_CATEGORY_JOINS}
         WHERE s."tenantId" = $1
           AND s.is_active = true
           AND s.deleted_at IS NULL
-          AND s.pricing_type <> 'VARIABLE'
-          AND s.duration_minutes > 0
           AND ${categorySelectedSql()}
-          AND (c.id IS NULL OR c.deleted_at IS NULL)
-          AND (p.id IS NULL OR p.deleted_at IS NULL)
+          AND ${LIVE_CATEGORY_SQL}
           AND ${BRANCH_OFFERS_SERVICE}
-          AND EXISTS (
-            SELECT 1 FROM staff_profiles cat_sp
-              JOIN staff_schedules cat_ss
-                ON cat_ss."staffId" = cat_sp.id AND cat_ss."branchId" = $2 AND cat_ss.is_active = true
-             WHERE cat_sp."tenantId" = $1
-               AND cat_sp.deleted_at IS NULL
-               AND cat_sp.is_available_for_booking = true
-               AND ${eligibleProviderSql('cat_sp')}
-               AND ${configuredServicesSql('cat_sp', 'ARRAY[s.id]')})
+          AND (${unbookableReasonSql('$1', '$2')}) IS NULL
         ORDER BY main_category_sort NULLS LAST, main_category_name NULLS LAST, s.name
         LIMIT 200`,
       [tenantId, branchId],
@@ -1132,8 +1132,7 @@ export class PublicDiscoveryService {
       await this.dataSource.query(
         `SELECT s.id, s.duration_minutes
            FROM services s
-           LEFT JOIN service_prices sp
-                  ON sp."serviceId" = s.id AND sp."branchId" = $2 AND sp.is_active = true
+           ${branchPriceJoinSql('$2')}
           WHERE s."tenantId" = $1
             AND s.id = ANY($3::uuid[])
             AND s.is_active = true
@@ -1506,11 +1505,14 @@ export class PublicDiscoveryService {
       this.acceptedInsurers(row.tenant_id as string, branchId),
     ]);
 
-    const byDay = new Map<number, Record<string, unknown>[]>();
-    for (const h of hours as Record<string, unknown>[]) {
-      const d = n(h.day_of_week);
-      byDay.set(d, [...(byDay.get(d) ?? []), h]);
-    }
+    const hourRows: BranchHoursRow[] = (
+      hours as Record<string, unknown>[]
+    ).map((h) => ({
+      day_of_week: n(h.day_of_week),
+      start_time: h.start_time as string,
+      end_time: h.end_time as string,
+      is_closed: h.is_closed === true,
+    }));
 
     return {
       branch: {
@@ -1528,28 +1530,23 @@ export class PublicDiscoveryService {
         phone: (row.contact_phone as string) ?? null,
       },
       policies: bookingPolicies(row),
+      // D1: the booking rule (`branchDayStatus`), not a re-derivation. Once a
+      // branch lists any hours, an unlisted weekday is CLOSED; NOT_PUBLISHED
+      // is left only for a branch with no hours at all (same contract value).
       workingHours: WEEKDAYS.map((day, dayOfWeek) => {
-        const rowsForDay = byDay.get(dayOfWeek);
-        if (!rowsForDay?.length) {
-          return {
-            dayOfWeek,
-            day,
-            status: 'NOT_PUBLISHED' as const,
-            hours: [],
-          };
-        }
-        const open = rowsForDay.filter((r) => r.is_closed !== true);
-        return open.length
-          ? {
-              dayOfWeek,
-              day,
-              status: 'OPEN' as const,
-              hours: open.map((r) => ({
-                start: hhmm(r.start_time as string),
-                end: hhmm(r.end_time as string),
-              })),
-            }
-          : { dayOfWeek, day, status: 'CLOSED' as const, hours: [] };
+        const d = branchDayStatus(hourRows, dayOfWeek);
+        return {
+          dayOfWeek,
+          day,
+          status:
+            d.status === 'NOT_CONFIGURED'
+              ? ('NOT_PUBLISHED' as const)
+              : d.status,
+          hours: d.windows.map((w) => ({
+            start: minutesToHhmm(w.start),
+            end: minutesToHhmm(w.end),
+          })),
+        };
       }),
       workingHoursConfigured: hours.length > 0,
       // Lists come LAST: the tool result is truncated from the end.
@@ -1828,7 +1825,7 @@ export class PublicDiscoveryService {
                    AND EXISTS (
                      SELECT 1
                        FROM branches b
-                       LEFT JOIN service_prices sp ON sp."serviceId" = s.id AND sp."branchId" = b.id AND sp.is_active = true
+                       ${branchPriceJoinSql('b.id')}
                       WHERE b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
                         AND ${BRANCH_OFFERS_SERVICE}
                    )
@@ -1909,7 +1906,7 @@ export class PublicDiscoveryService {
               AND EXISTS (
                 SELECT 1
                   FROM branches b
-                  LEFT JOIN service_prices sp ON sp."serviceId" = s.id AND sp."branchId" = b.id AND sp.is_active = true
+                  ${branchPriceJoinSql('b.id')}
                  WHERE b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
                    AND ${BRANCH_OFFERS_SERVICE}
               )
@@ -2424,7 +2421,7 @@ export class PublicDiscoveryService {
            JOIN tenants t ON t.id = s."tenantId"
            LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
            JOIN branches b ON b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
-           LEFT JOIN service_prices sp ON sp."serviceId" = s.id AND sp."branchId" = b.id AND sp.is_active = true
+           ${branchPriceJoinSql('b.id')}
           WHERE s.is_active = true
             AND s.deleted_at IS NULL
             AND ${eligibleClinic()}
@@ -2445,7 +2442,7 @@ export class PublicDiscoveryService {
            JOIN tenants t ON t.id = s."tenantId"
            LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
            JOIN branches b ON b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
-           LEFT JOIN service_prices sp ON sp."serviceId" = s.id AND sp."branchId" = b.id AND sp.is_active = true
+           ${branchPriceJoinSql('b.id')}
           WHERE s.is_active = true
             AND s.deleted_at IS NULL
             AND ${eligibleClinic()}

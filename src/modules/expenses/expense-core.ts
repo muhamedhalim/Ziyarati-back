@@ -569,16 +569,7 @@ export async function syncExpenseBalance(
   return { paidCents, paymentStatus };
 }
 
-/** The clinic currency setting (`tenant_settings.currency`), defaulting to SAR like the rest of the finance code. */
-export async function readClinicCurrency(
-  m: EntityManager,
-  tenantId: string,
-): Promise<string> {
-  const rows = (await m.query(
-    `SELECT "currency" FROM "tenant_settings" WHERE "tenant_id" = $1`,
-    [tenantId],
-  )) as Array<{ currency: string | null }>;
-  return (rows[0]?.currency ?? 'SAR').trim().toUpperCase();
-}
+/** The clinic currency — one reader for all finance code (audit S-01). */
+export { readClinicCurrency } from '../tenant/tenant-locale.defaults';
 
 export const newId = (): string => randomUUID();

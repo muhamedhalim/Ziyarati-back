@@ -22,8 +22,7 @@ import {
 } from '../scheduling/timezone.util';
 import {
   CLINIC_HAS_PLATFORM_ACCESS,
-  VISIBLE_WHILE_LOCKED,
-  clinicIsMarketplaceApproved,
+  eligibleClinicSql,
   onlineBookingUnavailable,
 } from '../public-discovery/public-eligibility';
 import {
@@ -208,12 +207,7 @@ export class PublicBookingContextService {
         WHERE b.id = $1
           AND b.is_active = true
           AND b.deleted_at IS NULL
-          AND t.approval_status = 'APPROVED'
-          AND t.is_active = true
-          AND t.deleted_at IS NULL
-          AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${VISIBLE_WHILE_LOCKED}
-          AND ${clinicIsMarketplaceApproved()}
+          AND ${eligibleClinicSql({ lock: 'visible' })}
         LIMIT 1`,
         [branchId],
       );
@@ -253,12 +247,7 @@ export class PublicBookingContextService {
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE t.id = $1
-          AND t.approval_status = 'APPROVED'
-          AND t.is_active = true
-          AND t.deleted_at IS NULL
-          AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${CLINIC_HAS_PLATFORM_ACCESS}
-          AND ${clinicIsMarketplaceApproved()}
+          AND ${eligibleClinicSql({ lock: 'bookable' })}
         LIMIT 1`,
       [clinicId],
     );
@@ -586,12 +575,7 @@ export class PublicBookingContextService {
         WHERE b.id = $1::uuid
           AND b.is_active = true
           AND b.deleted_at IS NULL
-          AND t.approval_status = 'APPROVED'
-          AND t.is_active = true
-          AND t.deleted_at IS NULL
-          AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${VISIBLE_WHILE_LOCKED}
-          AND ${clinicIsMarketplaceApproved()}
+          AND ${eligibleClinicSql({ lock: 'visible' })}
         LIMIT 1`,
       [branchId],
     );
@@ -625,12 +609,7 @@ export class PublicBookingContextService {
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE t.id = $1::uuid
-          AND t.approval_status = 'APPROVED'
-          AND t.is_active = true
-          AND t.deleted_at IS NULL
-          AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${VISIBLE_WHILE_LOCKED}
-          AND ${clinicIsMarketplaceApproved()}
+          AND ${eligibleClinicSql({ lock: 'visible' })}
         LIMIT 1`,
       [clinicId],
     );

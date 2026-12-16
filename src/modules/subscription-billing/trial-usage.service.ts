@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
-import { SettingKey } from '../platform/settings.registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import {
   SELLABLE_RESOURCE_REGISTRY,
@@ -70,9 +70,7 @@ export class TrialUsageService {
     now: Date = new Date(),
     db: Db = this.dataSource,
   ): Promise<ActivationQuote> {
-    const currency = await this.settings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.settings);
     const priceMinor = toMinor(plan.price);
     const base = {
       plan: { id: plan.id, name: plan.name, priceMinor },

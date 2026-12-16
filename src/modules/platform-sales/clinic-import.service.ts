@@ -171,7 +171,7 @@ export class ClinicImportService {
       ['clinic_email', 'No', 'Clinic contact email. Blank = the owner email.'],
       ['clinic_phone', 'No', 'Clinic contact phone. Blank = the owner phone.'],
       ['legal_name', 'No', 'Registered business name.'],
-      ['default_currency', 'No', 'Three-letter code, e.g. SAR. Blank = USD.'],
+      ['default_currency', 'No', 'Three-letter code, e.g. SAR. Blank = SAR.'],
       [
         'default_timezone',
         'No',

@@ -49,9 +49,6 @@ const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
   [JOB.CAMPAIGNS_PROCESS_RECIPIENT]: {
     strings: ['campaignId', 'runId', 'recipientId'],
   },
-  [JOB.AI_EXECUTE]: {
-    strings: ['aiConversationId', 'content', 'idempotencyKey'],
-  },
   [JOB.PAYMENTS_OUTCOME]: { strings: ['tenantId', 'paymentId', 'outcome'] },
   [JOB.NPHIES_TRANSMIT]: {
     strings: ['tenantId', 'messageId', 'correlationId'],

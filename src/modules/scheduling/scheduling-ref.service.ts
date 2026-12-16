@@ -1,10 +1,11 @@
+import { clinicTimezoneOrDefault } from '../tenant/tenant-locale.defaults';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
-import { isZonelessIso, parseInstantInZone, resolveZone } from './timezone.util';
+import { isZonelessIso, parseInstantInZone } from './timezone.util';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffSchedule } from '../../entities/Staff/StaffSchedule';
 import { AppError, ErrorCode } from '../../common/errors';
@@ -52,12 +53,12 @@ export class SchedulingRefService {
         where: { id: branchId, tenant: { id: tenantId } },
         select: { id: true, timezone: true },
       });
-      if (branch?.timezone) return resolveZone(branch.timezone);
+      if (branch?.timezone) return clinicTimezoneOrDefault(null, branch.timezone);
     }
     const tenant = await this.branches.manager
       .getRepository(Tenant)
       .findOne({ where: { id: tenantId }, select: { id: true, default_timezone: true } });
-    return resolveZone(tenant?.default_timezone);
+    return clinicTimezoneOrDefault(tenant?.default_timezone);
   }
 
   /**

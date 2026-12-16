@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -382,9 +383,7 @@ export class SubscriptionService {
     if (!this.trialUsage) {
       return {
         plan: { id: plan.id, name: plan.name, priceMinor: toMinor(plan.price) },
-        currency: await this.platformSettings.getTyped<string>(
-          SettingKey.DEFAULT_CURRENCY,
-        ),
+        currency: await platformBillingCurrency(this.platformSettings),
         trial: null,
         overageSkipped: 'NO_TRIAL',
         lines: [],
@@ -634,9 +633,7 @@ export class SubscriptionService {
     // Issue the first invoice for paid (non-trial) subscriptions.
     if (status !== SubscriptionStatus.TRIAL) {
       try {
-        const currency = await this.platformSettings.getTyped<string>(
-          SettingKey.DEFAULT_CURRENCY,
-        );
+        const currency = await platformBillingCurrency(this.platformSettings);
         // SUB-04 / D3: leaving the free trial costs the plan price plus what the
         // trial used above the plan's limits. Priced HERE, on the server, from the
         // clinic's own rows — never from a figure the client sends.
@@ -1058,9 +1055,7 @@ export class SubscriptionService {
     );
     // Proration is abstracted: issue an invoice for the new plan price.
     const now = new Date();
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.platformSettings);
     await this.billing.generateInvoice(
       tenantId,
       current.id,
@@ -1184,9 +1179,7 @@ export class SubscriptionService {
   ): Promise<UpgradeQuote> {
     const current = await this.getActiveSubscription(tenantId);
     const newPlan = await this.getActivePlan(planId);
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.platformSettings);
     const base = {
       plan: {
         id: newPlan.id,
@@ -1350,9 +1343,7 @@ export class SubscriptionService {
       }
     }
 
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.platformSettings);
     const invoice = await this.billing.generateInvoice(
       tenantId,
       current.id,
@@ -1421,9 +1412,7 @@ export class SubscriptionService {
     );
     if (!written) throw this.changedMeanwhile();
 
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.platformSettings);
     // A first invoice stays a first invoice: the trial's metered overage (D3) is
     // priced again against the NEW plan, or changing plan would drop it.
     const quote =
@@ -1657,9 +1646,7 @@ export class SubscriptionService {
 
     const plan = subscription.plan;
     const endsAt = computeNextPeriodEnd(now, plan);
-    const currency = await this.platformSettings.getTyped<string>(
-      SettingKey.DEFAULT_CURRENCY,
-    );
+    const currency = await platformBillingCurrency(this.platformSettings);
     await this.billing.generateInvoice(
       tenantId,
       subscription.id,

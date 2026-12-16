@@ -1,3 +1,4 @@
+import { clinicTimezoneOrDefault } from '../tenant/tenant-locale.defaults';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Like, Not, Repository } from 'typeorm';
@@ -11,7 +12,6 @@ import { NotificationRuleService } from './notification-rule.service';
 import { NotificationSchedulerService } from './notification-scheduler.service';
 import { RECIPIENT_TYPE, TERMINAL_STATUSES } from './notification.constants';
 import { planReminderSendTimes } from './reminder-send-time';
-import { resolveZone } from '../scheduling/timezone.util';
 
 /** The reminder `source_ref` convention now lives in `reminder-source-ref.ts`
  *  (dependency-free, so the dispatcher can read it without an import cycle);
@@ -74,7 +74,7 @@ export class ReminderSchedulerService {
       where: { id: tenantId },
       select: { id: true, default_timezone: true },
     });
-    return resolveZone(tenant?.default_timezone?.trim());
+    return clinicTimezoneOrDefault(tenant?.default_timezone);
   }
 
   /**

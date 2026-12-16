@@ -89,7 +89,8 @@
       "limit ? ` LIMIT ${Math.trunc(limit)}` : ''": 1
     },
     "modules/ai/ai-execution.service.ts": {
-      "clinicIsMarketplaceApproved()": 1
+      "clinicIsMarketplaceApproved()": 1,
+      "eligibleClinicSql({ lock: 'visible' })": 1
     },
     "modules/ai/ai-metrics.service.ts": {
       "where": 3
@@ -261,7 +262,8 @@
       "fn": 1
     },
     "modules/marketplace-listing/listing-readiness.service.ts": {
-      "eligibleProviderSql('sp')": 1
+      "eligibleProviderSql('sp')": 1,
+      "offeredAtBranchSql('ab.id')": 1
     },
     "modules/marketplace-listing/marketplace-listing.service.ts": {
       "from": 2,
@@ -525,7 +527,9 @@
       "clinicIsMarketplaceApproved()": 4,
       "eligibleProviderSql('sp')": 1,
       "professionalTitleLabelSql('sp')": 1,
-      "configuredServicesSql('sp', '$3::uuid[]')": 1
+      "configuredServicesSql('sp', '$3::uuid[]')": 1,
+      "eligibleClinicSql({ lock: 'visible' })": 3,
+      "eligibleClinicSql({ lock: 'bookable' })": 1
     },
     "modules/public-discovery/provider-projection.ts": {
       "pattern": 1,
@@ -553,7 +557,13 @@
       "configuredServicesSql('cat_sp', 'ARRAY[s.id]')": 1,
       "doctorScope": 1,
       "configuredServicesSql('ds_sp', 'ARRAY[s.id]')": 1,
-      "configuredServicesSql('sp', 'ARRAY[s.id]')": 2
+      "configuredServicesSql('sp', 'ARRAY[s.id]')": 2,
+      "unbookableReasonSql('$1', '$2::uuid')": 1,
+      "branchPriceJoinSql('$2')": 3,
+      "idScope": 1,
+      "opts.serviceIds ? 200 : 50": 1,
+      "unbookableReasonSql('$1', '$2')": 1,
+      "branchPriceJoinSql('b.id')": 4
     },
     "modules/public-discovery/public-eligibility.ts": {
       "alias": 1
@@ -565,8 +575,18 @@
       "eligibleClinic()": 2,
       "eligibleProviderSql('sp')": 2
     },
+    "modules/services/branch-catalog.ts": {
+      "sp": 5,
+      "s": 7,
+      "branch": 3,
+      "staff": 1,
+      "tenant": 1,
+      "eligibleProviderSql('cat_sp')": 1,
+      "configuredServicesSql('cat_sp', `ARRAY[${s}.id]`)": 1
+    },
     "modules/services/offerable-service.filter.ts": {
-      "s": 1
+      "s": 1,
+      "categorySelectedSql('c', 'p')": 1
     },
     "modules/services/service-category-directory.seeder.ts": {
       "options.tenantId ? 'AND id = $1' : ''": 1

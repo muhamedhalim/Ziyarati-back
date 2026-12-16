@@ -23,6 +23,7 @@ import {
   zonedYmd,
   safeZone,
   zonedDayBoundsUtc,
+  PLATFORM_TIME_ZONE,
 } from '../scheduling/timezone.util';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
@@ -1170,7 +1171,7 @@ export class PatientQueueService {
         `state IN (:...unresolved) AND business_date < (
           SELECT (now() AT TIME ZONE COALESCE(
             (SELECT z.name FROM pg_timezone_names z WHERE z.name = b.timezone LIMIT 1),
-            'Asia/Riyadh'
+            '${PLATFORM_TIME_ZONE}'
           ))::date
           FROM branches b WHERE b.id = "queue_entries"."branchId"
         )`,

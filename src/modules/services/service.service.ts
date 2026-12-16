@@ -30,6 +30,11 @@ import { LookupServicesDto } from './dto/lookup-services.dto';
 import { AvailableServicesDto } from './dto/available-services.dto';
 import { ServiceCategoryService } from './service-category.service';
 import { categorySelectedSql } from './offerable-service.filter';
+import {
+  loadBranchPriceRows,
+  offeredAtBranchSql,
+  resolveBranchOffers,
+} from './branch-catalog';
 import { containsPattern } from '../../common/utils/like.util';
 import {
   PromotionView,
@@ -108,16 +113,20 @@ export interface ServicePricing {
   promotion: PromotionView | null;
 }
 
-/** Decorates a service row with `effective_price` + `promotion`, evaluated at `at`. */
+/**
+ * Decorates a service row with `effective_price` + `promotion`, evaluated at
+ * `at`. With a `branchPrice` (the branch's own price row) that price governs and
+ * no promotion applies — exactly what the booking write charges.
+ */
 export function withPricing<
   T extends Pick<
     Service,
     'base_price' | 'promo_price' | 'promo_starts_at' | 'promo_ends_at'
   >,
->(row: T, at: Date = new Date()): T & ServicePricing {
+>(row: T, at: Date = new Date(), branchPrice?: number): T & ServicePricing {
   return Object.assign(row, {
-    effective_price: resolveEffectivePrice(row, at).effectivePrice,
-    promotion: promotionView(row, at),
+    effective_price: resolveEffectivePrice(row, at, branchPrice).effectivePrice,
+    promotion: branchPrice == null ? promotionView(row, at) : null,
   });
 }
 
@@ -509,6 +518,11 @@ export class ServiceService {
     if (staffServiceIds) {
       qb.andWhere('s.id IN (:...staffServiceIds)', { staffServiceIds });
     }
+    // Branch-aware (audit S-04): only what the branch offers, at its price —
+    // the branch catalogue rule the booking write applies.
+    if (dto.branchId) {
+      qb.andWhere(offeredAtBranchSql(':branchId'), { branchId: dto.branchId });
+    }
 
     const rows = await qb
       .orderBy('s.name', 'ASC')
@@ -518,7 +532,17 @@ export class ServiceService {
       .limit(dto.limit)
       .getMany();
     const at = new Date();
-    return rows.map((r) => withPricing(r, at)) as BookableServiceItem[];
+    if (!dto.branchId || rows.length === 0)
+      return rows.map((r) => withPricing(r, at)) as BookableServiceItem[];
+    const ids = rows.map((r) => r.id);
+    const offers = resolveBranchOffers(
+      await loadBranchPriceRows(this.dataSource, tenantId, ids),
+      ids,
+      dto.branchId,
+    );
+    return rows.map((r) =>
+      withPricing(r, at, offers.get(r.id)?.branchPrice),
+    ) as BookableServiceItem[];
   }
 
   /** Aggregate counts for dashboards — total / active / inactive / categories. */
@@ -721,12 +745,9 @@ export class ServiceService {
     tenantId: string,
     serviceId: string,
   ): Promise<boolean> {
-    const rows: unknown[] = await this.dataSource.query(
-      `SELECT 1 FROM service_prices
-        WHERE "tenantId" = $1 AND "serviceId" = $2 AND is_active = true
-        LIMIT 1`,
-      [tenantId, serviceId],
-    );
+    const rows = await loadBranchPriceRows(this.dataSource, tenantId, [
+      serviceId,
+    ]);
     return rows.length > 0;
   }
 

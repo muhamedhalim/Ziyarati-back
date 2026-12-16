@@ -1,3 +1,4 @@
+import { readClinicCurrency } from '../tenant/tenant-locale.defaults';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -53,13 +54,8 @@ export class TreasuryQueryService {
   ) {}
 
   /** The clinic's currency setting (accounts are created in it). */
-  async clinicCurrency(tenantId: string): Promise<string> {
-    const [row]: Array<{ currency: string | null }> =
-      await this.dataSource.query(
-        `SELECT "currency" FROM "tenant_settings" WHERE "tenant_id" = $1`,
-        [tenantId],
-      );
-    return (row?.currency ?? 'SAR').trim().toUpperCase();
+  clinicCurrency(tenantId: string): Promise<string> {
+    return readClinicCurrency(this.dataSource, tenantId);
   }
 
   /**

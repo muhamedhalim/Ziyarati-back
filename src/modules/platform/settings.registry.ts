@@ -121,7 +121,8 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> 
     type: 'enum',
     category: 'billing',
     label: 'Default Currency',
-    description: 'Default currency for new invoices and payment links.',
+    description:
+      "The platform's own billing currency (subscriptions, add-ons, sales targets). Never a clinic's currency: each clinic charges patients in its own currency (clinic settings).",
     default: 'SAR',
     allowedValues: ['SAR', 'USD', 'AED', 'EGP'],
   },

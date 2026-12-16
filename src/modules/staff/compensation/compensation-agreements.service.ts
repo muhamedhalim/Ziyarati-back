@@ -1,3 +1,4 @@
+import { readClinicCurrency } from '../../tenant/tenant-locale.defaults';
 import { createHash } from 'crypto';
 
 import { Injectable } from '@nestjs/common';
@@ -488,14 +489,7 @@ export class CompensationAgreementsService {
     }
   }
 
-  private async clinicCurrency(
-    m: EntityManager,
-    tenantId: string,
-  ): Promise<string> {
-    const rows = (await m.query(
-      `SELECT "currency" FROM "tenant_settings" WHERE "tenant_id" = $1`,
-      [tenantId],
-    )) as Array<{ currency: string | null }>;
-    return (rows[0]?.currency ?? 'SAR').trim().toUpperCase();
+  private clinicCurrency(m: EntityManager, tenantId: string): Promise<string> {
+    return readClinicCurrency(m, tenantId);
   }
 }

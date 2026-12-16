@@ -10,15 +10,20 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
  * is the preferred selector for Appointment / AI / WhatsApp booking — it answers
  * "what can actually be booked here?" rather than dumping the whole catalog.
  *
- * NOTE: `branchId` is intentionally NOT supported — the current schema has no
- * service↔branch relationship (only the unused per-branch ServicePrice). Adding
- * it requires a branch-pricing/service-branch model decision (see report).
+ * `branchId` applies the branch catalogue rule (`services/branch-catalog.ts`):
+ * a service with branch price rows is listed only at those branches, priced at
+ * the branch's row — what the booking write will charge there.
  */
 export class AvailableServicesDto {
   @ApiPropertyOptional({ description: 'Restrict to services this staff member can perform.', format: 'uuid' })
   @IsOptional()
   @IsUUID('4')
   staffId?: string;
+
+  @ApiPropertyOptional({ description: 'Only services offered at this branch, priced at its branch price.', format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4')
+  branchId?: string;
 
   @ApiPropertyOptional({ description: 'Restrict to a single category.', format: 'uuid' })
   @IsOptional()

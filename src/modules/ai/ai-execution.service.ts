@@ -113,10 +113,7 @@ import { AiModelRouterService } from './routing/ai-model-router.service';
 import { findModel } from './routing/ai-model-registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
-import {
-  VISIBLE_WHILE_LOCKED,
-  clinicIsMarketplaceApproved,
-} from '../public-discovery/public-eligibility';
+import { eligibleClinicSql } from '../public-discovery/public-eligibility';
 
 /**
  * Bounds the ROUNDS of tool calls in a turn so a misbehaving model can't spin
@@ -2531,12 +2528,7 @@ export class AiExecutionService {
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE t.id = $1
-          AND t.approval_status = 'APPROVED'
-          AND t.is_active = true
-          AND t.deleted_at IS NULL
-          AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${VISIBLE_WHILE_LOCKED}
-          AND ${clinicIsMarketplaceApproved()}
+          AND ${eligibleClinicSql({ lock: 'visible' })}
         LIMIT 1`,
       [selected],
     );

@@ -265,29 +265,6 @@ export interface CampaignDlqJob extends BaseJobData {
   expiresAt?: string;
 }
 
-// ── AI ─────────────────────────────────────────────────────────────────────
-/**
- * `enqueueAiExecute`/`ai.execute` currently has NO live caller anywhere in
- * `src/` (confirmed by repo-wide grep, 2026-07-30) — this job type and its
- * processor exist as scaffolding for a future async AI workflow, the
- * interactive chat endpoint stays synchronous. `content` is the raw
- * user/patient message text — flagged as PII in Redis job payloads (M1,
- * docs/CACHING_QUEUES_AUDIT.md). A future caller should follow the pattern
- * every OTHER job type in this file already uses: persist the message first
- * (the `ai_conversations`/`ai_executions` tables already exist) and pass the
- * row id instead of the raw text — NOT wire a caller that passes `content`
- * directly. `removeOnFail` is already shortened defensively (see
- * `PII_REMOVE_ON_FAIL_SECONDS` in `queue.constants.ts`) in case a caller is
- * added before this field is ever removed.
- */
-export interface AiExecuteJob extends BaseJobData {
-  tenantId: string;
-  aiConversationId: string;
-  content: string;
-  /** Stable across every enqueue/retry of the same logical paid request. */
-  idempotencyKey: string;
-}
-
 // ── Analytics ──────────────────────────────────────────────────────────────
 /** tenantId null = scheduled sweep that fans out per-tenant jobs. */
 export type AnalyticsAggregateJob = BaseJobData;

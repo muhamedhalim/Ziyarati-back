@@ -225,15 +225,31 @@ export class PublicBookingFlowService {
       principal,
       'branch',
     );
+    // Exact lookup of the chosen ids (never cut by the list cap).
     const offered = await this.discovery.listBranchServices(
       ctx.tenantId,
       ctx.branchId,
+      { serviceIds },
     );
     const offeredIds = new Set(offered.map((s) => s.id));
     if (serviceIds.some((id) => !offeredIds.has(id))) {
       throw this.unprocessable(
         'One or more of those services are not offered at the selected branch.',
       );
+    }
+    // D8: the bookability rule WhatsApp's catalogue already applies, so the
+    // website stops here instead of failing at the doctor or booking step.
+    const unbookable = offered.filter((s) => s.bookable === false);
+    if (unbookable.length > 0) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'One or more of those services cannot be booked online.',
+        publicContext: {
+          unbookable: unbookable.map((s) => ({
+            serviceId: s.id,
+            reason: s.unbookableReason,
+          })),
+        },
+      });
     }
 
     // "Any available doctor" survives a service change; the doctor assigned to the old time does not.
