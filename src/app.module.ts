@@ -17,6 +17,7 @@ import { HealthModule } from './health/health.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { ObservabilityEventsModule } from './common/logging/observability-events.listener';
 import { SchemaGuardModule } from './config/schema-guard.module';
+import { RlsContextInstaller } from './config/rls-context';
 import { MetricsHttpModule } from './metrics/metrics-http.module';
 import { MetricsService } from './metrics/metrics.service';
 
@@ -274,6 +275,8 @@ import { observeImports } from './observe';
   ],
 
   providers: [
+    // RLS phase 0 (docs/ADR_RLS_ROLLOUT.md): no-op unless DB_RLS_CONTEXT=on.
+    RlsContextInstaller,
     // Runs first: cheap IP-bucketed rejection before any auth/DB work, and the
     // only guard that also applies to @Public() routes.
     //

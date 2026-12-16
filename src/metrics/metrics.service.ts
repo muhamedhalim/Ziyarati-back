@@ -223,6 +223,39 @@ export class MetricsService {
    * No tenant or contact in the label set — this is a fleet-level "assistant
    * is failing" signal; the ERROR log line carries the tenant for triage.
    */
+  /**
+   * RLS phase 0 (docs/ADR_RLS_ROLLOUT.md): statements on a sensitive pilot
+   * table that ran with neither a tenant nor a cross-tenant scope. The
+   * phase-0 exit criterion is zero; each non-zero table names a path that
+   * still needs `withRlsScope` before policies can be enforced.
+   */
+  private readonly rlsUnscopedStatements = new Counter({
+    name: 'rls_unscoped_statements_total',
+    help: 'Statements on an RLS pilot table that ran without a tenant or scope, by table.',
+    labelNames: ['table'] as const,
+    registers: [this.registry],
+  });
+
+  /** RLS phase 0: extra `set_config` round trips, by session or transaction-local — the cost side. */
+  private readonly rlsContextSets = new Counter({
+    name: 'rls_context_sets_total',
+    help: 'set_config calls the RLS context hook issued, by mode (session or local).',
+    labelNames: ['mode'] as const,
+    registers: [this.registry],
+  });
+
+  /**
+   * AI turns whose copy into the inbox timeline (`messages`) failed (audit
+   * S-13). The mirror is best effort, so this counter IS the reconciliation
+   * signal: every message missing from the inbox is one increment here.
+   */
+  private readonly aiTimelineMirrorFailures = new Counter({
+    name: 'ai_timeline_mirror_failures_total',
+    help: 'AI messages that could not be copied into the inbox timeline, by sender type.',
+    labelNames: ['sender'] as const,
+    registers: [this.registry],
+  });
+
   private readonly whatsappAiTurnFailures = new Counter({
     name: 'whatsapp_ai_turn_failures_total',
     help: 'Inbound WhatsApp messages whose AI turn failed, by whether the patient fallback message was delivered.',
@@ -590,6 +623,18 @@ export class MetricsService {
   }
 
   /** F-25 — `fallback` = whether the patient was told the assistant could not answer. */
+  recordRlsUnscopedStatement(table: string): void {
+    this.rlsUnscopedStatements.inc({ table });
+  }
+
+  recordRlsContextSet(mode: 'session' | 'local'): void {
+    this.rlsContextSets.inc({ mode });
+  }
+
+  recordAiTimelineMirrorFailure(sender: 'CUSTOMER' | 'BOT'): void {
+    this.aiTimelineMirrorFailures.inc({ sender });
+  }
+
   recordWhatsappAiTurnFailure(fallback: 'sent' | 'not_sent'): void {
     this.whatsappAiTurnFailures.inc({ fallback });
   }

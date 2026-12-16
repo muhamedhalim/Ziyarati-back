@@ -13,6 +13,11 @@ import { CustomerService } from '../crm/customer.service';
 import { PaymentLinkService } from '../payments/payment-link.service';
 import { PublicDiscoveryService } from '../public-discovery/public-discovery.service';
 import {
+  checkDoctorChoice,
+  DRAFT_SLOT_REFUSAL,
+  verifyDraftSlot,
+} from './booking-draft-rules';
+import {
   AvailabilityService,
   PublicAvailabilityWindow,
 } from '../scheduling/availability.service';
@@ -331,29 +336,25 @@ export class PublicBookingFlowService {
       principal,
       'branch',
     );
-    const atBranch = await this.discovery.listBranchDoctors(
+    // The shared rule (booking-draft-rules.ts, D8); clearing services the
+    // doctor does not perform is this channel's UX.
+    const choice = await checkDoctorChoice(
+      { discovery: this.discovery },
       ctx.tenantId,
       ctx.branchId,
+      staffId,
+      ctx.serviceIds,
     );
-    if (!atBranch.some((d) => d.id === staffId)) {
+    if (!choice.atBranch) {
       throw this.unprocessable(
         'That doctor is not available for online booking at this branch.',
       );
     }
 
-    const keepServices =
-      ctx.serviceIds.length === 0 ||
-      (
-        await this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
-          serviceIds: ctx.serviceIds,
-          configuredOnly: true,
-        })
-      ).some((d) => d.id === staffId);
-
     await this.bookingContext.patchSelection(
       guestTenantId,
       conversationId,
-      doctorSelectedPatch(staffId, keepServices),
+      doctorSelectedPatch(staffId, choice.performsServices),
     );
   }
 
@@ -489,17 +490,25 @@ export class PublicBookingFlowService {
       return;
     }
 
-    // A specific doctor gets the same pre-check "any available doctor" already
-    // had (`pickStaffForWindow`): the time must be one the shared engine would
-    // offer for the whole selected duration. Confirm re-validates it anyway.
-    const minutes = await this.selectedMinutes(ctx);
-    const check = await this.availabilityService.verifySlot(ctx.tenantId, {
-      branchId: ctx.branchId,
-      staffId: ctx.staffId!,
-      start,
-      minutes,
-    });
+    // A specific doctor: the shared draft rule (booking-draft-rules.ts, D8) —
+    // the services still bookable with this doctor here, and a time the
+    // shared engine would offer for their whole duration. Confirm re-validates.
+    const check = await verifyDraftSlot(
+      { discovery: this.discovery, availability: this.availabilityService },
+      ctx.tenantId,
+      {
+        branchId: ctx.branchId,
+        staffId: ctx.staffId!,
+        serviceIds: ctx.serviceIds,
+        start,
+      },
+    );
     if (!check.bookable) {
+      if (check.refusal === DRAFT_SLOT_REFUSAL.SERVICE_NOT_BOOKABLE) {
+        throw this.unprocessable(
+          'The selected service can no longer be booked with this doctor at this branch. Please choose the service or doctor again.',
+        );
+      }
       throw new AppError(ErrorCode.SLOT_ALREADY_BOOKED, {
         message:
           'That time is no longer available. Please choose another time.',

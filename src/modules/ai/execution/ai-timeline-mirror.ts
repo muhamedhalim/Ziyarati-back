@@ -27,6 +27,15 @@ export class AiTimelineMirror {
     private readonly timeline: ConversationExecutionService,
     private readonly emitter: EventEmitter2,
     private readonly logger: Logger,
+    /**
+     * Counts a message that never reached the inbox (audit S-13). The mirror
+     * is best effort, so a failure here is the ONLY way an AI message goes
+     * missing from `messages`: the counter is the reconciliation signal
+     * (`ai_timeline_mirror_failures_total`), alertable on any increase.
+     */
+    private readonly onMirrorFailure: (
+      sender: 'CUSTOMER' | 'BOT',
+    ) => void = () => undefined,
   ) {}
 
   /**
@@ -61,8 +70,11 @@ export class AiTimelineMirror {
         origin,
       );
     } catch (err) {
-      this.logger.warn(
-        `timeline mirror (${senderType}) failed for conversation ${conversationId}: ${
+      this.onMirrorFailure(senderType);
+      // `error`, not `warn`: the inbox now lacks a message the patient or the
+      // AI sent, which staff will not see. The marker makes it searchable.
+      this.logger.error(
+        `[ai-mirror] timeline mirror (${senderType}) failed for conversation ${conversationId}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );

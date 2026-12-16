@@ -12,6 +12,7 @@ import {
   WHATSAPP_DELIVERY_STATUS,
 } from '../whatsapp/whatsapp.constants';
 import { missingVariables } from '../whatsapp/template-variables.util';
+import { interpretTemplateSend } from '../whatsapp/whatsapp-send-outcome';
 import {
   WHATSAPP_SERVICE_WINDOW_HOURS,
   WhatsappServiceWindowService,
@@ -359,25 +360,30 @@ export class WorkflowActionExecutor {
       return { status: 'FAILED', detail };
     }
 
-    if ('duplicate' in res && res.duplicate) {
-      return {
-        status: 'SUCCEEDED',
-        detail: `whatsapp template already in flight for this action (dedup via ${idempotencyKey})`,
-      };
+    // One reading of the seam's result for every outbound caller (6.4).
+    const outcome = interpretTemplateSend(res);
+    switch (outcome.kind) {
+      case 'DUPLICATE':
+        return {
+          status: 'SUCCEEDED',
+          detail: `whatsapp template already in flight for this action (dedup via ${idempotencyKey})`,
+        };
+      case 'SENT':
+        return {
+          status: 'SUCCEEDED',
+          detail: `whatsapp template "${template.name}" sent to ${recipientType.toLowerCase()} (${outcome.providerMessageId})`,
+        };
+      case 'UNCERTAIN':
+        return {
+          status: 'FAILED',
+          detail: `whatsapp outcome unknown (may have been delivered) - not re-sent: ${outcome.error ?? 'no response'}`,
+        };
+      case 'FAILED':
+        return {
+          status: 'FAILED',
+          detail: outcome.error ?? 'whatsapp template send failed',
+        };
     }
-    if (res.status === WHATSAPP_DELIVERY_STATUS.SENT) {
-      return {
-        status: 'SUCCEEDED',
-        detail: `whatsapp template "${template.name}" sent to ${recipientType.toLowerCase()} (${res.providerMessageId ?? 'ok'})`,
-      };
-    }
-    return {
-      status: 'FAILED',
-      detail:
-        'ambiguous' in res && res.ambiguous === true
-          ? `whatsapp outcome unknown (may have been delivered) - not re-sent: ${res.error ?? 'no response'}`
-          : (res.error ?? 'whatsapp template send failed'),
-    };
   }
 
   /** The free-text path: a session message, only inside the 24-hour window. */

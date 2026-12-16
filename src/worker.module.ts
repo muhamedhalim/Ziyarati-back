@@ -29,6 +29,7 @@ import { QueueModule } from './queue/queue.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { ObservabilityEventsModule } from './common/logging/observability-events.listener';
 import { SchemaGuardModule } from './config/schema-guard.module';
+import { RlsContextInstaller } from './config/rls-context';
 import { MetricsService } from './metrics/metrics.service';
 import {
   bullPrefix,
@@ -389,6 +390,8 @@ const WORKER_PROVIDERS =
     ResourcePricingModule,
   ],
   providers: [
+    // RLS phase 0 (docs/ADR_RLS_ROLLOUT.md): no-op unless DB_RLS_CONTEXT=on.
+    RlsContextInstaller,
     AuthTokenMaintenanceService,
     FreeAccessNoticeService,
     TrialEngagementService,

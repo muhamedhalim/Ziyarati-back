@@ -146,6 +146,7 @@ export class AiExecutionService {
       this.timeline,
       this.emitter,
       this.logger,
+      (sender) => this.platformMetrics?.recordAiTimelineMirrorFailure(sender),
     );
     this.guards = new AiTurnGuards(
       this.ctx,

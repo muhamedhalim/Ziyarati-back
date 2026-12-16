@@ -9,6 +9,7 @@ import { describeToday } from '../prompt/turn-clock';
 import { isIsoInstant } from '../prompt/untrusted-text';
 import { toolLocalAppointmentTimes, type ToolResult } from './ai-tool-args';
 import type { AvailabilityToolHandler } from './ai-tool-availability.handler';
+import { verifyDraftSlot } from '../../public-booking/booking-draft-rules';
 import type { ToolContext } from './ai-tool-dispatch.service';
 import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps } from './ai-tool-handler.base';
 import type { AppointmentsService } from '../../appointment/appointment.service';
@@ -1335,25 +1336,19 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     if (!(start.getTime() > Date.now())) {
       return { bookable: false, reasons: ['that time has already passed'] };
     }
-    const selection = await this.discovery.serviceSelection(
+    // The shared draft rule (booking-draft-rules.ts, D8): the same check the
+    // website's flow and assistant run before recording a time.
+    const check = await verifyDraftSlot(
+      { discovery: this.discovery, availability: this.availability },
       loaded.tenantId,
-      draft.branchId!,
-      [draft.serviceId!],
-      { staffId: draft.staffId },
+      {
+        branchId: draft.branchId!,
+        staffId: draft.staffId!,
+        serviceIds: [draft.serviceId!],
+        start,
+      },
     );
-    if (
-      !(selection.minutes > 0) ||
-      selection.notOfferedAtBranch.length > 0 ||
-      selection.notOfferedByDoctor.length > 0
-    ) {
-      return { bookable: false, reasons: ['the service cannot be booked with this doctor here'] };
-    }
-    return this.availability.verifySlot(loaded.tenantId, {
-      branchId: draft.branchId!,
-      staffId: draft.staffId!,
-      start,
-      minutes: selection.minutes,
-    });
+    return { bookable: check.bookable, reasons: check.reasons };
   }
 
   // ───────────────────────────── Lookups ─────────────────────────────────── //

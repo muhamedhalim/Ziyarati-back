@@ -21,6 +21,13 @@ interface TenantContextStore {
    * job) or before routing has matched.
    */
   route: string | null;
+  /**
+   * An explicit cross-tenant scope for database row-level security (RLS),
+   * set only by {@link withRlsScope}: platform code and system sweeps that
+   * read across clinics on purpose. `null` = derive it from the principal.
+   * See docs/ADR_RLS_ROLLOUT.md.
+   */
+  rlsScope: RlsScope | null;
 }
 
 /**
@@ -39,6 +46,70 @@ const tenantContextAls = new AsyncLocalStorage<TenantContextStore>();
 /** DI-free reader for `typeorm.config.ts` — see `tenantContextAls`'s docstring. */
 export function getCurrentRequestRoute(): string | null {
   return tenantContextAls.getStore()?.route ?? null;
+}
+
+/**
+ * The cross-tenant scopes RLS knows (docs/ADR_RLS_ROLLOUT.md):
+ * - `platform`: a platform principal or a system sweep — every tenant.
+ * - `public`: the public directory and patient portal, which read across
+ *   clinics behind their own eligibility or ownership predicates. Never
+ *   allowed on the sensitive (D3/D4) pilot tables.
+ */
+export type RlsScope = 'platform' | 'public';
+
+/** What the database session must say about the current statement's tenant. */
+export interface RlsContext {
+  /** The authenticated (or job-restored) tenant; `null` when there is none. */
+  tenantId: string | null;
+  /** An explicit or derived cross-tenant scope; `null` when there is none. */
+  scope: RlsScope | null;
+}
+
+/**
+ * DI-free reader for the database RLS hook (`config/rls-context.ts`), for the
+ * same module-graph reason as `getCurrentRequestRoute`. Same trust rule as
+ * {@link getTenantLogContext}: only what authentication, `runInTenantContext`
+ * or {@link withRlsScope} put in the store — never a header or a body.
+ *
+ * A super admin without a tenant is the platform scope: that principal has
+ * already passed the platform guards, exactly as `isSuperAdmin()` decides.
+ */
+export function getRlsContext(): RlsContext {
+  const store = tenantContextAls.getStore();
+  if (!store) return { tenantId: null, scope: null };
+  const user = store.user;
+  const tenantId = user?.tenantId ?? null;
+  if (store.rlsScope) return { tenantId, scope: store.rlsScope };
+  const platformAdmin =
+    !!user &&
+    user.tenantId === null &&
+    (user.roles ?? []).includes(ROLE.SUPER_ADMIN);
+  return { tenantId, scope: platformAdmin ? 'platform' : null };
+}
+
+/**
+ * Runs `fn` with an explicit cross-tenant RLS scope. For code that reads
+ * across clinics BY DESIGN (platform admin, maintenance sweeps, the public
+ * directory) and has already passed its own authorisation. Opens a context
+ * when there is none (a cron sweep), so the scope reaches every statement
+ * `fn` issues; inside a request it changes only the scope, and restores it
+ * afterwards.
+ */
+export function withRlsScope<T>(scope: RlsScope, fn: () => T): T {
+  const store = tenantContextAls.getStore();
+  if (!store) {
+    return tenantContextAls.run(
+      {
+        user: null,
+        tenant: null,
+        correlationId: null,
+        route: null,
+        rlsScope: scope,
+      },
+      fn,
+    );
+  }
+  return tenantContextAls.run({ ...store, rlsScope: scope }, fn);
 }
 
 /** The trusted identity fields a log line may carry — see {@link getTenantLogContext}. */
@@ -88,7 +159,13 @@ export class TenantContextService {
   /** Opens an isolated context for the lifetime of one request (or one job). */
   run<T>(callback: () => T): T {
     return this.als.run(
-      { user: null, tenant: null, correlationId: null, route: null },
+      {
+        user: null,
+        tenant: null,
+        correlationId: null,
+        route: null,
+        rlsScope: null,
+      },
       callback,
     );
   }

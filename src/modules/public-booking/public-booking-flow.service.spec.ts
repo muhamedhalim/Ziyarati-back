@@ -367,10 +367,15 @@ describe('PublicBookingFlowService.selectSlot', () => {
   });
 
   it('records a valid future timestamp', async () => {
-    const { service, bookingContext } = build();
+    const { service, bookingContext, discovery } = build();
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', durationMinutes: 30 },
+    ]);
     bookingContext.requireContext.mockResolvedValue({
       tenantId: TENANT,
       branchId: 'branch-1',
+      staffId: 'doc-1',
+      serviceIds: ['svc-1'],
     });
     const future = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
 
@@ -382,12 +387,15 @@ describe('PublicBookingFlowService.selectSlot', () => {
   });
 
   it('refuses a time the shared engine would not offer, and records nothing', async () => {
-    const { service, bookingContext, availabilityService } = build();
+    const { service, bookingContext, availabilityService, discovery } = build();
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', durationMinutes: 30 },
+    ]);
     bookingContext.requireContext.mockResolvedValue({
       tenantId: TENANT,
       branchId: 'branch-1',
       staffId: 'doc-1',
-      serviceIds: [],
+      serviceIds: ['svc-1'],
     });
     availabilityService.verifySlot.mockResolvedValue({
       bookable: false,
@@ -403,8 +411,33 @@ describe('PublicBookingFlowService.selectSlot', () => {
       branchId: 'branch-1',
       staffId: 'doc-1',
       start: new Date(future),
-      minutes: 0,
+      minutes: 30,
     });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+  });
+
+  it('D8: refuses a time when the doctor no longer performs the chosen service, as WhatsApp does', async () => {
+    const { service, bookingContext, availabilityService, discovery } = build();
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', durationMinutes: 30 },
+    ]);
+    discovery.serviceSelection.mockResolvedValueOnce({
+      minutes: 30,
+      notOfferedAtBranch: [],
+      notOfferedByDoctor: ['svc-1'],
+    });
+    bookingContext.requireContext.mockResolvedValue({
+      tenantId: TENANT,
+      branchId: 'branch-1',
+      staffId: 'doc-1',
+      serviceIds: ['svc-1'],
+    });
+    const future = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+
+    await expect(
+      service.selectSlot(TENANT, CONV, PRINCIPAL, future),
+    ).rejects.toMatchObject({ code: 'UNPROCESSABLE_ENTITY' });
+    expect(availabilityService.verifySlot).not.toHaveBeenCalled();
     expect(bookingContext.patchSelection).not.toHaveBeenCalled();
   });
 

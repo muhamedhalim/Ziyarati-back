@@ -5,10 +5,9 @@ import {
   CampaignDeliveryProvider,
   CampaignDeliveryResult,
 } from './campaign-delivery.provider.interface';
-import { classifyMetaFailure } from '../../notifications/meta-error-classification';
 import { CAMPAIGN_CHANNEL } from '../campaign.constants';
 import { WhatsappExecutionService } from '../../whatsapp/whatsapp-execution.service';
-import { WHATSAPP_DELIVERY_STATUS } from '../../whatsapp/whatsapp.constants';
+import { interpretTemplateSend } from '../../whatsapp/whatsapp-send-outcome';
 import { AppError, ErrorCode } from '../../../common/errors';
 
 /**
@@ -68,19 +67,18 @@ export class WhatsappCampaignDeliveryProvider implements CampaignDeliveryProvide
         },
       );
 
-      if (
-        result.status === WHATSAPP_DELIVERY_STATUS.SENT &&
-        result.providerMessageId
-      ) {
-        return { success: true, providerRef: result.providerMessageId };
+      // One reading of the seam's result for every outbound caller (6.4).
+      const outcome = interpretTemplateSend(result);
+      if (outcome.kind === 'SENT') {
+        return { success: true, providerRef: outcome.providerMessageId };
       }
 
       // A timeout / reset after connecting: Meta may have delivered. Surface it so
       // the dispatcher parks the recipient instead of resending (IDM-01).
-      if (result.ambiguous === true) {
+      if (outcome.kind === 'UNCERTAIN') {
         return {
           success: false,
-          error: result.error ?? 'WhatsApp outcome unknown',
+          error: outcome.error ?? 'WhatsApp outcome unknown',
           ambiguous: true,
         };
       }
@@ -89,14 +87,13 @@ export class WhatsappCampaignDeliveryProvider implements CampaignDeliveryProvide
       // (the same classifier the notification path uses). Without a code the
       // failure stays unclassified and the dispatcher's text heuristic applies
       // (429/timeout ⇒ transient).
-      const transient =
-        typeof result.errorCode === 'number'
-          ? classifyMetaFailure(result.errorCode) === 'transient'
-          : undefined;
+      const retry = outcome.kind === 'FAILED' ? outcome.retry : 'unknown';
       return {
         success: false,
-        error: result.error ?? 'WhatsApp provider rejected the message',
-        ...(transient === undefined ? {} : { transient }),
+        error:
+          (outcome.kind === 'FAILED' ? outcome.error : undefined) ??
+          'WhatsApp provider rejected the message',
+        ...(retry === 'unknown' ? {} : { transient: retry === 'transient' }),
       };
     } catch (err) {
       return this.classifyThrown(err, payload);

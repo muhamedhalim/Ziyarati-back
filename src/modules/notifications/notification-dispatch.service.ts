@@ -30,7 +30,7 @@ import { SendTemplateMessageDto } from '../whatsapp/dto/send-template-message.dt
 import { NotificationChannelFactory } from './channels/notification-channel.factory';
 import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
 import { NotificationVariableResolver } from './notification-variable-resolver.service';
-import { classifyMetaFailure } from './meta-error-classification';
+import { interpretTemplateSend } from '../whatsapp/whatsapp-send-outcome';
 import { SEND_REFUSAL_REASON } from '../whatsapp/whatsapp.constants';
 import {
   parseRuleSourceRef,
@@ -572,14 +572,16 @@ export class NotificationDispatchService {
     // The send seam already wrote this attempt's log row (recipient, provider
     // id, Meta's error): the dispatcher completes THAT row instead of adding a
     // second one for the same attempt (MSG-11).
-    const seamLogId = (res as { logId?: string } | undefined)?.logId;
+    // One reading of the seam's result for every outbound caller (6.4).
+    const outcome = interpretTemplateSend(res);
+    const seamLogId = outcome.logId;
 
-    if (res?.status === 'SENT' && res.providerMessageId) {
+    if (outcome.kind === 'SENT') {
       return this.markSent(
         tenantId,
         notification,
         NOTIFICATION_CHANNEL.WHATSAPP,
-        res.providerMessageId,
+        outcome.providerMessageId,
         seamLogId,
       );
     }
@@ -589,9 +591,9 @@ export class NotificationDispatchService {
     // could give the patient the same message twice. Parked as SEND_UNCERTAIN:
     // `send_attempted` stays true, nothing re-queues it, and staff can retry it
     // deliberately (audited) after checking.
-    if ((res as { ambiguous?: boolean } | undefined)?.ambiguous) {
+    if (outcome.kind === 'UNCERTAIN') {
       const reason = scrubFailureReason(
-        `META_OUTCOME_UNKNOWN: ${res?.error ?? 'no response from WhatsApp'}`,
+        `META_OUTCOME_UNKNOWN: ${outcome.error ?? 'no response from WhatsApp'}`,
       );
       await this.scheduled.update(
         { id },
@@ -620,11 +622,12 @@ export class NotificationDispatchService {
     // can help depends on Meta's code: an invalid number or a paused template
     // fails identically every time (PERMANENT: stop, optionally email), while
     // throttling or a passing fault is worth a backoff retry.
-    const metaCode =
-      typeof res?.errorCode === 'number' ? res.errorCode : undefined;
-    if (classifyMetaFailure(metaCode) === 'permanent') {
+    // No Meta code = transient here (bounded by the queue's attempts, then
+    // the dead-letter queue) — this caller's own default.
+    if (outcome.kind === 'FAILED' && outcome.retry === 'permanent') {
+      const metaCode = outcome.metaCode;
       const permanentReason = scrubFailureReason(
-        `META_PERMANENT${metaCode !== undefined ? ` ${metaCode}` : ''}: ${res?.error ?? 'whatsapp provider refused the message'}`,
+        `META_PERMANENT${metaCode !== undefined ? ` ${metaCode}` : ''}: ${outcome.error ?? 'whatsapp provider refused the message'}`,
       );
       if (customer.email && this.hasEmailContent(notification)) {
         // The WhatsApp attempt keeps its own row (with Meta's reason); the

@@ -26,6 +26,10 @@ export const validate = (config: Record<string, unknown>) => {
     TYPEORM_SYNCHRONIZE: Joi.string().valid('true', 'false').default('false'),
     // P3-03. 'false' = do not run migrations when an API/worker task boots (the deploy migrate task does).
     MIGRATIONS_ON_BOOT: Joi.string().valid('true', 'false').default('true'),
+    // RLS phase 0 (docs/ADR_RLS_ROLLOUT.md). 'on' = every statement tells the
+    // database its tenant (app.tenant_id / app.rls_scope). No policy reads it
+    // yet, so it changes no result. Default off.
+    DB_RLS_CONTEXT: Joi.string().valid('on', 'off').default('off'),
     // P3-03. How long a process waits for the migration advisory lock before failing with a clear error.
     MIGRATION_LOCK_TIMEOUT_MS: Joi.number().integer().min(1000).max(7200000),
 

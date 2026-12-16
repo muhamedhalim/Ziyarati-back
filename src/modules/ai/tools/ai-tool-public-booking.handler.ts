@@ -15,6 +15,11 @@ import {
   aiBookingRequiresVerifiedPatient,
   VERIFY_TO_CONFIRM,
 } from '../../public-booking/verified-booking-handoff';
+import {
+  checkDoctorChoice,
+  DRAFT_SLOT_REFUSAL,
+  verifyDraftSlot,
+} from '../../public-booking/booking-draft-rules';
 import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps, requirePublicContext } from './ai-tool-handler.base';
 import type { AppointmentsService } from '../../appointment/appointment.service';
 import type { AvailabilityService } from '../../scheduling/availability.service';
@@ -402,11 +407,15 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     if (!staffId) return this.badId('staffId', 'list_branch_doctors');
 
     const booking = await this.requirePublicContext(ctx, 'branch');
-    const atBranch = await this.discovery.listBranchDoctors(
+    // The shared rule (booking-draft-rules.ts, D8), as the step-by-step flow.
+    const choice = await checkDoctorChoice(
+      { discovery: this.discovery },
       booking.tenantId,
       booking.branchId,
+      staffId,
+      booking.serviceIds ?? [],
     );
-    if (!atBranch.some((d) => d.id === staffId)) {
+    if (!choice.atBranch) {
       return {
         success: false,
         error:
@@ -416,16 +425,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
 
     // Same rule as the step-by-step flow: services the doctor was not ASSIGNED are cleared,
     // never kept alongside a doctor who does not perform them.
-    const chosenServices = booking.serviceIds ?? [];
-    const keepServices =
-      chosenServices.length === 0 ||
-      (
-        await this.discovery.listBranchDoctors(
-          booking.tenantId,
-          booking.branchId,
-          { serviceIds: chosenServices, configuredOnly: true },
-        )
-      ).some((d) => d.id === staffId);
+    const keepServices = choice.performsServices;
 
     await this.bookingContext.patchSelection(
       ctx.tenantId,
@@ -469,17 +469,30 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     // taken since it was listed); the patient then gave their details and
     // only the final booking refused it. Same rule, same engine as the slot
     // list and the booking gate — re-checked again inside the booking itself.
-    const { minutes } = await this.discovery.serviceSelection(
+    // The shared draft rule (booking-draft-rules.ts, D8).
+    const check = await verifyDraftSlot(
+      { discovery: this.discovery, availability: this.availability },
       booking.tenantId,
-      booking.branchId,
-      booking.serviceIds,
+      {
+        branchId: booking.branchId,
+        staffId: booking.staffId!,
+        serviceIds: booking.serviceIds,
+        start: new Date(startAt!),
+      },
     );
-    const check = await this.availability.verifySlot(booking.tenantId, {
-      branchId: booking.branchId,
-      staffId: booking.staffId!,
-      start: new Date(startAt!),
-      minutes,
-    });
+    if (
+      !check.bookable &&
+      check.refusal === DRAFT_SLOT_REFUSAL.SERVICE_NOT_BOOKABLE
+    ) {
+      return {
+        success: false,
+        errorCode: DRAFT_SLOT_REFUSAL.SERVICE_NOT_BOOKABLE,
+        error:
+          'The selected service can no longer be booked with this doctor at this branch.',
+        guidance:
+          'Do not record this time. Call list_branch_services and list_branch_doctors and let the visitor choose again.',
+      };
+    }
     if (!check.bookable) {
       return {
         success: false,
