@@ -104,7 +104,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     const res = await request(e2e.app.getHttpServer())
       .post(`${API}/whatsapp/onboarding/complete`)
       .set(...authHeader(tenantA.token))
-      .send({ code: 'auth-code-x', wabaId, phoneNumberId: 'attacker-supplied-id' })
+      .send({
+        code: 'auth-code-x',
+        wabaId,
+        phoneNumberId: 'attacker-supplied-id',
+      })
       .expect(422);
 
     expect(res.body.message).toMatch(/does not belong/i);
@@ -112,17 +116,19 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
 
   // ── #6 access tokens are never returned ──────────────────────────────────
   it('#6 never returns an access token from onboarding or account reads', async () => {
-    const body = JSON.stringify(await request(e2e.app.getHttpServer())
-      .get(`${API}/whatsapp/accounts`)
-      .set(...authHeader(tenantA.token))
-      .expect(200)
-      .then((r) => r.body));
+    const body = JSON.stringify(
+      await request(e2e.app.getHttpServer())
+        .get(`${API}/whatsapp/accounts`)
+        .set(...authHeader(tenantA.token))
+        .expect(200)
+        .then((r) => r.body),
+    );
     expect(body).not.toContain('mock-long-lived-token');
     expect(body).not.toMatch(/access_?[Tt]oken/);
   });
 
   // ── #7 another tenant cannot access the connected account ───────────────
-  it('#7 a foreign tenant cannot read another tenant\'s WhatsApp account', async () => {
+  it("#7 a foreign tenant cannot read another tenant's WhatsApp account", async () => {
     const list = await request(e2e.app.getHttpServer())
       .get(`${API}/whatsapp/accounts`)
       .set(...authHeader(tenantA.token))
@@ -154,7 +160,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       .get(`${API}/whatsapp/accounts`)
       .set(...authHeader(tenantA.token))
       .expect(200);
-    const defaults = list.body.data.filter((a: { is_default: boolean }) => a.is_default);
+    const defaults = list.body.data.filter(
+      (a: { is_default: boolean }) => a.is_default,
+    );
     expect(defaults).toHaveLength(1);
     expect(defaults[0].id).toBe(second.body.id);
   });
@@ -191,7 +199,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       // write it, directly on the repository. Same bypass this file already
       // uses below for `waba_id` (also never client-settable) to arrange a
       // precondition the API deliberately cannot produce.
-      await ds.getRepository('whatsapp_templates').update(templateId, { status: 'approved' });
+      await ds
+        .getRepository('whatsapp_templates')
+        .update(templateId, { status: 'approved' });
     });
 
     it('#8 sending fails once the account is disconnected', async () => {
@@ -210,7 +220,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
         .send({ accountId, toWaId: '966555550111' })
         .expect(422);
 
-      expect(send.body.message).toMatch(/disconnect|not connected|reauthorize/i);
+      expect(send.body.message).toMatch(
+        /disconnect|not connected|reauthorize/i,
+      );
       expect(e2e.whatsappProvider.send).not.toHaveBeenCalled();
     });
 
@@ -219,9 +231,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       // soft-removed (whatsapp-template-sync.service.ts pruneMissing). The default Graph mock lists
       // nothing, which would model "Meta deleted the template" — so say what Meta really returns:
       // the approved template is still there.
-      const stored = (await ds.getRepository('whatsapp_templates').findOneByOrFail({
-        id: templateId,
-      })) as unknown as {
+      const stored = (await ds
+        .getRepository('whatsapp_templates')
+        .findOneByOrFail({
+          id: templateId,
+        })) as unknown as {
         provider_template_id: string;
         name: string;
         language: string;
@@ -286,7 +300,7 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       templateId = tpl.body.id;
     });
 
-    it('a foreign tenant cannot remove another tenant\'s account (404, nothing changed)', async () => {
+    it("a foreign tenant cannot remove another tenant's account (404, nothing changed)", async () => {
       await request(e2e.app.getHttpServer())
         .delete(`${API}/whatsapp/accounts/${accountId}`)
         .set(...authHeader(tenantB.token))
@@ -300,6 +314,7 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     });
 
     it('the owning tenant can remove it (soft-delete, 204)', async () => {
+      e2e.metaGraph.unsubscribeAppFromWaba.mockClear();
       await request(e2e.app.getHttpServer())
         .delete(`${API}/whatsapp/accounts/${accountId}`)
         .set(...authHeader(tenantA.token))
@@ -310,6 +325,23 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
         .get(`${API}/whatsapp/accounts/${accountId}`)
         .set(...authHeader(tenantA.token))
         .expect(404);
+    });
+
+    it('the last number on the WABA being removed unsubscribes the app from it, with the decrypted credential', async () => {
+      // Before Dec 2026 a removed number kept streaming webhooks forever.
+      expect(e2e.metaGraph.unsubscribeAppFromWaba).toHaveBeenCalledTimes(1);
+      expect(e2e.metaGraph.unsubscribeAppFromWaba).toHaveBeenCalledWith(
+        wabaId,
+        'mock-long-lived-token',
+      );
+    });
+
+    it('a duplicate remove is a 404 and never calls Meta again', async () => {
+      await request(e2e.app.getHttpServer())
+        .delete(`${API}/whatsapp/accounts/${accountId}`)
+        .set(...authHeader(tenantA.token))
+        .expect(404);
+      expect(e2e.metaGraph.unsubscribeAppFromWaba).toHaveBeenCalledTimes(1);
     });
 
     it('the row itself still exists (soft-deleted, not hard-deleted) so FK-referencing history resolves', async () => {
@@ -349,8 +381,55 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     });
   });
 
+  // ── Browser-side Embedded Signup diagnostics ─────────────────────────────
+  describe('POST /whatsapp/onboarding/diagnostics', () => {
+    const ATTEMPT = randomUUID();
+
+    it('records a Meta dialog error (204) for an authenticated clinic', async () => {
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/onboarding/diagnostics`)
+        .set(...authHeader(tenantA.token))
+        .send({
+          attemptId: ATTEMPT,
+          event: 'META_SIGNUP_ERROR',
+          flow: 'coexistence',
+          metaErrorCode: 2593093,
+          metaErrorMessage: 'This phone number is already in use.',
+          metaSessionId: 'abc123session',
+        })
+        .expect(204);
+    });
+
+    it('refuses a body carrying the authorization code (400) — there is no field for it', async () => {
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/onboarding/diagnostics`)
+        .set(...authHeader(tenantA.token))
+        .send({
+          attemptId: ATTEMPT,
+          event: 'META_LOGIN_CALLBACK',
+          code: 'AQBsecret',
+        })
+        .expect(400);
+    });
+
+    it('refuses an event outside the closed vocabulary (400)', async () => {
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/onboarding/diagnostics`)
+        .set(...authHeader(tenantA.token))
+        .send({ attemptId: ATTEMPT, event: 'WHATEVER' })
+        .expect(400);
+    });
+
+    it('requires authentication (401)', async () => {
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/onboarding/diagnostics`)
+        .send({ attemptId: ATTEMPT, event: 'META_LOGIN_STARTED' })
+        .expect(401);
+    });
+  });
+
   // ── #11 campaign account ownership is enforced ───────────────────────────
-  it('#11 a campaign cannot reference another tenant\'s WhatsApp account', async () => {
+  it("#11 a campaign cannot reference another tenant's WhatsApp account", async () => {
     const accountsB = await request(e2e.app.getHttpServer())
       .get(`${API}/whatsapp/accounts`)
       .set(...authHeader(tenantB.token))
@@ -373,7 +452,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     const res = await request(e2e.app.getHttpServer())
       .post(`${API}/campaigns`)
       .set(...authHeader(tenantB.token))
-      .send({ type: 'PROMOTION', name: 'Cross-tenant test', whatsappAccountId: foreignAccountId })
+      .send({
+        type: 'PROMOTION',
+        name: 'Cross-tenant test',
+        whatsappAccountId: foreignAccountId,
+      })
       .expect(422);
     expect(res.body.message).toMatch(/not found/i);
   });
@@ -404,7 +487,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     // arrange the precondition under test. `status` is bypassed the same way,
     // for the same reason (GAP-002 — see the #8/#9 block above): only
     // WhatsappTemplateSyncService may ever write APPROVED.
-    await ds.getRepository('whatsapp_templates').update(tpl.body.id, { waba_id: 'a-different-waba', status: 'approved' });
+    await ds
+      .getRepository('whatsapp_templates')
+      .update(tpl.body.id, { waba_id: 'a-different-waba', status: 'approved' });
 
     const campaign = await request(e2e.app.getHttpServer())
       .post(`${API}/campaigns`)
@@ -429,7 +514,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
   it('#13 the GET verification handshake succeeds with the correct token', async () => {
     const res = await request(e2e.app.getHttpServer())
       .get(`${API}/whatsapp/webhooks/verify`)
-      .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'test-verify-token', 'hub.challenge': 'echo-123' })
+      .query({
+        'hub.mode': 'subscribe',
+        'hub.verify_token': 'test-verify-token',
+        'hub.challenge': 'echo-123',
+      })
       .expect(200);
     expect(res.text).toBe('echo-123');
   });
@@ -437,7 +526,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
   it('#14 the GET handshake is rejected with the wrong token', async () => {
     await request(e2e.app.getHttpServer())
       .get(`${API}/whatsapp/webhooks/verify`)
-      .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong-token', 'hub.challenge': 'echo-123' })
+      .query({
+        'hub.mode': 'subscribe',
+        'hub.verify_token': 'wrong-token',
+        'hub.challenge': 'echo-123',
+      })
       .expect(403);
   });
 
@@ -450,7 +543,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
   it('#14c the GET handshake also succeeds on the ingestion path (single Meta callback URL)', async () => {
     const res = await request(e2e.app.getHttpServer())
       .get(`${API}/whatsapp/webhooks/events`)
-      .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'test-verify-token', 'hub.challenge': 'echo-456' })
+      .query({
+        'hub.mode': 'subscribe',
+        'hub.verify_token': 'test-verify-token',
+        'hub.challenge': 'echo-456',
+      })
       .expect(200);
     expect(res.text).toBe('echo-456');
   });
@@ -458,7 +555,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
   it('#14d the handshake on the ingestion path still fails closed on a wrong token', async () => {
     await request(e2e.app.getHttpServer())
       .get(`${API}/whatsapp/webhooks/events`)
-      .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong-token', 'hub.challenge': 'echo-456' })
+      .query({
+        'hub.mode': 'subscribe',
+        'hub.verify_token': 'wrong-token',
+        'hub.challenge': 'echo-456',
+      })
       .expect(403);
   });
 
@@ -467,7 +568,10 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     await request(e2e.app.getHttpServer())
       .post(`${API}/whatsapp/webhooks/events`)
       .set('Content-Type', 'application/json')
-      .set('X-Hub-Signature-256', 'sha256=0000000000000000000000000000000000000000000000000000000000000000')
+      .set(
+        'X-Hub-Signature-256',
+        'sha256=0000000000000000000000000000000000000000000000000000000000000000',
+      )
       .send(payload)
       .expect(401);
   });
@@ -514,14 +618,20 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       const res = await request(e2e.app.getHttpServer())
         .post(`${API}/whatsapp/webhooks/events`)
         .set('Content-Type', 'application/json')
-        .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
+        .set(
+          'X-Hub-Signature-256',
+          signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET),
+        )
         .send(payload)
         .expect(200);
 
       expect(res.body.accepted).toBe(true);
       expect(res.body.id).toBeTruthy();
 
-      const row = await ds.query(`SELECT * FROM whatsapp_webhooks WHERE id = $1`, [res.body.id]);
+      const row = await ds.query(
+        `SELECT * FROM whatsapp_webhooks WHERE id = $1`,
+        [res.body.id],
+      );
       expect(row).toHaveLength(1);
       expect(row[0].processed).toBe(false);
     });
@@ -567,7 +677,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
         .set('X-Hub-Signature-256', signature)
         .send(payload)
         .expect(200);
-      expect(second.body).toMatchObject({ accepted: true, id: first.body.id, deduplicated: true });
+      expect(second.body).toMatchObject({
+        accepted: true,
+        id: first.body.id,
+        deduplicated: true,
+      });
 
       const rows = await ds.query(
         `SELECT id FROM whatsapp_webhooks WHERE idempotency_key = $1`,
@@ -602,7 +716,10 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     const attachments = ds.getRepository(MessageAttachment);
     const accounts = ds.getRepository(WhatsappAccount);
 
-    const account = await accounts.findOne({ where: { tenant: { id: tenantA.tenantId } }, order: { created_at: 'ASC' } });
+    const account = await accounts.findOne({
+      where: { tenant: { id: tenantA.tenantId } },
+      order: { created_at: 'ASC' },
+    });
     const conversation = await conversations.save(
       conversations.create({ tenant: { id: tenantA.tenantId } as never }),
     );
@@ -629,7 +746,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     expect(result.attached).toBe(true);
     expect(uploadSpy).toHaveBeenCalled();
 
-    const saved = await attachments.find({ where: { message: { id: message.id } } });
+    const saved = await attachments.find({
+      where: { message: { id: message.id } },
+    });
     expect(saved).toHaveLength(1);
     expect(saved[0].file_url).toBeTruthy();
     expect(saved[0].provider_media_id).toBeTruthy();
@@ -704,7 +823,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
               value: {
                 metadata: { phone_number_id: connected.body.phoneNumberId },
                 statuses: [
-                  { id: wamid, status: 'delivered', timestamp: String(Math.floor(Date.now() / 1000)) },
+                  {
+                    id: wamid,
+                    status: 'delivered',
+                    timestamp: String(Math.floor(Date.now() / 1000)),
+                  },
                 ],
               },
             },
@@ -715,7 +838,10 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     const ingest = await request(e2e.app.getHttpServer())
       .post(`${API}/whatsapp/webhooks/events`)
       .set('Content-Type', 'application/json')
-      .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
+      .set(
+        'X-Hub-Signature-256',
+        signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET),
+      )
       .send(payload)
       .expect(200);
 
@@ -724,7 +850,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     const webhooks = e2e.app.get(WhatsappWebhookService);
     await webhooks.processEvent(ingest.body.id);
 
-    const updatedRecipient = await recipients.findOne({ where: { id: recipient.id } });
+    const updatedRecipient = await recipients.findOne({
+      where: { id: recipient.id },
+    });
     const updatedRun = await runs.findOne({ where: { id: run.id } });
     expect(updatedRecipient?.delivery).toBe(RecipientDelivery.DELIVERED);
     expect(updatedRun?.delivered).toBe(1);
@@ -770,7 +898,11 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
               value: {
                 metadata: { phone_number_id: connected.body.phoneNumberId },
                 statuses: [
-                  { id: wamid, status: 'delivered', timestamp: String(Math.floor(Date.now() / 1000)) },
+                  {
+                    id: wamid,
+                    status: 'delivered',
+                    timestamp: String(Math.floor(Date.now() / 1000)),
+                  },
                 ],
               },
             },
@@ -781,7 +913,10 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
     const ingest = await request(e2e.app.getHttpServer())
       .post(`${API}/whatsapp/webhooks/events`)
       .set('Content-Type', 'application/json')
-      .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
+      .set(
+        'X-Hub-Signature-256',
+        signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET),
+      )
       .send(payload)
       .expect(200);
 
@@ -801,7 +936,9 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
 
     beforeAll(async () => {
       tenantC = await createOwnerFixture(e2e, 'c');
-      e2e.metaGraph.registerPhoneNumber.mockRejectedValueOnce(new Error('Meta refused'));
+      e2e.metaGraph.registerPhoneNumber.mockRejectedValueOnce(
+        new Error('Meta refused'),
+      );
       const res = await request(e2e.app.getHttpServer())
         .post(`${API}/whatsapp/onboarding/complete`)
         .set(...authHeader(tenantC.token))

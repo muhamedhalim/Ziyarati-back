@@ -15,6 +15,8 @@ import { MetaConfig } from './meta.config';
 import { MetaGraphClient } from './meta-graph.client';
 import { isWabaAccessError } from './template-sync-failure';
 import { CompleteEmbeddedSignupDto } from '../dto/complete-embedded-signup.dto';
+import { SignupDiagnosticDto } from '../dto/signup-diagnostic.dto';
+import { scrubFailureReason } from '../../../common/utils/log-scrubber.util';
 import {
   COEXISTENCE_SYNC_STATUS,
   WHATSAPP_ACCOUNT_MODE,
@@ -93,6 +95,8 @@ export const META_SIGNUP_REFUSAL = {
 @Injectable()
 export class MetaEmbeddedSignupService {
   private readonly logger = new Logger('MetaEmbeddedSignupService');
+  /** Browser-side breadcrumbs (see recordClientDiagnostic). */
+  private readonly clientLogger = new Logger('MetaEmbeddedSignupClient');
 
   constructor(
     @InjectRepository(WhatsappAccount)
@@ -113,6 +117,55 @@ export class MetaEmbeddedSignupService {
    */
   publicConfig() {
     return this.config.requirePublicConfig();
+  }
+
+  /**
+   * Records one browser-side breadcrumb of an Embedded Signup attempt.
+   *
+   * The dialog runs entirely between the clinic's browser and Meta, so a
+   * failure there (SDK blocked, Meta's dialog reporting an ERROR, the clinic
+   * closing it) never reaches `/complete` and used to leave no server-side
+   * trace at all. Each line carries the browser's `attemptId`; the request
+   * id, user and tenant are attached by the logger's request context, and a
+   * failed `/complete` is joined via `requestId`.
+   *
+   * Logged under its own context so CloudWatch can isolate it:
+   *   filter context = "MetaEmbeddedSignupClient" and message like /attempt=<id>/
+   * Nothing logged here can be a credential (see SignupDiagnosticDto); Meta's
+   * error text is scrubbed of token-, email- and number-shaped values anyway.
+   */
+  recordClientDiagnostic(tenantId: string, dto: SignupDiagnosticDto): void {
+    const parts: string[] = [
+      `${dto.event}`,
+      `tenant=${tenantId}`,
+      `attempt=${dto.attemptId}`,
+    ];
+    const add = (key: string, value: string | number | undefined) => {
+      if (value !== undefined && value !== '') parts.push(`${key}=${value}`);
+    };
+    add('flow', dto.flow);
+    add('detail', dto.detail);
+    add('step', dto.step);
+    add('waba', dto.wabaId);
+    add('phone', dto.phoneNumberId);
+    add('metaCode', dto.metaErrorCode);
+    add('metaSession', dto.metaSessionId);
+    add('apiRequestId', dto.requestId);
+    add('errorCode', dto.errorCode);
+    add('elapsedMs', dto.elapsedMs);
+    if (dto.metaErrorMessage) {
+      parts.push(
+        `metaMessage="${scrubFailureReason(dto.metaErrorMessage, 300).replace(/"/g, "'")}"`,
+      );
+    }
+    const line = parts.join(' ');
+    const failed =
+      dto.event.endsWith('_FAILED') ||
+      dto.event === 'META_SIGNUP_ERROR' ||
+      dto.event === 'META_SIGNUP_WABA_MISSING' ||
+      dto.event === 'META_LOGIN_TIMEOUT';
+    if (failed) this.clientLogger.warn(line);
+    else this.clientLogger.log(line);
   }
 
   /**

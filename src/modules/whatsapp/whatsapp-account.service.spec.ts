@@ -15,9 +15,13 @@ import {
 import {
   createMockRepository,
   createMockDataSource,
+  createMockEntityManager,
   MockRepository,
 } from '../../../test/utils/mock-factories';
 import { UsageService } from '../subscription-billing/usage.service';
+import { EncryptionService } from '../../common/crypto/encryption.service';
+import { MetaGraphClient } from './meta/meta-graph.client';
+import { AppError } from '../../common/errors';
 
 const TENANT = 't1';
 
@@ -28,6 +32,14 @@ describe('WhatsappAccountService', () => {
   let resolver: { usableAccounts: jest.Mock };
   let dataSource: ReturnType<typeof createMockDataSource>;
   let usage: { withCountCap: jest.Mock };
+  let graph: {
+    unsubscribeAppFromWaba: jest.Mock;
+    subscribeAppToWaba: jest.Mock;
+  };
+  let encryption: { decrypt: jest.Mock };
+  // The transaction manager `remove` runs in: its repository is `accounts`,
+  // and `query` records the advisory locks taken.
+  let txManager: { query: jest.Mock; getRepository: jest.Mock };
 
   beforeEach(async () => {
     accounts = createMockRepository();
@@ -36,7 +48,16 @@ describe('WhatsappAccountService', () => {
     // `findEligible` delegates here so eligibility has ONE definition shared
     // with the send path.
     resolver = { usableAccounts: jest.fn().mockResolvedValue([]) };
-    dataSource = createMockDataSource();
+    txManager = Object.assign(createMockEntityManager(), {
+      query: jest.fn(async (..._args: unknown[]) => [] as unknown[]),
+      getRepository: jest.fn(() => accounts),
+    });
+    dataSource = createMockDataSource(txManager as never);
+    graph = {
+      unsubscribeAppFromWaba: jest.fn(async () => 'unsubscribed'),
+      subscribeAppToWaba: jest.fn(async () => undefined),
+    };
+    encryption = { decrypt: jest.fn((v: string) => `plain(${v})`) };
     // Admits every write unless a test says otherwise.
     usage = {
       withCountCap: jest.fn(
@@ -57,6 +78,8 @@ describe('WhatsappAccountService', () => {
         { provide: WhatsappAccountResolver, useValue: resolver },
         { provide: DataSource, useValue: dataSource },
         { provide: UsageService, useValue: usage },
+        { provide: MetaGraphClient, useValue: graph },
+        { provide: EncryptionService, useValue: encryption },
       ],
     }).compile();
     service = moduleRef.get(WhatsappAccountService);
@@ -371,6 +394,14 @@ describe('WhatsappAccountService', () => {
   });
 
   describe('remove', () => {
+    const connected = (over: Record<string, unknown> = {}) => ({
+      id: 'acc-1',
+      branch: null,
+      waba_id: '5550001',
+      access_token: 'enc:v1:tok',
+      ...over,
+    });
+
     it('soft-removes so the phone number can be reconnected later', async () => {
       accounts.findOne.mockResolvedValue({ id: 'acc-1', branch: null });
 
@@ -396,6 +427,156 @@ describe('WhatsappAccountService', () => {
         code: ErrorCode.NOT_FOUND,
       });
       expect(accounts.softRemove).not.toHaveBeenCalled();
+      expect(graph.unsubscribeAppFromWaba).not.toHaveBeenCalled();
+      expect(accounts.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'foreign', tenant: { id: TENANT } },
+        }),
+      );
+    });
+
+    it('unsubscribes the app from the WABA when the last live number on it is removed', async () => {
+      accounts.findOne
+        .mockResolvedValueOnce(connected())
+        .mockResolvedValue(null);
+      accounts.count.mockResolvedValueOnce(0);
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(txManager.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        ['wa-waba:5550001'],
+      );
+      // The count is NOT tenant-scoped: the subscription belongs to the WABA.
+      expect(accounts.count).toHaveBeenCalledWith({
+        where: { waba_id: '5550001', deleted_at: expect.anything() },
+      });
+      expect(encryption.decrypt).toHaveBeenCalledWith('enc:v1:tok');
+      expect(graph.unsubscribeAppFromWaba).toHaveBeenCalledWith(
+        '5550001',
+        'plain(enc:v1:tok)',
+      );
+      expect(graph.subscribeAppToWaba).not.toHaveBeenCalled();
+    });
+
+    it('commits the local delete BEFORE calling Meta', async () => {
+      const order: string[] = [];
+      accounts.findOne
+        .mockResolvedValueOnce(connected())
+        .mockResolvedValue(null);
+      accounts.count.mockResolvedValueOnce(0);
+      accounts.softRemove.mockImplementationOnce(async (e: unknown) => {
+        order.push('softRemove');
+        return e;
+      });
+      graph.unsubscribeAppFromWaba.mockImplementationOnce(async () => {
+        order.push('unsubscribe');
+        return 'unsubscribed';
+      });
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(order).toEqual(['softRemove', 'unsubscribe']);
+    });
+
+    it('keeps the subscription while another live number still uses the WABA', async () => {
+      accounts.findOne.mockResolvedValueOnce(connected());
+      accounts.count.mockResolvedValueOnce(1);
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(accounts.softRemove).toHaveBeenCalled();
+      expect(graph.unsubscribeAppFromWaba).not.toHaveBeenCalled();
+    });
+
+    it('does not call Meta for an account that never had a WABA', async () => {
+      accounts.findOne.mockResolvedValueOnce({ id: 'acc-1', branch: null });
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(txManager.query).not.toHaveBeenCalled();
+      expect(graph.unsubscribeAppFromWaba).not.toHaveBeenCalled();
+    });
+
+    it('skips Meta when the account never received a credential', async () => {
+      accounts.findOne.mockResolvedValueOnce(connected({ access_token: null }));
+      accounts.count.mockResolvedValueOnce(0);
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(graph.unsubscribeAppFromWaba).not.toHaveBeenCalled();
+      expect(encryption.decrypt).not.toHaveBeenCalled();
+    });
+
+    it('a failed unsubscribe never undoes the delete, is logged without the token, and does not throw', async () => {
+      const warn = jest
+        .spyOn(
+          (service as unknown as { logger: { warn: (m: unknown) => void } })
+            .logger,
+          'warn',
+        )
+        .mockImplementation(() => undefined);
+      accounts.findOne.mockResolvedValueOnce(connected());
+      accounts.count.mockResolvedValueOnce(0);
+      graph.unsubscribeAppFromWaba.mockRejectedValueOnce(
+        new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Meta rejected the request: no permission',
+          internalContext: {
+            httpStatus: 403,
+            metaCode: 200,
+            metaSubcode: 1349174,
+          },
+        }),
+      );
+
+      await expect(service.remove(TENANT, 'acc-1')).resolves.toBeUndefined();
+
+      expect(accounts.softRemove).toHaveBeenCalled();
+      const line = String(warn.mock.calls[0][0]);
+      expect(line).toContain('META_WABA_UNSUBSCRIBE_FAILED');
+      expect(line).toContain('http=403');
+      expect(line).toContain('subcode=1349174');
+      expect(line).not.toContain('tok');
+      // No restore attempt after a failed unsubscribe — nothing was changed.
+      expect(graph.subscribeAppToWaba).not.toHaveBeenCalled();
+    });
+
+    it('restores the subscription when a signup saved a live row on the WABA meanwhile', async () => {
+      accounts.findOne
+        .mockResolvedValueOnce(connected())
+        // re-check after unsubscribe: a reconnect landed in between
+        .mockResolvedValueOnce({ id: 'acc-2', access_token: 'enc:v1:new' });
+      accounts.count.mockResolvedValueOnce(0);
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(graph.unsubscribeAppFromWaba).toHaveBeenCalledTimes(1);
+      expect(graph.subscribeAppToWaba).toHaveBeenCalledWith(
+        '5550001',
+        'plain(enc:v1:new)',
+      );
+      // Both checks ran under the WABA lock.
+      expect(
+        txManager.query.mock.calls.filter(
+          (c) => c[1]?.[0] === 'wa-waba:5550001',
+        ),
+      ).toHaveLength(2);
+    });
+
+    it('a duplicate remove of the same account is a 404 and never calls Meta twice', async () => {
+      accounts.findOne
+        .mockResolvedValueOnce(connected())
+        .mockResolvedValueOnce(null) // restore re-check: none live
+        .mockResolvedValueOnce(null); // second DELETE: soft-deleted rows are invisible
+      accounts.count.mockResolvedValueOnce(0);
+
+      await service.remove(TENANT, 'acc-1');
+      await expect(service.remove(TENANT, 'acc-1')).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+
+      expect(graph.unsubscribeAppFromWaba).toHaveBeenCalledTimes(1);
+      expect(accounts.softRemove).toHaveBeenCalledTimes(1);
     });
   });
 });

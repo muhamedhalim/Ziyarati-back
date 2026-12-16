@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
+  EntityManager,
   FindOptionsWhere,
   In,
   IsNull,
@@ -15,6 +16,9 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import { countResource } from '../subscription-billing/resource-counts';
 import { UsageService } from '../subscription-billing/usage.service';
+import { EncryptionService } from '../../common/crypto/encryption.service';
+
+import { MetaGraphClient } from './meta/meta-graph.client';
 
 import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { CreateWhatsappAccountDto } from './dto/create-whatsapp-account.dto';
@@ -53,6 +57,8 @@ export class WhatsappAccountService {
     private readonly resolver: WhatsappAccountResolver,
     private readonly dataSource: DataSource,
     private readonly usage: UsageService,
+    private readonly graph: MetaGraphClient,
+    private readonly encryption: EncryptionService,
   ) {}
 
   /**
@@ -223,11 +229,128 @@ export class WhatsappAccountService {
     return this.findOne(tenantId, id);
   }
 
+  /**
+   * Removes a number from the clinic.
+   *
+   * Locally: a soft-delete — it frees the phone number for reconnection (the
+   * unique index is partial on deleted_at IS NULL) and preserves history.
+   *
+   * At Meta: when this was the LAST live number on its WABA (across every
+   * clinic), our app is unsubscribed from that WABA's webhooks. Before this,
+   * a removed number kept streaming events to the platform webhook forever
+   * (production, Dec 2026: ~120 "unknown phone_number_id" events within a
+   * day of a removal). Nothing else is touched at Meta: the WABA, the
+   * number's registration and a Coexistence clinic's WhatsApp Business App
+   * are left alone. Reconnecting re-runs Embedded Signup, which subscribes
+   * again before it saves anything.
+   *
+   * Ordering and failure semantics:
+   *  - the local delete commits first, under the same `wa-waba:<id>` advisory
+   *    lock signup's `persist` takes, so "is anyone else on this WABA?" is
+   *    answered against committed rows;
+   *  - the Meta call is best-effort and never undoes the delete the clinic
+   *    asked for: a failure is logged as `META_WABA_UNSUBSCRIBE_FAILED` (with
+   *    Meta's code, never a token) so it is visible, and the webhook keeps
+   *    storing any stray events tenant-less, as it already does;
+   *  - after unsubscribing, the WABA is re-checked under the lock: if a
+   *    signup for it saved a live row meanwhile, the subscription is restored
+   *    with that row's credential so the new connection is not left deaf.
+   */
   async remove(tenantId: string, id: string): Promise<void> {
     const account = await this.loadEntity(tenantId, id);
-    // Soft-delete frees the phone number for reconnection (the unique index is
-    // partial on deleted_at IS NULL) and preserves history.
-    await this.accounts.softRemove(account);
+    const wabaId = account.waba_id ?? null;
+    const encryptedToken = account.access_token ?? null;
+
+    const lastOnWaba = await this.dataSource.transaction(async (mgr) => {
+      if (wabaId) await this.lockWaba(mgr, wabaId);
+      await mgr.getRepository(WhatsappAccount).softRemove(account);
+      return wabaId
+        ? (await this.liveAccountsOnWaba(mgr, wabaId)) === 0
+        : false;
+    });
+
+    if (!wabaId || !lastOnWaba) return;
+    if (!encryptedToken) {
+      // Never connected through Embedded Signup — we never subscribed.
+      this.logger.log(
+        `META_WABA_UNSUBSCRIBE_SKIPPED tenant=${tenantId} account=${id} waba=${wabaId} reason=no_credential`,
+      );
+      return;
+    }
+    await this.unsubscribeWaba(tenantId, id, wabaId, encryptedToken);
+  }
+
+  private async unsubscribeWaba(
+    tenantId: string,
+    accountId: string,
+    wabaId: string,
+    encryptedToken: string,
+  ): Promise<void> {
+    const where = `tenant=${tenantId} account=${accountId} waba=${wabaId}`;
+    this.logger.log(`META_WABA_UNSUBSCRIBE_STARTED ${where}`);
+    try {
+      const outcome = await this.graph.unsubscribeAppFromWaba(
+        wabaId,
+        this.encryption.decrypt(encryptedToken),
+      );
+      this.logger.log(`META_WABA_UNSUBSCRIBED ${where} outcome=${outcome}`);
+    } catch (err) {
+      this.logger.warn(
+        `META_WABA_UNSUBSCRIBE_FAILED ${where} ${describeFailure(err)}`,
+      );
+      return;
+    }
+    await this.restoreSubscriptionIfReconnected(where, wabaId);
+  }
+
+  /**
+   * Closes the window where a signup for the same WABA subscribed before our
+   * unsubscribe but saved its row after our delete: if a live row exists now,
+   * subscribe again with ITS credential.
+   */
+  private async restoreSubscriptionIfReconnected(
+    where: string,
+    wabaId: string,
+  ): Promise<void> {
+    try {
+      const live = await this.dataSource.transaction(async (mgr) => {
+        await this.lockWaba(mgr, wabaId);
+        return mgr.getRepository(WhatsappAccount).findOne({
+          where: { waba_id: wabaId, deleted_at: IsNull() },
+          order: { connected_at: 'DESC' },
+        });
+      });
+      if (!live?.access_token) return;
+      await this.graph.subscribeAppToWaba(
+        wabaId,
+        this.encryption.decrypt(live.access_token),
+      );
+      this.logger.warn(
+        `META_WABA_SUBSCRIPTION_RESTORED ${where} liveAccount=${live.id}`,
+      );
+    } catch (err) {
+      this.logger.error(
+        `META_WABA_SUBSCRIPTION_RESTORE_FAILED ${where} ${describeFailure(err)}`,
+      );
+    }
+  }
+
+  private async lockWaba(mgr: EntityManager, wabaId: string): Promise<void> {
+    // Same key as MetaEmbeddedSignupService.persist — one lock per WABA.
+    await mgr.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      `wa-waba:${wabaId}`,
+    ]);
+  }
+
+  private async liveAccountsOnWaba(
+    mgr: EntityManager,
+    wabaId: string,
+  ): Promise<number> {
+    // Deliberately NOT tenant-scoped: the subscription is per WABA, so it may
+    // only be dropped when no clinic at all still uses it.
+    return mgr
+      .getRepository(WhatsappAccount)
+      .count({ where: { waba_id: wabaId, deleted_at: IsNull() } });
   }
 
   /** Connection health for the UI. Reflects Meta's view + the operator's switch. */
@@ -318,4 +441,24 @@ export class WhatsappAccountService {
     const { access_token, registration_pin: _pin, ...rest } = account;
     return { ...rest, hasCredentials: !!access_token };
   }
+}
+
+/**
+ * A loggable reason for a failed Meta call: Meta's own code/subcode and HTTP
+ * status (from AppError.internalContext) or the error's type. Never the
+ * message of a non-AppError (could echo a request), never a token.
+ */
+function describeFailure(err: unknown): string {
+  if (err instanceof AppError) {
+    const ctx = (err.internalContext ?? {}) as {
+      httpStatus?: number;
+      metaCode?: number;
+      metaSubcode?: number;
+    };
+    return (
+      `http=${ctx.httpStatus ?? '-'} code=${ctx.metaCode ?? '-'} ` +
+      `subcode=${ctx.metaSubcode ?? '-'} reason=${err.message}`
+    );
+  }
+  return `reason=${(err as Error)?.name ?? 'unknown'}`;
 }

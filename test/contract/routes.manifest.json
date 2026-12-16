@@ -1100,6 +1100,7 @@
     "POST /whatsapp/contacts",
     "POST /whatsapp/contacts/bulk-import",
     "POST /whatsapp/onboarding/complete",
+    "POST /whatsapp/onboarding/diagnostics",
     "POST /whatsapp/onboarding/templates/sync",
     "POST /whatsapp/templates",
     "POST /whatsapp/templates/:param/refresh",

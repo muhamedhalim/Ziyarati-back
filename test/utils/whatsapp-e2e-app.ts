@@ -54,6 +54,7 @@ export interface MetaGraphMock {
   getWaba: jest.Mock;
   listPhoneNumbers: jest.Mock;
   subscribeAppToWaba: jest.Mock;
+  unsubscribeAppFromWaba: jest.Mock;
   getPhoneRegistrationStatus: jest.Mock;
   registerPhoneNumber: jest.Mock;
   listTemplates: jest.Mock;
@@ -98,6 +99,7 @@ export function createMetaGraphMock(
       },
     ]),
     subscribeAppToWaba: jest.fn().mockResolvedValue(undefined),
+    unsubscribeAppFromWaba: jest.fn().mockResolvedValue('unsubscribed'),
     // STANDARD onboarding registers the number: by default Meta reports it as not yet
     // registered and accepts the register call, so the account ends up sendable.
     getPhoneRegistrationStatus: jest
@@ -333,10 +335,12 @@ export async function grantSystemRole(
   }
   const userRoles = e2e.dataSource.getRepository(UserRole);
   await userRoles.save(
-    userRoles.create({ user: { id: userId } as User, role: { id: role.id } as Role }),
+    userRoles.create({
+      user: { id: userId } as User,
+      role: { id: role.id } as Role,
+    }),
   );
 }
-
 
 export function authHeader(token: string): [string, string] {
   return ['Authorization', `Bearer ${token}`];
@@ -415,7 +419,10 @@ export async function cleanupTenant(
     await ds.query(`DELETE FROM tenants WHERE id = $1`, [tenantId]);
   } catch (error) {
     if (lastError) {
-      console.error('cleanupTenant: last blocked statement was:', (lastError as Error).message);
+      console.error(
+        'cleanupTenant: last blocked statement was:',
+        (lastError as Error).message,
+      );
     }
     throw error;
   }

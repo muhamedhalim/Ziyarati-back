@@ -11,6 +11,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
+  ApiNoContentResponse,
   ApiConflictResponse,
   ApiForbiddenResponse,
   ApiOkResponse,
@@ -24,6 +25,7 @@ import { MetaEmbeddedSignupService } from './meta-embedded-signup.service';
 import { WhatsappTemplateSyncService } from './whatsapp-template-sync.service';
 import { CompleteEmbeddedSignupDto } from '../dto/complete-embedded-signup.dto';
 import { SyncTemplatesDto } from '../dto/sync-templates.dto';
+import { SignupDiagnosticDto } from '../dto/signup-diagnostic.dto';
 
 import { RequirePermissions } from '../../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard';
@@ -41,6 +43,16 @@ import { FeatureKey } from '../../subscription-billing/feature-registry';
 const META_GRAPH_THROTTLE = {
   default: {
     limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 20,
+    ttl: 60_000,
+  },
+};
+
+// Diagnostics are cheap (one log line, no Meta call) but still capped: one
+// attempt emits ~10 events, so 60/min leaves room for retries while a
+// runaway client cannot flood the log group.
+const DIAGNOSTIC_THROTTLE = {
+  default: {
+    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 60,
     ttl: 60_000,
   },
 };
@@ -278,6 +290,39 @@ response then lists the numbers so the user can choose).
       isDefault: account.is_default,
       connectedAt: account.connected_at,
     };
+  }
+
+  @ApiOperation({
+    summary: 'Record a browser-side Embedded Signup diagnostic event',
+    description: `
+**Protected — requires \`whatsapp.accounts.manage\`. Clinic must be active.**
+
+Meta's dialog runs between the clinic's browser and Meta; when it fails, no
+\`/complete\` request is ever made. The frontend reports each stage of an
+attempt here (closed vocabulary, grouped by a per-click \`attemptId\`) so a
+failed connection can be traced in the API logs.
+
+**Security:** accepts no authorization code, token or cookie — the DTO has no
+field for one, and unknown properties are rejected. Nothing is stored; one
+structured log line is written.
+    `.trim(),
+  })
+  @ApiNoContentResponse({ description: 'Recorded.' })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Caller lacks `whatsapp.accounts.manage`, or the clinic is not active.',
+    schema: S_ERROR,
+  })
+  @Throttle(DIAGNOSTIC_THROTTLE)
+  @Post('diagnostics')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_MANAGE)
+  diagnostics(@Body() dto: SignupDiagnosticDto): void {
+    this.signup.recordClientDiagnostic(this.ctx.requireTenantId(), dto);
   }
 
   @ApiOperation({

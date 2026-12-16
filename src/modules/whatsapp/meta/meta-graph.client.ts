@@ -416,6 +416,51 @@ export class MetaGraphClient {
   }
 
   /**
+   * The inverse of `subscribeAppToWaba`: `DELETE /{waba_id}/subscribed_apps`
+   * stops Meta delivering THIS WABA's webhooks to OUR app (documented
+   * response `{ "success": true }`). It touches nothing else at Meta — the
+   * WABA, its numbers, templates and a Coexistence clinic's WhatsApp Business
+   * App all stay exactly as they are.
+   *
+   * Meta answering "not found or not subscribed" (HTTP 404 / code 803) means
+   * there is nothing left to undo, so it resolves as `not_subscribed` rather
+   * than throwing — making a retried or duplicated removal harmless. Every
+   * other failure (permission, timeout, 5xx) propagates for the caller to
+   * report.
+   */
+  async unsubscribeAppFromWaba(
+    wabaId: string,
+    token: string,
+  ): Promise<'unsubscribed' | 'not_subscribed'> {
+    let json: { success?: boolean };
+    try {
+      json = await this.request<{ success?: boolean }>(
+        'DELETE',
+        `${encodeURIComponent(wabaId)}/subscribed_apps`,
+        token,
+      );
+    } catch (err) {
+      const ctx = (err as AppError)?.internalContext as
+        | { httpStatus?: number; metaCode?: number }
+        | undefined;
+      if (
+        err instanceof AppError &&
+        (ctx?.httpStatus === 404 || ctx?.metaCode === 803)
+      ) {
+        return 'not_subscribed';
+      }
+      throw err;
+    }
+    if (json.success !== true) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'Meta did not confirm removing the webhook subscription for this WhatsApp Business Account.',
+      });
+    }
+    return 'unsubscribed';
+  }
+
+  /**
    * Coexistence verification (post-onboarding gate): `GET /{phone_number_id}
    * ?fields=is_on_biz_app,platform_type`. Meta's documented way to confirm a
    * number actually IS on the Cloud API after a Coexistence Embedded Signup —
