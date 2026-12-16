@@ -1,4 +1,9 @@
 import {
+  CapabilityCaller,
+  appointmentCapabilities,
+} from '../appointment/appointment-capabilities';
+import { canViewAppointmentFinancials } from '../../rbac/rbac.constants';
+import {
   QueueDayResult,
   QueueEntryView,
   QueueListResult,
@@ -44,4 +49,58 @@ export function redactQueueDayFinancials(
     delete (row as unknown as Record<string, unknown>).invoice;
   }
   return result;
+}
+
+/**
+ * The response boundary for queue views: attaches the caller's `capabilities`
+ * for each visit (computed BEFORE redaction, from the full view), then
+ * withholds the money fields from a caller who may not see them.
+ */
+export function presentQueueEntry(
+  view: QueueEntryView,
+  caller: CapabilityCaller,
+): QueueEntryView {
+  // A queue entry carries no amount, so it never offers a payment link.
+  const { canCreatePaymentLink: _link, ...capabilities } =
+    appointmentCapabilities(
+      {
+        status: view.appointment.status,
+        paymentStatus: view.appointment.paymentStatus,
+        totalAmount: null,
+      },
+      caller,
+    );
+  view.capabilities = capabilities;
+  return redactQueueEntryFinancials(
+    view,
+    canViewAppointmentFinancials(caller.permissions),
+  );
+}
+
+export function presentQueueList(
+  result: QueueListResult,
+  caller: CapabilityCaller,
+): QueueListResult {
+  for (const entry of result.data) presentQueueEntry(entry, caller);
+  return result;
+}
+
+export function presentQueueDay(
+  result: QueueDayResult,
+  caller: CapabilityCaller,
+): QueueDayResult {
+  for (const row of result.data) {
+    row.capabilities = appointmentCapabilities(
+      {
+        status: row.appointment.status,
+        paymentStatus: row.appointment.paymentStatus,
+        totalAmount: row.appointment.totalAmount,
+      },
+      caller,
+    );
+  }
+  return redactQueueDayFinancials(
+    result,
+    canViewAppointmentFinancials(caller.permissions),
+  );
 }

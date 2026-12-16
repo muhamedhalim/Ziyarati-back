@@ -33,6 +33,8 @@ import {
 import { PaymentMethodService } from './payment-method.service';
 import { chargeClaimBlocks, chargeClaimFree } from './charge-claim';
 import { PlanFitService } from './plan-fit.service';
+import { SystemSettingService } from '../platform/system-setting.service';
+import { platformBillingCurrency } from '../platform/platform-currency';
 import { assertProratedQuoteCurrent } from './upgrade-proration';
 import { parsePlatformInstant } from '../scheduling/timezone.util';
 
@@ -67,6 +69,7 @@ export class BillingService {
     private readonly settlement: InvoiceSettlementService,
     private readonly methods: PaymentMethodService,
     private readonly planFit: PlanFitService,
+    private readonly platformSettings: SystemSettingService,
   ) {}
 
   /**
@@ -597,6 +600,8 @@ export class BillingService {
       totalPaid: +totalPaid.toFixed(2),
       totalOutstanding: +totalOutstanding.toFixed(2),
       byStatus,
+      /** The platform's billing currency (D6) — never the clinic's own currency. */
+      currency: await platformBillingCurrency(this.platformSettings),
     };
   }
 

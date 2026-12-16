@@ -65,8 +65,8 @@ import {
 } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
-  redactAppointmentFinancials,
-  redactAppointmentListFinancials,
+  presentAppointment,
+  presentAppointmentList,
   redactTimelineFinancials,
 } from './appointment-financial-redaction';
 import {
@@ -400,12 +400,12 @@ Doctor, own appointments only (\`appointments.read_own\`).
       query,
       { id: user.id, permissions: user.permissions },
     );
-    result.data = redactAppointmentListFinancials(
+    result.data = presentAppointmentList(
       await this.appointments.withStaffNames(
         this.ctx.requireTenantId(),
         result.data,
       ),
-      canViewAppointmentFinancials(user.permissions),
+      user,
     );
     return result;
   }
@@ -465,10 +465,7 @@ yours".
     await this.appointments.withStaffNames(this.ctx.requireTenantId(), [
       appointment,
     ]);
-    return redactAppointmentFinancials(
-      appointment,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentAppointment(appointment, user);
   }
 
   // ───────────────────────────── Update ──────────────────────────────────── //
@@ -673,10 +670,7 @@ target is a 403, notably a manual \`CONFIRMED\`, which would bypass payment conf
       id,
       dto,
     );
-    return redactAppointmentFinancials(
-      updated,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentAppointment(updated, user);
   }
 
   // ───────────────────────── Follow-up due date ──────────────────────────── //

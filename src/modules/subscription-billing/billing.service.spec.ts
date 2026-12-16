@@ -30,6 +30,7 @@ import {
   MockQueryBuilder,
 } from '../../../test/utils/mock-factories';
 import { PlanFitService } from './plan-fit.service';
+import { SystemSettingService } from '../platform/system-setting.service';
 
 const TENANT = 't1';
 
@@ -97,6 +98,10 @@ describe('BillingService', () => {
         { provide: InvoiceSettlementService, useValue: settlement },
         { provide: PaymentMethodService, useValue: methods },
         { provide: PlanFitService, useValue: planFit },
+        {
+          provide: SystemSettingService,
+          useValue: { getTyped: jest.fn().mockResolvedValue('sar ') },
+        },
       ],
     }).compile();
     service = moduleRef.get(BillingService);
@@ -1013,5 +1018,6 @@ describe('BillingService', () => {
     expect(summary.totalInvoices).toBe(3);
     expect(summary.totalPaid).toBe(200);
     expect(summary.totalOutstanding).toBe(50);
+    expect(summary.currency).toBe('SAR');
   });
 });

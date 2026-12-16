@@ -107,6 +107,7 @@ const S_SUMMARY = {
     totalInvoices: { type: 'number', example: 12 },
     totalPaid: { type: 'number', example: 3588.0 },
     totalOutstanding: { type: 'number', example: 299.0 },
+    currency: { type: 'string', example: 'SAR' },
     byStatus: {
       type: 'object',
       additionalProperties: {

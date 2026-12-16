@@ -37,6 +37,7 @@ import {
   countCapturedInvoice,
 } from '../payments/invoice-meter';
 import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
+import { INVOICEABLE_STATUSES } from './appointment-capabilities';
 import type { CounterPaymentMethod } from '../payments/payments.constants';
 import type { CardType } from '../payments/card-types';
 import {
@@ -140,16 +141,12 @@ interface LockedVisit {
 }
 
 /**
- * The statuses a visit can be invoiced in: confirmed (before the consultation
- * begins), in progress, or completed. Invoicing is a FINANCIAL step that is
+ * The statuses a visit can be invoiced in (owned by `appointment-capabilities`,
+ * which also tells the screens). Invoicing is a FINANCIAL step that is
  * independent of the consultation lifecycle — it never reads or writes the
  * status, the clinical timestamps or the queue entry.
  */
-const INVOICEABLE: readonly AppointmentStatus[] = [
-  AppointmentStatus.CONFIRMED,
-  AppointmentStatus.IN_PROGRESS,
-  AppointmentStatus.COMPLETED,
-];
+const INVOICEABLE = INVOICEABLE_STATUSES;
 
 /**
  * THE visit checkout: "issue the invoice, take the money" for a visit whose

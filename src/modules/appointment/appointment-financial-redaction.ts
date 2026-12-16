@@ -1,5 +1,11 @@
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
+import {
+  AppointmentCapabilities,
+  CapabilityCaller,
+  appointmentCapabilities,
+} from './appointment-capabilities';
 import { TimelineEntry } from './appointment.service';
+import { canViewAppointmentFinancials } from '../../rbac/rbac.constants';
 
 /**
  * Nurse role — response-boundary financial redaction.
@@ -70,4 +76,42 @@ export function redactTimelineFinancials(
     const { refundAmount: _refundAmount, ...rest } = entry.data;
     return { ...entry, data: rest };
   });
+}
+
+/** An appointment as an HTTP response carries it: with the caller's `capabilities`. */
+export type PresentedAppointment<T extends Appointment> = T & {
+  capabilities: AppointmentCapabilities;
+};
+
+/**
+ * The response boundary for one appointment: attaches what the caller may do
+ * with it (`capabilities`, computed BEFORE redaction, from the full row), then
+ * withholds the money fields from a caller who may not see them.
+ */
+export function presentAppointment<T extends Appointment>(
+  appointment: T,
+  caller: CapabilityCaller,
+): PresentedAppointment<T> {
+  if (!appointment) return appointment as PresentedAppointment<T>;
+  const presented = appointment as PresentedAppointment<T>;
+  presented.capabilities = appointmentCapabilities(
+    {
+      status: appointment.status,
+      paymentStatus: appointment.payment_status,
+      totalAmount: appointment.total_amount,
+    },
+    caller,
+  );
+  return redactAppointmentFinancials(
+    presented,
+    canViewAppointmentFinancials(caller.permissions),
+  );
+}
+
+/** Same, for every row of a list response. */
+export function presentAppointmentList<T extends Appointment>(
+  appointments: T[],
+  caller: CapabilityCaller,
+): PresentedAppointment<T>[] {
+  return appointments.map((a) => presentAppointment(a, caller));
 }

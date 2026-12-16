@@ -40,20 +40,16 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import {
-  PERMISSION,
-  ROLE,
-  canViewAppointmentFinancials,
-} from '../../rbac/rbac.constants';
+import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { FeatureKey } from '../entitlements/feature-registry';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {
-  redactQueueDayFinancials,
-  redactQueueEntryFinancials,
-  redactQueueListFinancials,
+  presentQueueDay,
+  presentQueueEntry,
+  presentQueueList,
 } from './patient-queue-financial-redaction';
 
 /**
@@ -192,10 +188,7 @@ export class PatientQueueController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueListResult> {
     const result = await this.queue.list(this.ctx.requireTenantId(), user, dto);
-    return redactQueueListFinancials(
-      result,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueList(result, user);
   }
 
   /**
@@ -213,10 +206,7 @@ export class PatientQueueController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueDayResult> {
     const result = await this.queue.day(this.ctx.requireTenantId(), user, dto);
-    return redactQueueDayFinancials(
-      result,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueDay(result, user);
   }
 
   /** حضر — mark the patient arrived (creates / revives the queue entry). */
@@ -235,10 +225,7 @@ export class PatientQueueController {
       user.id,
       appointmentId,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   /** لم يحضر — mark the patient absent (appointment becomes NO_SHOW). */
@@ -275,10 +262,7 @@ export class PatientQueueController {
       user.id,
       appointmentId,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   /** The branches this caller may pick in the queue's branch selector (FR-Q014). */
@@ -306,10 +290,7 @@ export class PatientQueueController {
       user.id,
       dto,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   @Post(':id/call')
@@ -323,10 +304,7 @@ export class PatientQueueController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueEntryView> {
     const view = await this.queue.call(this.ctx.requireTenantId(), user.id, id);
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   @Post(':id/start')
@@ -344,10 +322,7 @@ export class PatientQueueController {
       user.id,
       id,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   @Post(':id/complete')
@@ -365,10 +340,7 @@ export class PatientQueueController {
       user.id,
       id,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   @Post(':id/skip')
@@ -382,10 +354,7 @@ export class PatientQueueController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueEntryView> {
     const view = await this.queue.skip(this.ctx.requireTenantId(), user.id, id);
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   @Post(':id/recall')
@@ -403,10 +372,7 @@ export class PatientQueueController {
       user.id,
       id,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 
   @Post(':id/no-show')
@@ -424,9 +390,6 @@ export class PatientQueueController {
       user.id,
       id,
     );
-    return redactQueueEntryFinancials(
-      view,
-      canViewAppointmentFinancials(user.permissions),
-    );
+    return presentQueueEntry(view, user);
   }
 }

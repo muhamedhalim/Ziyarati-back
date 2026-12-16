@@ -29,6 +29,7 @@ import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import { isScopedToOwnStaff } from '../../rbac/rbac.constants';
+import type { AppointmentCapabilities } from '../appointment/appointment-capabilities';
 import { CheckInQueueDto } from './dto/check-in-queue.dto';
 import { QueryQueueDto } from './dto/query-queue.dto';
 import { QueryQueueDayDto } from './dto/query-queue-day.dto';
@@ -89,6 +90,8 @@ export interface QueueEntryView {
     reason: 'AWAITING_CONFIRMATION';
     requires: 'CONFIRM_APPOINTMENT';
   };
+  /** What the caller may do with this visit's money; set at the response boundary. */
+  capabilities?: Omit<AppointmentCapabilities, 'canCreatePaymentLink'>;
 }
 
 export interface QueueListResult {
@@ -145,6 +148,8 @@ export interface QueueDayRow {
     reason: 'AWAITING_CONFIRMATION';
     requires: 'CONFIRM_APPOINTMENT';
   };
+  /** What the caller may do with this visit's money; set at the response boundary. */
+  capabilities?: AppointmentCapabilities;
 }
 
 export interface QueueDayResult {
