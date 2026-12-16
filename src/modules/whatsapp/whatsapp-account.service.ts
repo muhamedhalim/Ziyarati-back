@@ -259,15 +259,37 @@ export class WhatsappAccountService {
   async remove(tenantId: string, id: string): Promise<void> {
     const account = await this.loadEntity(tenantId, id);
     const wabaId = account.waba_id ?? null;
-    const encryptedToken = account.access_token ?? null;
 
-    const lastOnWaba = await this.dataSource.transaction(async (mgr) => {
-      if (wabaId) await this.lockWaba(mgr, wabaId);
-      await mgr.getRepository(WhatsappAccount).softRemove(account);
-      return wabaId
-        ? (await this.liveAccountsOnWaba(mgr, wabaId)) === 0
-        : false;
-    });
+    const { lastOnWaba, encryptedToken } = await this.dataSource.transaction(
+      async (mgr) => {
+        if (wabaId) await this.lockWaba(mgr, wabaId);
+        const repo = mgr.getRepository(WhatsappAccount);
+        // Re-read under the lock: a concurrent DELETE of the same number may
+        // have committed since `loadEntity`, and a reconnect may have moved the
+        // row to another WABA (then the lock above is the wrong one).
+        const current = await repo.findOne({
+          where: { id, tenant: { id: tenantId }, deleted_at: IsNull() },
+        });
+        if (!current) {
+          throw new AppError(ErrorCode.NOT_FOUND, {
+            message: 'WhatsApp account not found',
+          });
+        }
+        if ((current.waba_id ?? null) !== wabaId) {
+          throw new AppError(ErrorCode.CONFLICT, {
+            message:
+              'This WhatsApp number was reconnected while it was being removed. Refresh and try again.',
+          });
+        }
+        await repo.softRemove(current);
+        return {
+          lastOnWaba: wabaId
+            ? (await this.liveAccountsOnWaba(mgr, wabaId)) === 0
+            : false,
+          encryptedToken: current.access_token ?? null,
+        };
+      },
+    );
 
     if (!wabaId || !lastOnWaba) return;
     if (!encryptedToken) {

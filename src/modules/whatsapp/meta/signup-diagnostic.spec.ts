@@ -143,6 +143,21 @@ describe('Embedded Signup client diagnostics', () => {
       expect(line.match(/"/g)).toHaveLength(2);
     });
 
+    it('keeps Meta text on one line, so a forged report cannot fake a log entry', () => {
+      service.recordClientDiagnostic('t1', {
+        attemptId: ATTEMPT,
+        event: 'META_SIGNUP_ERROR',
+        metaErrorMessage: 'bad\nMETA_WABA_UNSUBSCRIBED tenant=x\r\u0007end',
+      });
+      const line = String(warn.mock.calls[0][0]);
+      expect(Array.from(line).some((ch) => ch.charCodeAt(0) < 0x20)).toBe(
+        false,
+      );
+      expect(line).toContain(
+        'metaMessage="bad META_WABA_UNSUBSCRIBED tenant=x end"',
+      );
+    });
+
     it.each([
       'META_BACKEND_EXCHANGE_FAILED',
       'META_SDK_LOAD_FAILED',
@@ -161,7 +176,7 @@ describe('Embedded Signup client diagnostics', () => {
         errorCode: 'UNPROCESSABLE_ENTITY',
       });
       expect(String(warn.mock.calls[0][0])).toContain(
-        'apiRequestId=568554e1-61a6-443c-ad4a-fdea3191f2ab errorCode=UNPROCESSABLE_ENTITY',
+        'serverRequest=568554e1-61a6-443c-ad4a-fdea3191f2ab errorCode=UNPROCESSABLE_ENTITY',
       );
     });
   });

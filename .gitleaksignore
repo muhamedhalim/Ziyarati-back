@@ -125,3 +125,6 @@ c5cfc8b03525024b81e16a82e0ea5d3e07390df1:src/modules/zatca/webhooks/webhook-sign
 c5cfc8b03525024b81e16a82e0ea5d3e07390df1:test/zatca-submission.e2e-spec.ts:generic-api-key:51
 c5cfc8b03525024b81e16a82e0ea5d3e07390df1:test/zatca-submission.e2e-spec.ts:generic-api-key:52
 c5cfc8b03525024b81e16a82e0ea5d3e07390df1:test/zatca-submission.e2e-spec.ts:generic-api-key:53
+# Reviewed 2026-12-16: an HTTP request id (a UUID) in a log-line assertion, under the old log key
+# `apiRequestId=`; generic-api-key matched the word "api". Not a credential. The key is now `serverRequest=`.
+91d3d7fa2118b7cc63e7f73a9796638e0e2e3984:src/modules/whatsapp/meta/signup-diagnostic.spec.ts:generic-api-key:164

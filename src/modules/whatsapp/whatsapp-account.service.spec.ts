@@ -401,6 +401,9 @@ describe('WhatsappAccountService', () => {
       access_token: 'enc:v1:tok',
       ...over,
     });
+    // `remove` reads the row twice: `loadEntity`, then again under the lock.
+    const readsLive = (row: Record<string, unknown>) =>
+      accounts.findOne.mockResolvedValueOnce(row).mockResolvedValueOnce(row);
 
     it('soft-removes so the phone number can be reconnected later', async () => {
       accounts.findOne.mockResolvedValue({ id: 'acc-1', branch: null });
@@ -436,9 +439,7 @@ describe('WhatsappAccountService', () => {
     });
 
     it('unsubscribes the app from the WABA when the last live number on it is removed', async () => {
-      accounts.findOne
-        .mockResolvedValueOnce(connected())
-        .mockResolvedValue(null);
+      readsLive(connected()).mockResolvedValue(null);
       accounts.count.mockResolvedValueOnce(0);
 
       await service.remove(TENANT, 'acc-1');
@@ -461,9 +462,7 @@ describe('WhatsappAccountService', () => {
 
     it('commits the local delete BEFORE calling Meta', async () => {
       const order: string[] = [];
-      accounts.findOne
-        .mockResolvedValueOnce(connected())
-        .mockResolvedValue(null);
+      readsLive(connected()).mockResolvedValue(null);
       accounts.count.mockResolvedValueOnce(0);
       accounts.softRemove.mockImplementationOnce(async (e: unknown) => {
         order.push('softRemove');
@@ -480,7 +479,7 @@ describe('WhatsappAccountService', () => {
     });
 
     it('keeps the subscription while another live number still uses the WABA', async () => {
-      accounts.findOne.mockResolvedValueOnce(connected());
+      readsLive(connected());
       accounts.count.mockResolvedValueOnce(1);
 
       await service.remove(TENANT, 'acc-1');
@@ -490,7 +489,7 @@ describe('WhatsappAccountService', () => {
     });
 
     it('does not call Meta for an account that never had a WABA', async () => {
-      accounts.findOne.mockResolvedValueOnce({ id: 'acc-1', branch: null });
+      readsLive({ id: 'acc-1', branch: null });
 
       await service.remove(TENANT, 'acc-1');
 
@@ -499,7 +498,7 @@ describe('WhatsappAccountService', () => {
     });
 
     it('skips Meta when the account never received a credential', async () => {
-      accounts.findOne.mockResolvedValueOnce(connected({ access_token: null }));
+      readsLive(connected({ access_token: null }));
       accounts.count.mockResolvedValueOnce(0);
 
       await service.remove(TENANT, 'acc-1');
@@ -516,7 +515,7 @@ describe('WhatsappAccountService', () => {
           'warn',
         )
         .mockImplementation(() => undefined);
-      accounts.findOne.mockResolvedValueOnce(connected());
+      readsLive(connected());
       accounts.count.mockResolvedValueOnce(0);
       graph.unsubscribeAppFromWaba.mockRejectedValueOnce(
         new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
@@ -542,8 +541,7 @@ describe('WhatsappAccountService', () => {
     });
 
     it('restores the subscription when a signup saved a live row on the WABA meanwhile', async () => {
-      accounts.findOne
-        .mockResolvedValueOnce(connected())
+      readsLive(connected())
         // re-check after unsubscribe: a reconnect landed in between
         .mockResolvedValueOnce({ id: 'acc-2', access_token: 'enc:v1:new' });
       accounts.count.mockResolvedValueOnce(0);
@@ -564,8 +562,7 @@ describe('WhatsappAccountService', () => {
     });
 
     it('a duplicate remove of the same account is a 404 and never calls Meta twice', async () => {
-      accounts.findOne
-        .mockResolvedValueOnce(connected())
+      readsLive(connected())
         .mockResolvedValueOnce(null) // restore re-check: none live
         .mockResolvedValueOnce(null); // second DELETE: soft-deleted rows are invisible
       accounts.count.mockResolvedValueOnce(0);
@@ -577,6 +574,54 @@ describe('WhatsappAccountService', () => {
 
       expect(graph.unsubscribeAppFromWaba).toHaveBeenCalledTimes(1);
       expect(accounts.softRemove).toHaveBeenCalledTimes(1);
+    });
+
+    it('a concurrent DELETE that committed first makes this one a 404 with no second Meta call', async () => {
+      accounts.findOne
+        .mockResolvedValueOnce(connected()) // loadEntity, before the lock
+        .mockResolvedValueOnce(null); // under the lock: already soft-deleted
+
+      await expect(service.remove(TENANT, 'acc-1')).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+
+      expect(accounts.findOne).toHaveBeenLastCalledWith({
+        where: {
+          id: 'acc-1',
+          tenant: { id: TENANT },
+          deleted_at: expect.anything(),
+        },
+      });
+      expect(accounts.softRemove).not.toHaveBeenCalled();
+      expect(graph.unsubscribeAppFromWaba).not.toHaveBeenCalled();
+    });
+
+    it('refuses (409) when a reconnect moved the number to another WABA mid-removal', async () => {
+      accounts.findOne
+        .mockResolvedValueOnce(connected())
+        .mockResolvedValueOnce(connected({ waba_id: '5550002' }));
+
+      await expect(service.remove(TENANT, 'acc-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+
+      expect(accounts.softRemove).not.toHaveBeenCalled();
+      expect(graph.unsubscribeAppFromWaba).not.toHaveBeenCalled();
+    });
+
+    it("unsubscribes with the row's CURRENT credential (a reconnect may have rotated it)", async () => {
+      accounts.findOne
+        .mockResolvedValueOnce(connected())
+        .mockResolvedValueOnce(connected({ access_token: 'enc:v1:rotated' }))
+        .mockResolvedValue(null);
+      accounts.count.mockResolvedValueOnce(0);
+
+      await service.remove(TENANT, 'acc-1');
+
+      expect(graph.unsubscribeAppFromWaba).toHaveBeenCalledWith(
+        '5550001',
+        'plain(enc:v1:rotated)',
+      );
     });
   });
 });

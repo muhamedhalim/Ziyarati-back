@@ -150,12 +150,13 @@ export class MetaEmbeddedSignupService {
     add('phone', dto.phoneNumberId);
     add('metaCode', dto.metaErrorCode);
     add('metaSession', dto.metaSessionId);
-    add('apiRequestId', dto.requestId);
+    add('serverRequest', dto.requestId);
     add('errorCode', dto.errorCode);
     add('elapsedMs', dto.elapsedMs);
     if (dto.metaErrorMessage) {
       parts.push(
-        `metaMessage="${scrubFailureReason(dto.metaErrorMessage, 300).replace(/"/g, "'")}"`,
+        // One line, no quote breakout: a forged report cannot fake a log line.
+        `metaMessage="${oneLine(scrubFailureReason(dto.metaErrorMessage, 300)).replace(/"/g, "'")}"`,
       );
     }
     const line = parts.join(' ');
@@ -898,4 +899,14 @@ export class MetaEmbeddedSignupService {
       });
     }
   }
+}
+
+/** Control characters and runs of whitespace become one space. */
+function oneLine(text: string): string {
+  return Array.from(text, (ch) => {
+    const c = ch.charCodeAt(0);
+    return c < 0x20 || c === 0x7f ? ' ' : ch;
+  })
+    .join('')
+    .replace(/\s+/g, ' ');
 }
