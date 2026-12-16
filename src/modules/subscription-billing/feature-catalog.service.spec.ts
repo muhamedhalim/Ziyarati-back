@@ -6,7 +6,7 @@ import { FeatureCatalogService } from './feature-catalog.service';
 import { FeatureFlagService } from './feature-flag.service';
 import { FeatureResolverService } from './feature-resolver.service';
 import { AccessCacheService } from './access-cache.service';
-import { FeatureKey } from './feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import {
   FeatureFlag,

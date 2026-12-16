@@ -39,15 +39,15 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
 import {
   MAX_UPLOAD_BYTES,
   MulterLimitsWithNestingDepth,
 } from '../storage/storage.constants';
 import { UploadedFileLike } from '../storage/uploads.controller';
 import { AppError, ErrorCode } from '../../common/errors';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 /** ZT-004b: bounds field-name nesting depth and non-file field count. */

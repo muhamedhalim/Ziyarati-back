@@ -12,7 +12,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { MetricsService } from '../../metrics/metrics.service';
 
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import {
   CONVERSATION_AI_MODE,

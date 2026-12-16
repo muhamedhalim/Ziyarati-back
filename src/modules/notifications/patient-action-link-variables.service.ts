@@ -9,7 +9,7 @@ import { DEFAULT_MARKETPLACE_URL } from '../attribution/attribution.constants';
 import { PatientActionLinkService } from '../patient-actions/patient-action-link.service';
 import { reviewWindowState } from '../patient-portal/patient-reviews.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   appointmentAcceptsLinks,
   LINK_VARIABLE,

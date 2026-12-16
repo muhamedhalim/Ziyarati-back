@@ -12,7 +12,10 @@ import {
 import { countResource } from './resource-counts';
 import { readCapacityMap } from './tenant-entitlement-ledger.service';
 import { findActiveOverride } from './tenant-usage-limit-override.service';
-import { RESOURCE_LIMIT_MAP, ResourceMetric } from './usage-metric';
+import {
+  RESOURCE_LIMIT_MAP,
+  ResourceMetric,
+} from '../entitlements/usage-metric';
 
 /**
  * SUB-17 — whether a clinic's CURRENT holdings fit inside a plan.

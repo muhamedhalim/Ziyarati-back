@@ -40,7 +40,7 @@ import { ReceiptTemplate } from '../../modules/documents/templates/receipt.templ
 import { StorageService } from '../../modules/storage/storage.service';
 import { ReportExportService } from '../../modules/report-export/report-export.service';
 import { AccessControlService } from '../../modules/subscription-billing/access-control.service';
-import { FeatureKey } from '../../modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../../modules/entitlements/feature-registry';
 
 /**
  * Consumes the `analytics` queue. Each job is either a scheduled SWEEP

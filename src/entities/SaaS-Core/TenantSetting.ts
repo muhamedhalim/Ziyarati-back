@@ -6,7 +6,7 @@ import {
   JoinColumn,
   Check,
 } from 'typeorm';
-import { Tenant } from '../SaaS-Core/Tenant';
+import { Tenant } from './Tenant';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 @Entity('tenant_settings')

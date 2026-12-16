@@ -8,10 +8,17 @@ import { join } from 'node:path';
  * every public query builds its SELECT list by hand.
  */
 describe('public pages show the charged currency', () => {
-  const source = readFileSync(
-    join(__dirname, 'public-discovery.service.ts'),
-    'utf8',
-  );
+  // The discovery service is split over units (audit P-02): the expression is
+  // defined in the shared module and the queries live in the units.
+  const source = [
+    'public-discovery.shared.ts',
+    'public-discovery.service.ts',
+    'clinic-directory.ts',
+    'clinic-facts.ts',
+    'public-media-resolver.ts',
+  ]
+    .map((f) => readFileSync(join(__dirname, f), 'utf8'))
+    .join('\n');
 
   it('defines the one currency expression, settings first', () => {
     expect(source).toContain(

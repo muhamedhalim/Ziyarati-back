@@ -2,15 +2,15 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
 import { SubscriptionAccessGuard } from './subscription-access.guard';
-import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../decorators/require-active-subscription.decorator';
-import { REQUIRE_FEATURE_KEY } from '../decorators/require-feature.decorator';
+import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../../entitlements/decorators/require-active-subscription.decorator';
+import { REQUIRE_FEATURE_KEY } from '../../entitlements/decorators/require-feature.decorator';
 import { AccessControlService } from '../access-control.service';
-import { FeatureKey } from '../feature-registry';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
   TenantAccessDecision,
-} from '../tenant-access-decision';
+} from '../../entitlements/tenant-access-decision';
 import { ErrorCode } from '../../../common/errors';
 import { ALLOW_FOR_PLAN_RECONCILIATION_KEY } from './reconciliation-key';
 import { isPlanReconciliationRequest } from './reconciliation-request';

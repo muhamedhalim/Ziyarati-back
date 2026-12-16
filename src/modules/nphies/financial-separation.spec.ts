@@ -105,7 +105,7 @@ export function findViolations(file: string, text: string): Violation[] {
   const code = stripComments(text);
   const found: Violation[] = [];
 
-  // 1. imports (static `from '...'` and `import('...')`, `require('...')`)
+  // 1. imports (static `from '.'` and `import('.')`, `require('.')`)
   const importRe = /(?:from\s+|import\(\s*|require\(\s*)['"]([^'"]+)['"]/g;
   for (const m of code.matchAll(importRe)) {
     const spec = m[1];

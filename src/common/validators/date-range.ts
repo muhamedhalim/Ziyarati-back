@@ -7,7 +7,7 @@ import {
   PLATFORM_TIME_ZONE,
   platformToday,
   zonedDayBoundsUtc,
-} from '../../modules/scheduling/timezone.util';
+} from '../time/timezone.util';
 
 const TIME_OF_DAY = /^\d{2}:\d{2}(?::\d{2})?$/;
 

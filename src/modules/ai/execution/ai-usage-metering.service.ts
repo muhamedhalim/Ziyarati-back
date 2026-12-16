@@ -3,7 +3,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { AiMessage } from '../../../entities/AI Agent/AiMessage';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { UsageService } from '../../subscription-billing/usage.service';
-import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../../entitlements/usage-metric';
 import { AI_MESSAGE_ROLE, currentPeriodMonth } from '../ai.constants';
 
 /** Which allowance paid for the turn's 1-token admission (see `UsageService`). */

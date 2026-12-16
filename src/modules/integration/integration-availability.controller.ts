@@ -11,10 +11,10 @@ import { AvailabilityQueryDto } from '../scheduling/dto/availability-query.dto';
 import { ApiKeyProtected } from '../platform/decorators/api-key-protected.decorator';
 import { INTEGRATION_SCOPE } from '../platform/integration-scopes.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
 import { IntegrationDayWindowsDto } from './dto/integration-response.dto';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * Read-only external view of free/busy windows for a staff member on a given

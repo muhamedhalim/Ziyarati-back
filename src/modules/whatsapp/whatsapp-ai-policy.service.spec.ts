@@ -10,11 +10,11 @@ import { Conversation } from '../../entities/Conversations/Conversation';
 import { Customer } from '../../entities/CRM/Customer';
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../subscription-billing/tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 import { MetricsService } from '../../metrics/metrics.service';
 import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';

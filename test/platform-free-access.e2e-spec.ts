@@ -64,8 +64,8 @@ import { SubscriptionStatus } from '../src/entities/enums';
 import { ROLE } from '../src/rbac/rbac.constants';
 import { AccessControlService } from '../src/modules/subscription-billing/access-control.service';
 import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
-import { AccessSource } from '../src/modules/subscription-billing/tenant-access-decision';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
+import { AccessSource } from '../src/modules/entitlements/tenant-access-decision';
 import {
   FREE_ACCESS_MAX_DURATION_DAYS,
   FREE_ACCESS_MIN_DURATION_DAYS,

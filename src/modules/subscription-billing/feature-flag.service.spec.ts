@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { FeatureFlagService } from './feature-flag.service';
-import { FeatureKey } from './feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   FeatureFlag,
   FeatureFlagSource,

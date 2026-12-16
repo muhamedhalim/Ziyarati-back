@@ -35,7 +35,7 @@ import { TenantMetricCreditsService } from '../src/modules/subscription-billing/
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 import { Subscription } from '../src/entities/SaaS-Core/Subscription';
 import { BillingCycle } from '../src/entities/enums';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 
 const API = '/api/v1';
 

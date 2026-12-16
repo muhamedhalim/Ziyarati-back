@@ -25,8 +25,8 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 const S_ERROR = {
   type: 'object',

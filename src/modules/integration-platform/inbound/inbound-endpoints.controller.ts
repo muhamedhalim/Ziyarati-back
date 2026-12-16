@@ -40,8 +40,8 @@ import {
   LEGACY_WEBHOOK_SIGNATURE_SCHEMES,
   WEBHOOK_SIGNATURE_SCHEMES,
 } from '../integration-platform.constants';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin management of inbound webhook endpoints + delivery history

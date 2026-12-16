@@ -6,7 +6,7 @@ import {
   decideTransmit,
   isCredentialUsable,
 } from './transmit-guard';
-import { AccessSource } from '../../subscription-billing/tenant-access-decision';
+import { AccessSource } from '../../entitlements/tenant-access-decision';
 
 const NOW = new Date('2026-11-28T10:00:00Z');
 const cred = (over: Partial<CredentialFacts> = {}): CredentialFacts => ({

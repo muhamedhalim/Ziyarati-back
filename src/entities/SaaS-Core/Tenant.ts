@@ -9,7 +9,7 @@ import {
   DeleteDateColumn,
 } from 'typeorm';
 
-import { TenantSetting } from '../SaaS-Core/TenantSetting';
+import { TenantSetting } from './TenantSetting';
 import { Branch } from './Branch';
 import { Subscription } from './Subscription';
 import { TenantVerificationDocument } from './TenantVerificationDocument';

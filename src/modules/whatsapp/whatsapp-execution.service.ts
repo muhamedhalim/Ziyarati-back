@@ -25,7 +25,7 @@ import {
   templateWabaId,
 } from './template-waba.util';
 import { UsageService } from '../subscription-billing/usage.service';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
 import {
   WHATSAPP_CHANNEL,
@@ -352,7 +352,7 @@ export class WhatsappExecutionService {
 
     let result;
     try {
-      result = await this.messaging.send({
+      result = await this.messaging.sendAdmittedTemplate({
         tenantId,
         accountId: account.id,
         mode: account.mode,

@@ -19,7 +19,7 @@ import {
   parseBooleanCell,
   parseXlsxRows,
   titleCase,
-} from '../../common/import/xlsx-row-parser';
+} from '../storage/xlsx-row-parser';
 import type { UploadedFileLike } from '../storage/uploads.controller';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { ServiceService } from './service.service';

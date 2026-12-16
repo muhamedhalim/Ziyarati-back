@@ -9,8 +9,8 @@ import {
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
-import { UserRole } from '../Auth&RBAC/UserRole';
-import { RolePermission } from '../Auth&RBAC/RolePermission';
+import { UserRole } from './UserRole';
+import { RolePermission } from './RolePermission';
 
 @Entity('roles')
 export class Role {

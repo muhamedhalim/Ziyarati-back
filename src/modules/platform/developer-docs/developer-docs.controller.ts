@@ -5,8 +5,8 @@ import { RequireAnyPermission } from '../../auth/decorators/require-any-permissi
 import { PermissionsGuard } from '../../auth/guards/permissions.guard';
 import { PERMISSION } from '../../../rbac/rbac.constants';
 import { ActiveTenantGuard } from '../../../core/tenant-context/active-tenant.guard';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import { AppError, ErrorCode } from '../../../common/errors';
 
 import { DeveloperDocsRegistry } from './developer-docs.registry';

@@ -1,8 +1,8 @@
 import type { Request } from 'express';
 
 import { AccessControlService } from '../access-control.service';
-import { FeatureKey } from '../feature-registry';
-import { TenantAccessDecision } from '../tenant-access-decision';
+import { FeatureKey } from '../../entitlements/feature-registry';
+import { TenantAccessDecision } from '../../entitlements/tenant-access-decision';
 import { AppError, ErrorCode } from '../../../common/errors';
 
 /** Where the per-request memo lives. Symbol-keyed so it cannot collide. */

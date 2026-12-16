@@ -15,8 +15,8 @@ import { TenantEntitlementLedgerService } from './tenant-entitlement-ledger.serv
 import { TenantMetricCreditsService } from './tenant-metric-credits.service';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { FeatureGuard } from './guards/feature.guard';
-import { FeatureKey } from './feature-registry';
-import { COUNT_LIMIT } from './usage-metric';
+import { FeatureKey } from '../entitlements/feature-registry';
+import { COUNT_LIMIT } from '../entitlements/usage-metric';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
 import { SubscriptionStatus } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';

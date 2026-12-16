@@ -32,8 +32,8 @@ import {
 } from '../integration-audit.service';
 import { QueryMappingsDto } from '../dto/query-mappings.dto';
 import { RelinkMappingDto } from '../dto/relink-mapping.dto';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin viewer + lifecycle for external-id ⇄ internal-id mappings

@@ -1,4 +1,4 @@
-import { hasHs256Signature } from '../../modules/auth/jwt-secret-window';
+import { hasHs256Signature } from '../../auth/jwt-secret-window';
 
 /**
  * SIA-07: the subject of a signed, unexpired ACCESS token, or `undefined`.

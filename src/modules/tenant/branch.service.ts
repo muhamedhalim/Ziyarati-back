@@ -12,7 +12,7 @@ import { UpdateBranchDto } from './dto/update-branch.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import { isValidPostalCode } from '../../common/validators/postal-code';
 import { UsageService } from '../subscription-billing/usage.service';
-import { COUNT_LIMIT } from '../subscription-billing/usage-metric';
+import { COUNT_LIMIT } from '../entitlements/usage-metric';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { BranchCity, BranchCityService } from './branch-city.service';

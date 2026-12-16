@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { AI_TOOL } from './ai-tools.constants';
 import { type ToolResult } from './ai-tool-args';
-import { AiToolHandlerBase } from './ai-tool-handler.base';
+import { AiToolHandlerBase, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps } from './ai-tool-handler.base';
+import type { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
+import type { BranchService } from '../../tenant/branch.service';
 import type { ToolContext } from './ai-tool-dispatch.service';
 import {
   classificationHint,
@@ -15,6 +17,29 @@ import {
 // the booking selection is now owned by the `booking_*` state machine
 // (`WhatsappBookingToolHandler`), and these lists are staff/dashboard tools.
 export class OwnClinicToolHandler extends AiToolHandlerBase {
+  private readonly branches: BranchService;
+  private readonly discovery: PublicDiscoveryService;
+
+  constructor(deps: OwnClinicToolDeps) {
+    super(deps);
+    this.branches = deps.branches;
+    this.discovery = deps.discovery;
+  }
+
+  /** The own-clinic discovery tools this handler runs (see `AiToolRoute`). */
+  routes(): AiToolRoutes {
+    return {
+      [AI_TOOL.LIST_CLINIC_BRANCHES]: {
+        run: (ctx) => this.listClinicBranches(ctx),
+      },
+      [AI_TOOL.LIST_CLINIC_DOCTORS]: {
+        run: (ctx, args) => this.listClinicDoctors(ctx, args),
+      },
+      [AI_TOOL.LIST_CLINIC_SERVICES]: {
+        run: (ctx, args) => this.listClinicServices(ctx, args),
+      },
+    };
+  }
   /**
    * A clinic with ONE active branch has no choice to make, so a call that omits
    * `branchId` means that branch. A guest's branch comes from the booking
@@ -193,3 +218,7 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
   // ─────────────────────────────── Tools ─────────────────────────────────── //
 
 }
+
+/** What this handler uses (audit P-05). */
+export type OwnClinicToolDeps = AiToolHandlerCore &
+  Pick<AiToolHandlerDeps, 'branches' | 'discovery'>;

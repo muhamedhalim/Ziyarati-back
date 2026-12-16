@@ -19,7 +19,10 @@ import {
   type OverageLine,
 } from './activation-quote';
 import { TenantTrialService } from './tenant-trial.service';
-import { USAGE_METRIC_MAP, type UsageMetric } from './usage-metric';
+import {
+  USAGE_METRIC_MAP,
+  type UsageMetric,
+} from '../entitlements/usage-metric';
 
 export interface ActivationQuote {
   plan: { id: string; name: string; priceMinor: number };

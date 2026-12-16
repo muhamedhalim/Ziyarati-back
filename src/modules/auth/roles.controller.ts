@@ -12,9 +12,9 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,

@@ -1,7 +1,7 @@
 import { DataSource, EntityManager } from 'typeorm';
 
 import { TenantMetricCreditsService } from './tenant-metric-credits.service';
-import { USAGE_METRIC } from './usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 
 const TENANT = 't1';
 

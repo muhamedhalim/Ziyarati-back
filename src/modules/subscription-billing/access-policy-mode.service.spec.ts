@@ -5,8 +5,11 @@ import {
   ACCESS_POLICY_MODE,
   AccessPolicyModeService,
 } from './access-policy-mode.service';
-import { AccessSource, QuotaPolicy } from './tenant-access-decision';
-import { FeatureKey } from './feature-registry';
+import {
+  AccessSource,
+  QuotaPolicy,
+} from '../entitlements/tenant-access-decision';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 const decision = (tenantId = 't1') => ({
   allowed: false,

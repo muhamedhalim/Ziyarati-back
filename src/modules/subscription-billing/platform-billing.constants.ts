@@ -117,4 +117,4 @@ export function freeAccessNoticesEnabled(config: ConfigService): boolean {
  * `from './platform-billing.constants'` imports keep working. The string
  * values are unchanged; only the member names were clarified.
  */
-export { AccessSource } from './tenant-access-decision';
+export { AccessSource } from '../entitlements/tenant-access-decision';

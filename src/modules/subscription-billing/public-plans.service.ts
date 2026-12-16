@@ -10,7 +10,7 @@ import { BillingCycle, CustomCycleUnit } from '../../entities/enums';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { PLAN_LIMIT_FIELDS } from './plan-admin.service';
 import { PlanLimitStatusService } from './plan-limit-status.service';
-import { planAllowanceFeaturesOf } from './feature-registry';
+import { planAllowanceFeaturesOf } from '../entitlements/feature-registry';
 import { SubscriptionService } from './subscription.service';
 
 /** One configured limit. A limit that is "not configured" is omitted entirely. */

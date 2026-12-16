@@ -30,6 +30,10 @@ import { StaffCommissionService } from './staff-commission.service';
 import { StaffRatingService } from './staff-rating.service';
 
 import { StaffController } from './staff.controller';
+import { StaffSelfController } from './staff-self.controller';
+import { StaffAssignmentsController } from './staff-assignments.controller';
+import { StaffSchedulesController } from './staff-schedules.controller';
+import { StaffPerformanceController } from './staff-performance.controller';
 import { WorkingHoursController } from './working-hours.controller';
 
 import { AuthModule } from '../auth/auth.module';
@@ -86,7 +90,17 @@ import { StaffImportService } from './staff-import.service';
     StorageModule,
     StaffCompensationModule,
   ],
-  controllers: [StaffImportController, StaffController, WorkingHoursController],
+  // Order is load-bearing: static paths (import, `me`) before StaffController's
+  // `:id`. Pinned by staff-controllers-order.spec.ts.
+  controllers: [
+    StaffImportController,
+    StaffSelfController,
+    StaffController,
+    StaffAssignmentsController,
+    StaffSchedulesController,
+    StaffPerformanceController,
+    WorkingHoursController,
+  ],
   providers: [
     StaffService,
     StaffImportService,

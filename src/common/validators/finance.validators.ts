@@ -9,9 +9,9 @@ import {
   ValidationOptions,
 } from 'class-validator';
 
-import { SUPPORTED_PAYMENT_CURRENCIES } from '../../modules/payments/payments.constants';
+import { SUPPORTED_PAYMENT_CURRENCIES } from '../utils/currency-code.util';
 import { MONEY_MAX } from './limits';
-import { platformToday } from '../../modules/scheduling/timezone.util';
+import { platformToday } from '../time/timezone.util';
 
 /**
  * Shared DTO validators for every financial write (spec 018, data-model §5).

@@ -54,7 +54,7 @@ import { QueueService } from '../src/queue/queue.service';
 import { MetricsService } from '../src/metrics/metrics.service';
 import { JOB, QUEUE, bullPrefix } from '../src/queue/queue.constants';
 import { blockingConnectionOptions } from '../src/queue/redis.config';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 
 import { Payment } from '../src/entities/Payments/Payment';
 import { RefundService } from '../src/modules/payments/refund.service';

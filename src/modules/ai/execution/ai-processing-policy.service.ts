@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { AppError, ErrorCode } from '../../../common/errors';
 import { AccessControlService } from '../../subscription-billing/access-control.service';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 import { AiDataResidencyService } from './ai-data-residency.service';
 import { AiExecutionPolicyService } from './ai-execution-policy.service';

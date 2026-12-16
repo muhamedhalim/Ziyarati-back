@@ -10,25 +10,8 @@ import { testAwareLimit } from '../../common/throttler/test-aware-limit';
  */
 export const DEFAULT_PAYMENT_CURRENCY = 'SAR';
 
-/**
- * FIN-007 — currencies a payment / settlement may be denominated in (ISO 4217,
- * upper-case). Free text used to reach the gateway and the settlement sums.
- *
- * FIN-X6: KWD, BHD, OMR and JOD are deliberately NOT here. They have three decimal
- * places, while every money column is numeric(14,2) and amounts are compared in
- * x100 cents: a payment in one of them would be silently rounded to two places.
- * (Tap's own formatting helpers still understand them, so a webhook for one is read
- * correctly.) Add them back only together with three-decimal storage.
- */
-export const SUPPORTED_PAYMENT_CURRENCIES = [
-  'SAR',
-  'AED',
-  'QAR',
-  'EGP',
-  'USD',
-  'EUR',
-  'GBP',
-] as const;
+/** Moved to `common/utils/currency-code.util.ts`; re-exported for existing imports. */
+export { SUPPORTED_PAYMENT_CURRENCIES } from '../../common/utils/currency-code.util';
 
 /** Number of random bytes used to mint a public, unguessable payment-link token. */
 export const PAYMENT_LINK_TOKEN_BYTES = 24;

@@ -8,7 +8,16 @@ import {
 import { safeZone, zonedYmd } from '../../scheduling/timezone.util';
 import { AI_CHANNEL } from '../../ai-orchestrator/ai-channel.constants';
 import type { ToolResult } from './ai-tool-args';
-import { AiToolHandlerBase } from './ai-tool-handler.base';
+import {
+  AiToolHandlerBase,
+  type AiToolHandlerCore,
+  type AiToolHandlerDeps,
+  requirePublicContext,
+} from './ai-tool-handler.base';
+import type { DataSource } from 'typeorm';
+import type { AvailabilityService } from '../../scheduling/availability.service';
+import type { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
+import type { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
 import type { ToolContext } from './ai-tool-dispatch.service';
 
 /** Days searched when the model gives no `daysAhead` — a week reads naturally. */
@@ -117,6 +126,12 @@ export interface AvailabilityRequest {
   serviceMinutes?: number;
 }
 
+/** What this handler uses (audit P-05). */
+export type AvailabilityToolDeps = AiToolHandlerCore &
+  Pick<
+    AiToolHandlerDeps,
+    'availability' | 'dataSource' | 'discovery' | 'bookingContext'
+  >;
 /**
  * THE availability tool — one implementation behind BOTH chatbots:
  *
@@ -139,6 +154,23 @@ export interface AvailabilityRequest {
  * failure handling — is this one class.
  */
 export class AvailabilityToolHandler extends AiToolHandlerBase {
+  private readonly availability: AvailabilityService;
+  private readonly dataSource: DataSource;
+  private readonly discovery: PublicDiscoveryService;
+  private readonly bookingContext: PublicBookingContextService;
+
+  constructor(deps: AvailabilityToolDeps) {
+    super(deps);
+    this.availability = deps.availability;
+    this.dataSource = deps.dataSource;
+    this.discovery = deps.discovery;
+    this.bookingContext = deps.bookingContext;
+  }
+
+  /** Resolves the booking context, turning a missing step into model-readable guidance. */
+  requirePublicContext(ctx: ToolContext, need: 'branch' | 'doctor' | 'book') {
+    return requirePublicContext(this.bookingContext, ctx, need);
+  }
   async answer(
     ctx: ToolContext,
     toolName: string,

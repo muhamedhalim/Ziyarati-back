@@ -4,11 +4,11 @@ import { WorkerAuthorizationService } from './worker-authorization.service';
 import { TenantLookupService } from '../core/tenant-context/tenant-lookup.service';
 import { AuthService } from '../modules/auth/auth.service';
 import { AccessControlService } from '../modules/subscription-billing/access-control.service';
-import { FeatureKey } from '../modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../modules/entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../modules/subscription-billing/tenant-access-decision';
+} from '../modules/entitlements/tenant-access-decision';
 import { TenantApprovalStatus } from '../entities/enums';
 import { JOB } from './queue.constants';
 import { PERMISSION, ROLE } from '../rbac/rbac.constants';

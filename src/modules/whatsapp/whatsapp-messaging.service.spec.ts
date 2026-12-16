@@ -2,12 +2,12 @@ import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappProviderFactory } from './providers/whatsapp-provider.factory';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { UsageService } from '../subscription-billing/usage.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { FeatureKey } from '../entitlements/feature-registry';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../subscription-billing/tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 
 const TENANT = 't1';
 const PAYLOAD = {

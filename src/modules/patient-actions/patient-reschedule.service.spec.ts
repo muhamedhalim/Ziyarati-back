@@ -9,7 +9,7 @@ import { AvailabilityService } from '../scheduling/availability.service';
 import { PatientActionLinkService } from './patient-action-link.service';
 import { PatientChangeWindowService } from './patient-change-window.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AppointmentActionOrigin } from '../../entities/enums';
 import {
   createMockRepository,

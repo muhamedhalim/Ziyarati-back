@@ -3,12 +3,12 @@ import { Reflector } from '@nestjs/core';
 
 import { FeatureGuard } from './feature.guard';
 import { AccessControlService } from '../access-control.service';
-import { FeatureKey } from '../feature-registry';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
   TenantAccessDecision,
-} from '../tenant-access-decision';
+} from '../../entitlements/tenant-access-decision';
 import { ErrorCode } from '../../../common/errors';
 
 const allow = (

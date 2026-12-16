@@ -1,7 +1,7 @@
 import { SubscriptionStatus } from '../../entities/enums';
 
 import { deriveClinicAccessState } from './clinic-access-state';
-import { AccessSource } from './tenant-access-decision';
+import { AccessSource } from '../entitlements/tenant-access-decision';
 
 const NOW = new Date('2026-11-11T12:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;

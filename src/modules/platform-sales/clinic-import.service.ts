@@ -7,7 +7,7 @@ import {
   extractRow,
   loadExcelJs,
   parseXlsxRows,
-} from '../../common/import/xlsx-row-parser';
+} from '../storage/xlsx-row-parser';
 import { Role } from '../../entities/Auth&RBAC/Role';
 import { ROLE } from '../../rbac/rbac.constants';
 import { AuthService } from '../auth/auth.service';

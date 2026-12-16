@@ -10,7 +10,7 @@ import {
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 
-import { FeatureKey } from './feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AccessCacheService } from './access-cache.service';
 
 /** The administrative state of one capability for one tenant. */

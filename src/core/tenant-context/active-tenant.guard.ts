@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantApprovalStatus } from '../../entities/enums';
-import { AuthenticatedUser } from '../../modules/auth/interfaces/authenticated-user.interface';
+import { AuthenticatedUser } from '../auth/authenticated-user.interface';
 import { TenantContextService } from './tenant-context.service';
 import { TenantLookupService } from './tenant-lookup.service';
 import { ALLOW_INACTIVE_TENANT_KEY } from './allow-inactive-tenant.decorator';

@@ -5,7 +5,7 @@
  * so any change to what a turn charges is a visible test failure.
  */
 import { AiUsageMeteringService } from './ai-usage-metering.service';
-import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../../entitlements/usage-metric';
 import { AI_MESSAGE_ROLE, currentPeriodMonth } from '../ai.constants';
 
 describe('AiUsageMeteringService', () => {

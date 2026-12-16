@@ -12,7 +12,7 @@ import {
 
 import { FeatureFlagService } from './feature-flag.service';
 import { FeatureCatalogService } from './feature-catalog.service';
-import { isFeatureKey } from './feature-registry';
+import { isFeatureKey } from '../entitlements/feature-registry';
 import { SetFeatureFlagDto } from './dto/set-feature-flag.dto';
 
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';

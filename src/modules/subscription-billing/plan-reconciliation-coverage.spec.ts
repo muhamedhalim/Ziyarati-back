@@ -19,13 +19,11 @@ const OPEN_FOR_RECONCILIATION: Record<string, string[]> = {
   'crm/customer-file.controller.ts': ['DELETE :fileId', 'GET', 'GET :fileId'],
   'crm/customer.controller.ts': ['DELETE :id', 'GET', 'GET :id', 'GET search'],
   // The one PUT: it only removes assignments while reconciling.
-  'staff/staff.controller.ts': [
-    'DELETE :id',
-    'GET',
-    'GET :id',
+  'staff/staff-assignments.controller.ts': [
     'GET :id/branches',
     'PUT :id/branches',
   ],
+  'staff/staff.controller.ts': ['DELETE :id', 'GET', 'GET :id'],
   'tenant/branch.controller.ts': ['DELETE :id', 'GET', 'GET :id'],
   'whatsapp/whatsapp-account.controller.ts': [
     'DELETE :id',

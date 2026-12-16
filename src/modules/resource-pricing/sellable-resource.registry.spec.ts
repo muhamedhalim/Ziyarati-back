@@ -9,12 +9,12 @@ import {
   USAGE_METRIC_MAP,
   RESOURCE_LIMIT_MAP,
   UsageMetric,
-} from '../subscription-billing/usage-metric';
+} from '../entitlements/usage-metric';
 import {
   RESOURCE_LIMIT_FEATURE,
   ENFORCED_RESOURCE_LIMITS,
   featuresForMetric,
-} from '../subscription-billing/feature-registry';
+} from '../entitlements/feature-registry';
 
 describe('SELLABLE_RESOURCE_REGISTRY', () => {
   it('every itemKey is unique, and SELLABLE_ITEM_KEYS is exactly the registry\'s keys', () => {

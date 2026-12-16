@@ -14,11 +14,11 @@ import {
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
-import { CustomerProfile } from '../CRM/CustomerProfile';
-import { CustomerAddress } from '../CRM/CustomerAddress';
-import { CustomerNote } from '../CRM/CustomerNote';
-import { CustomerFile } from '../CRM/CustomerFile';
-import { CustomerTagRelation } from '../CRM/CustomerTagRelation';
+import { CustomerProfile } from './CustomerProfile';
+import { CustomerAddress } from './CustomerAddress';
+import { CustomerNote } from './CustomerNote';
+import { CustomerFile } from './CustomerFile';
+import { CustomerTagRelation } from './CustomerTagRelation';
 
 @Entity('customers')
 // `phone` is deliberately NOT unique — multiple customers (e.g. a shared

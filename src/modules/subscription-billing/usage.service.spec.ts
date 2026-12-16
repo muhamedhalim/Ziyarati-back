@@ -11,7 +11,7 @@ import { SettingKey } from '../platform/settings.registry';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { SubscriptionUsage } from '../../entities/SaaS-Core/SubscriptionUsage';
 import { User } from '../../entities/Auth&RBAC/User';
-import { USAGE_METRIC, COUNT_LIMIT } from './usage-metric';
+import { USAGE_METRIC, COUNT_LIMIT } from '../entitlements/usage-metric';
 import { ErrorCode } from '../../common/errors';
 import {
   createMockRepository,

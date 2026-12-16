@@ -1,9 +1,9 @@
 import { SubscriptionStatus } from '../../entities/enums';
 
 import { AccessControlService } from './access-control.service';
-import { FeatureKey } from './feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { findHeldPayment } from './held-payment';
-import { AccessSource } from './tenant-access-decision';
+import { AccessSource } from '../entitlements/tenant-access-decision';
 
 jest.mock('./held-payment', () => ({ findHeldPayment: jest.fn() }));
 

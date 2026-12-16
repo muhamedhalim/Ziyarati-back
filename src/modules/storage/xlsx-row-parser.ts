@@ -1,17 +1,17 @@
 import type ExcelJSType from 'exceljs';
 
-import { AppError, ErrorCode } from '../errors';
-import type { UploadedFileLike } from '../../modules/storage/uploads.controller';
+import { AppError, ErrorCode } from '../../common/errors';
+import type { UploadedFileLike } from './uploads.controller';
 import {
   assertMagicBytes,
   extensionMatchesMimeForPolicy,
   policyAllowsMime,
   type UploadPolicy,
-} from '../../modules/storage/storage.constants';
+} from './storage.constants';
 import {
   assertZipInflationBounded,
   ZipInflationError,
-} from './zip-inflation-bound';
+} from '../../common/import/zip-inflation-bound';
 
 /**
  * Shared `.xlsx` parsing for the owner-facing Excel imports (customers,

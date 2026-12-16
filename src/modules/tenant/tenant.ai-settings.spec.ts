@@ -1,5 +1,5 @@
 import { AppError, ErrorCode } from '../../common/errors';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { TenantService } from './tenant.service';
 
 /**

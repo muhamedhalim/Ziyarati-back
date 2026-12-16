@@ -16,7 +16,7 @@ import {
 import { PatientRescheduleService } from '../patient-actions/patient-reschedule.service';
 import { PaymentLinkService } from '../payments/payment-link.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { publicClinicLogoUrl } from '../tenant/tenant-logo.util';
 import type { ReviewStatus } from '../../entities/CRM/CustomerReview';
 import { reviewWindowState } from './patient-reviews.service';

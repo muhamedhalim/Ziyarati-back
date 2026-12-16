@@ -11,7 +11,7 @@ import type { ReviewStatus } from '../../entities/CRM/CustomerReview';
 import { AppointmentStatus } from '../../entities/enums';
 import type { PatientPrincipal } from '../patient-auth/patient-auth.constants';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { publicClinicLogoUrl } from '../tenant/tenant-logo.util';
 import type { SubmitReviewDto } from './dto/reviews.dto';
 

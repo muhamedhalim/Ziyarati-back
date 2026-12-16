@@ -41,7 +41,7 @@ import { AiRealtimeGateway } from '../../src/modules/ai-realtime/ai-realtime.gat
 import { AI_EVENT } from '../../src/modules/ai-realtime/ai-events.constants';
 import { AccessControlService } from '../../src/modules/subscription-billing/access-control.service';
 import { FeatureFlagService } from '../../src/modules/subscription-billing/feature-flag.service';
-import { FeatureKey } from '../../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../../src/modules/entitlements/feature-registry';
 import { AuthService } from '../../src/modules/auth/auth.service';
 import { Role } from '../../src/entities/Auth&RBAC/Role';
 import { User } from '../../src/entities/Auth&RBAC/User';

@@ -17,7 +17,7 @@ import { AiCostLedgerService } from '../cost/ai-cost-ledger.service';
 import { scrubForEmbedding } from '../minimization/ai-minimizer';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { UsageService } from '../../subscription-billing/usage.service';
-import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../../entitlements/usage-metric';
 import {
   AI_QUOTA_RESERVATION_KIND,
   AiQuotaReservationService,

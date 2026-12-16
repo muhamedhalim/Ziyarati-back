@@ -28,7 +28,7 @@ import { Subscription } from '../src/entities/SaaS-Core/Subscription';
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
 import { SubscriptionStatus } from '../src/entities/enums';
-import { USAGE_METRIC } from '../src/modules/subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../src/modules/entitlements/usage-metric';
 import { currentPeriodMonth } from '../src/modules/ai/ai.constants';
 
 describe('Platform usage roll-ups do not double count a re-subscription - real Postgres', () => {

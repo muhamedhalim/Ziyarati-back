@@ -39,9 +39,9 @@
     "count": 2,
     "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
   },
-  "modules/appointment/appointment.service.ts": {
+  "modules/appointment/appointment-lifecycle.ts": {
     "count": 2,
-    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped."
+    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped. (moved from appointment.service.ts, audit P-03)"
   },
   "modules/appointment/review-moderation.service.ts": {
     "count": 3,
@@ -267,13 +267,21 @@
     "count": 1,
     "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
   },
+  "modules/public-discovery/clinic-directory.ts": {
+    "count": 3,
+    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement. (moved from public-discovery.service.ts, audit P-02)"
+  },
+  "modules/public-discovery/clinic-facts.ts": {
+    "count": 1,
+    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement. (moved from public-discovery.service.ts, audit P-02)"
+  },
   "modules/public-discovery/provider-projection.ts": {
     "count": 1,
     "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
   },
-  "modules/public-discovery/public-discovery.service.ts": {
-    "count": 5,
-    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
+  "modules/public-discovery/public-discovery.shared.ts": {
+    "count": 1,
+    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement. (moved from public-discovery.service.ts, audit P-02)"
   },
   "modules/public-discovery/public-reviews.service.ts": {
     "count": 4,

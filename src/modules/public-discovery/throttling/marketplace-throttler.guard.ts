@@ -11,13 +11,13 @@ import type { ThrottlerStorage } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { createHash } from 'node:crypto';
 
-import { ApiKeyService } from '../../modules/platform/api-key.service';
-import { INTEGRATION_SCOPE } from '../../modules/platform/integration-scopes.constants';
-import { PublicDiscoveryController } from '../../modules/public-discovery/public-discovery.controller';
-import { resolveEdgeClientAddress } from '../../config/trust-proxy';
-import { CookieService } from '../../modules/auth/cookie.service';
-import { secretWindow } from '../../modules/auth/jwt-secret-window';
-import { UPLOAD_ROUTE_METADATA } from './upload-rate-limit.guard';
+import { ApiKeyService } from '../../platform/api-key.service';
+import { INTEGRATION_SCOPE } from '../../platform/integration-scopes.constants';
+import { PublicDiscoveryController } from '../public-discovery.controller';
+import { resolveEdgeClientAddress } from '../../../config/trust-proxy';
+import { CookieService } from '../../auth/cookie.service';
+import { secretWindow } from '../../auth/jwt-secret-window';
+import { UPLOAD_ROUTE_METADATA } from '../../../common/throttler/upload-rate-limit.guard';
 import { signedInSubject } from './signed-in-tracker';
 
 const VISITOR_ID_HEADER = 'x-zt-visitor-id';

@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
-import { User } from '../Auth&RBAC/User';
+import { User } from './User';
 import { Branch } from '../SaaS-Core/Branch';
 
 // Mirrors 1730062000000-AuditLogIndexes.ts — the migration is the source of

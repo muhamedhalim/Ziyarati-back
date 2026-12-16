@@ -1,8 +1,8 @@
 import type { EntityManager } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
-import type { FeatureKey } from '../subscription-billing/feature-registry';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import type { FeatureKey } from '../entitlements/feature-registry';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 import type { UsageService } from '../subscription-billing/usage.service';
 
 /**

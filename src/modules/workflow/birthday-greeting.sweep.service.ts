@@ -8,8 +8,8 @@ import {
   CustomerBirthdayEvent,
 } from '../../events/customer.events';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
-import { isBillingRestricted } from '../subscription-billing/tenant-access-decision';
+import { FeatureKey } from '../entitlements/feature-registry';
+import { isBillingRestricted } from '../entitlements/tenant-access-decision';
 import {
   BIRTHDAY_SEND_LOCAL_HOUR,
   WORKFLOW_TRIGGER,

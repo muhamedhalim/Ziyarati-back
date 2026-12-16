@@ -89,14 +89,16 @@
       "limit ? ` LIMIT ${Math.trunc(limit)}` : ''": 1
     },
     "modules/ai/ai-execution.service.ts": {
-      "clinicIsMarketplaceApproved()": 1,
-      "eligibleClinicSql({ lock: 'visible' })": 1
+      "clinicIsMarketplaceApproved()": 1
     },
     "modules/ai/ai-metrics.service.ts": {
       "where": 3
     },
     "modules/ai/ai-rag.service.ts": {
       "efSearch": 1
+    },
+    "modules/ai/execution/ai-turn-context.ts": {
+      "eligibleClinicSql({ lock: 'visible' })": 1
     },
     "modules/analytics/analytics-aggregation.service.ts": {
       "branchDistClause": 1,
@@ -131,9 +133,14 @@
       "column": 1,
       "orderColumn": 1
     },
-    "modules/appointment/appointment.service.ts": {
-      "alias": 1,
-      "inFlightPaymentWindowMinutes()": 3
+    "modules/appointment/appointment-lifecycle.ts": {
+      "inFlightPaymentWindowMinutes()": 2
+    },
+    "modules/appointment/appointment-reads.ts": {
+      "alias": 1
+    },
+    "modules/appointment/appointment-write-support.ts": {
+      "inFlightPaymentWindowMinutes()": 1
     },
     "modules/appointment/review-moderation.service.ts": {
       "where": 2
@@ -531,42 +538,55 @@
       "eligibleClinicSql({ lock: 'visible' })": 3,
       "eligibleClinicSql({ lock: 'bookable' })": 1
     },
+    "modules/public-discovery/clinic-directory.ts": {
+      "branchPriceJoinSql('b.id')": 4,
+      "categorySelectedSql()": 3,
+      "configuredServicesSql('sp', 'ARRAY[s.id]')": 2,
+      "effectivePriceSql('s')": 4,
+      "effectivePriceSql('services')": 1,
+      "eligibleClinic()": 22,
+      "eligibleProviderSql('sf')": 2,
+      "eligibleProviderSql('sp')": 7,
+      "professionalTitleLabelSql('sp')": 1,
+      "providerIdentityColumns('sf')": 1,
+      "providerIdentityColumns('sp')": 4
+    },
+    "modules/public-discovery/clinic-facts.ts": {
+      "blankSql('s.description')": 1,
+      "blankSql('sp.bio')": 1,
+      "branchPriceJoinSql('$2')": 3,
+      "branches": 1,
+      "categorySelectedSql()": 2,
+      "configuredServicesSql('ds_sp', 'ARRAY[s.id]')": 1,
+      "doctorScope": 1,
+      "effectivePriceSql('s')": 4,
+      "eligibleClinic()": 1,
+      "eligibleProviderSql('ds_sp')": 1,
+      "eligibleProviderSql('sp')": 3,
+      "idScope": 1,
+      "opts.serviceIds ? 200 : 50": 1,
+      "providerIdentityColumns('sp')": 3,
+      "scoped.clause": 1,
+      "staff": 1,
+      "unbookableReasonSql('$1', '$2')": 1,
+      "unbookableReasonSql('$1', '$2::uuid')": 1,
+      "where": 2
+    },
     "modules/public-discovery/provider-projection.ts": {
       "pattern": 1,
       "sp": 4
     },
-    "modules/public-discovery/public-discovery.service.ts": {
-      "blankSql('s.description')": 1,
-      "blankSql('sp.bio')": 1,
-      "branches": 1,
-      "categorySelectedSql()": 6,
-      "effectivePriceSql('s')": 8,
-      "effectivePriceSql('services')": 3,
-      "eligibleClinic()": 26,
-      "eligibleProviderSql('sf')": 2,
-      "eligibleProviderSql('sp')": 12,
-      "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 2,
-      "professionalTitleLabelSql('sp')": 1,
-      "providerIdentityColumns('sf')": 1,
-      "providerIdentityColumns('sp')": 7,
-      "scoped.clause": 1,
-      "where": 2,
-      "staff": 2,
-      "eligibleProviderSql('ds_sp')": 1,
-      "eligibleProviderSql('cat_sp')": 1,
-      "configuredServicesSql('cat_sp', 'ARRAY[s.id]')": 1,
-      "doctorScope": 1,
-      "configuredServicesSql('ds_sp', 'ARRAY[s.id]')": 1,
-      "configuredServicesSql('sp', 'ARRAY[s.id]')": 2,
-      "unbookableReasonSql('$1', '$2::uuid')": 1,
-      "branchPriceJoinSql('$2')": 3,
-      "idScope": 1,
-      "opts.serviceIds ? 200 : 50": 1,
-      "unbookableReasonSql('$1', '$2')": 1,
-      "branchPriceJoinSql('b.id')": 4
+    "modules/public-discovery/public-discovery.shared.ts": {
+      "categorySelectedSql()": 1,
+      "eligibleProviderSql('sp')": 1
     },
     "modules/public-discovery/public-eligibility.ts": {
       "alias": 1
+    },
+    "modules/public-discovery/public-media-resolver.ts": {
+      "eligibleClinic()": 3,
+      "eligibleProviderSql('sp')": 1,
+      "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 2
     },
     "modules/public-discovery/public-reviews.service.ts": {
       "scope": 1,

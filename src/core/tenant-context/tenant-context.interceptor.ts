@@ -8,7 +8,7 @@ import { Observable } from 'rxjs';
 import type { Request } from 'express';
 
 import { TenantContextService } from './tenant-context.service';
-import { AuthenticatedUser } from '../../modules/auth/interfaces/authenticated-user.interface';
+import { AuthenticatedUser } from '../auth/authenticated-user.interface';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 
 /**

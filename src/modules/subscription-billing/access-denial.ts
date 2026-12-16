@@ -1,6 +1,6 @@
 import { AppError, ErrorCode } from '../../common/errors';
-import { FeatureKey } from './feature-registry';
-import { TenantAccessDecision } from './tenant-access-decision';
+import { FeatureKey } from '../entitlements/feature-registry';
+import { TenantAccessDecision } from '../entitlements/tenant-access-decision';
 
 /**
  * The error a refused decision becomes — in ONE place, for every enforcement

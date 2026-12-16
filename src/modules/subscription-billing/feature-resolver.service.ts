@@ -18,12 +18,12 @@ import {
   FeatureKey,
   isFeatureKey,
   isPlanOwnedFeature,
-} from './feature-registry';
+} from '../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
   TenantAccessDecision,
-} from './tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 
 /** Maps a feature's `usage_metric` to a `UsageService.getBreakdown` line. */
 const METRIC_TO_BREAKDOWN: Record<string, keyof BreakdownMetrics> = {

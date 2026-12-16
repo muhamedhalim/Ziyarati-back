@@ -19,7 +19,15 @@ import { AI_CHANNEL } from '../../ai-orchestrator/ai-channel.constants';
 import { AI_TOOL } from './ai-tools.constants';
 import { toolLocalAppointmentTimes, type ToolResult } from './ai-tool-args';
 import { PERMISSION } from '../../../rbac/rbac.constants';
-import { AiToolHandlerBase } from './ai-tool-handler.base';
+import {
+  AiToolHandlerBase,
+  type AiToolRoutes,
+  type AiToolHandlerCore,
+  type AiToolHandlerDeps,
+} from './ai-tool-handler.base';
+import type { AppointmentsService } from '../../appointment/appointment.service';
+import type { DataSource } from 'typeorm';
+import type { TenantService } from '../../tenant/tenant.service';
 import type { ToolContext } from './ai-tool-dispatch.service';
 
 // Moved verbatim out of `AiToolDispatchService` (Phase 4 / S-01). Behaviour is unchanged.
@@ -33,6 +41,9 @@ const CLOSED_APPOINTMENT_STATUSES: AppointmentStatus[] = [
   AppointmentStatus.NO_SHOW,
 ];
 
+/** What this handler uses (audit P-05). */
+export type AppointmentChangeToolDeps = AiToolHandlerCore &
+  Pick<AiToolHandlerDeps, 'appointments' | 'dataSource' | 'tenants'>;
 /**
  * `list_my_appointments`: how many rows are read (cancelled ones still occupy the
  * window, so this is wider than what is shown) and how many are handed to the model.
@@ -41,6 +52,31 @@ const MY_APPOINTMENTS_FETCH = 20;
 const MY_APPOINTMENTS_MAX = 10;
 
 export class AppointmentChangeToolHandler extends AiToolHandlerBase {
+  private readonly appointments: AppointmentsService;
+  private readonly dataSource: DataSource;
+  private readonly tenants: TenantService;
+
+  constructor(deps: AppointmentChangeToolDeps) {
+    super(deps);
+    this.appointments = deps.appointments;
+    this.dataSource = deps.dataSource;
+    this.tenants = deps.tenants;
+  }
+
+  /** The appointment-change tools this handler runs (see `AiToolRoute`). */
+  routes(): AiToolRoutes {
+    return {
+      [AI_TOOL.RESCHEDULE_APPOINTMENT]: {
+        run: (ctx, args) => this.rescheduleAppointment(ctx, args),
+      },
+      [AI_TOOL.CANCEL_APPOINTMENT]: {
+        run: (ctx, args) => this.cancelAppointment(ctx, args),
+      },
+      [AI_TOOL.LIST_MY_APPOINTMENTS]: {
+        run: (ctx) => this.listMyAppointments(ctx),
+      },
+    };
+  }
   async rescheduleAppointment(
     ctx: ToolContext,
     args: Record<string, unknown>,

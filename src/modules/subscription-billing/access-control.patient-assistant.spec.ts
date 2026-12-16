@@ -6,8 +6,11 @@ import { AccessControlService } from './access-control.service';
 import { BillingModeService } from './billing-mode.service';
 import { FreeAccessOverrideService } from './free-access-override.service';
 import { FeatureFlagService, FlagState } from './feature-flag.service';
-import { FeatureKey } from './feature-registry';
-import { AccessSource, QuotaPolicy } from './tenant-access-decision';
+import { FeatureKey } from '../entitlements/feature-registry';
+import {
+  AccessSource,
+  QuotaPolicy,
+} from '../entitlements/tenant-access-decision';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';

@@ -47,7 +47,7 @@ describe('AiExecutionService — resolveTemperature', () => {
   });
 
   const resolveTemperature = (agent?: { temperature: number }) =>
-    (service as any).resolveTemperature(agent);
+    (service as any).context.resolveTemperature(agent);
 
   it("uses the agent's own stored temperature when an agent is present, without consulting the platform setting", async () => {
     await expect(resolveTemperature({ temperature: 0.7 } as any)).resolves.toBe(0.7);
@@ -94,7 +94,7 @@ describe('AiExecutionService — resolveDefaultModel', () => {
     );
   });
 
-  const resolveDefaultModel = () => (service as any).resolveDefaultModel();
+  const resolveDefaultModel = () => (service as any).context.resolveDefaultModel();
 
   it.each(AI_MODEL_IDS)('hands the router %s when that is what the super admin selected', async (model) => {
     platformSettings.getTyped.mockResolvedValue(model);
@@ -114,20 +114,26 @@ describe('AiExecutionService — resolveDefaultModel', () => {
     // `SystemSettingService.getTyped` is the 30 s-cached read. Asserted
     // structurally because the cost of getting this wrong is one DB round-trip
     // on every AI message on the platform, which no unit assertion would show.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const source: string = require('node:fs').readFileSync(
-      require.resolve('./ai-execution.service.ts'),
-      'utf8',
-    );
-    expect(source).toMatch(
+    // The turn pipeline is split over units (audit P-01): the read lives in
+    // AiTurnContext, the one plan assembly in AiTurnPlanner, beginTurn in the
+    // service itself.
+    const read = (file: string): string =>
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('node:fs').readFileSync(require.resolve(file), 'utf8');
+    const context = read('./execution/ai-turn-context.ts');
+    const planner = read('./execution/ai-turn-planner.ts');
+    const source = read('./ai-execution.service.ts');
+    expect(context).toMatch(
       /resolveDefaultModel\(\)[\s\S]{0,200}platformSettings\.getTyped<string>\(\s*SettingKey\.AI_DEFAULT_MODEL/,
     );
     // Since CQ-01 both turn transports share ONE plan assembly, so exactly one
     // place hands the default to the router — and BOTH sendMessage and
     // streamMessage must reach it through beginTurn, or one surface silently
     // ignores the platform setting.
-    expect(source.match(/platformDefaultModel: await this\.resolveDefaultModel\(\)/g))
-      .toHaveLength(1);
+    expect(
+      planner.match(/platformDefaultModel: await this\.context\.resolveDefaultModel\(\)/g),
+    ).toHaveLength(1);
+    expect(source).not.toMatch(/resolveDefaultModel/);
     expect(source.match(/await this\.beginTurn</g)).toHaveLength(2);
   });
 });

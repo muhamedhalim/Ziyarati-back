@@ -13,9 +13,9 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 
 import { ActivityLogService } from './activity-log.service';

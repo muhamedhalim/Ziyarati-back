@@ -7,7 +7,7 @@ import {
   OneToMany,
 } from 'typeorm';
 
-import { RolePermission } from '../Auth&RBAC/RolePermission';
+import { RolePermission } from './RolePermission';
 import type {
   PermissionScope,
   RiskLevel,

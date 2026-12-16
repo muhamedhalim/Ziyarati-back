@@ -2,12 +2,12 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
-import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../decorators/require-active-subscription.decorator';
-import { REQUIRE_FEATURE_KEY } from '../decorators/require-feature.decorator';
-import { ADMIT_FEATURE_GRANT_KEY } from '../decorators/admit-feature-grant.decorator';
+import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../../entitlements/decorators/require-active-subscription.decorator';
+import { REQUIRE_FEATURE_KEY } from '../../entitlements/decorators/require-feature.decorator';
+import { ADMIT_FEATURE_GRANT_KEY } from '../../entitlements/decorators/admit-feature-grant.decorator';
 import { AccessControlService } from '../access-control.service';
-import { FeatureKey } from '../feature-registry';
-import { AccessSource } from '../tenant-access-decision';
+import { FeatureKey } from '../../entitlements/feature-registry';
+import { AccessSource } from '../../entitlements/tenant-access-decision';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { accessDeniedError } from '../access-denial';
 

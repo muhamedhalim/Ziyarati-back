@@ -6,7 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { AiExecutionService } from './ai-execution.service';
 import { AiPromptBudgetService } from './prompt/ai-prompt-budget.service';
 import { currentPeriodMonth } from './ai.constants';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 
 /**
  * S-02 parity: `sendMessage` and `streamMessage` are two pipelines over the same

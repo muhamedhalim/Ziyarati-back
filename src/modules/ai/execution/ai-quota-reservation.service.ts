@@ -9,7 +9,7 @@ import {
 import {
   USAGE_METRIC,
   currentPeriodMonth,
-} from '../../subscription-billing/usage-metric';
+} from '../../entitlements/usage-metric';
 import { LEDGER_TOKENS_SQL } from '../cost/ai-usage-ledger';
 import {
   AI_REQUEST_STATE,

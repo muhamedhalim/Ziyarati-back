@@ -26,7 +26,7 @@ import {
   isFeatureKey,
   isPlanOwnedFeature,
   planGrantedFeaturesOf,
-} from './feature-registry';
+} from '../entitlements/feature-registry';
 import {
   AccessSource,
   GrantProvenance,
@@ -34,7 +34,7 @@ import {
   TenantAccessDecision,
   deniedDecision,
   isBillingRestricted,
-} from './tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 import { AccessCacheService } from './access-cache.service';
 import { accessDeniedError } from './access-denial';
 import { TenantTrialService } from './tenant-trial.service';

@@ -1,4 +1,4 @@
-import type { ResourceMetric } from './usage-metric';
+import type { ResourceMetric } from '../entitlements/usage-metric';
 
 /**
  * The resources a clinic can accumulate by itself and must therefore fit inside a

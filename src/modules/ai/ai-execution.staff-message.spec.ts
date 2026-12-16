@@ -1,14 +1,14 @@
-import { AiExecutionService } from './ai-execution.service';
+import { AiTimelineMirror } from './execution/ai-timeline-mirror';
 
 /**
  * `recordStaffMessage` touches only two repositories, so it is exercised on the
- * real prototype with just those — building the whole execution service (a
- * provider router, quota, RAG, …) would test none of it.
+ * real prototype with just those — building the whole timeline mirror (and the
+ * execution service that delegates to it) would test none of it.
  */
-describe('AiExecutionService.recordStaffMessage', () => {
+describe('AiTimelineMirror.recordStaffMessage (AiExecutionService delegates)', () => {
   let aiConversations: { findOne: jest.Mock };
   let messages: { create: jest.Mock; save: jest.Mock };
-  let service: AiExecutionService;
+  let service: AiTimelineMirror;
 
   beforeEach(() => {
     aiConversations = { findOne: jest.fn().mockResolvedValue({ id: 'ai-1' }) };
@@ -16,7 +16,7 @@ describe('AiExecutionService.recordStaffMessage', () => {
       create: jest.fn((x: object) => x),
       save: jest.fn().mockResolvedValue(undefined),
     };
-    service = Object.create(AiExecutionService.prototype);
+    service = Object.create(AiTimelineMirror.prototype);
     Object.assign(service, { aiConversations, messages });
   });
 

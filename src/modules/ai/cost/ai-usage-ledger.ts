@@ -1,4 +1,4 @@
-import { currentPeriodMonth as planMonthUtc } from '../../subscription-billing/usage-metric';
+import { currentPeriodMonth as planMonthUtc } from '../../entitlements/usage-metric';
 
 /**
  * The AI usage ledger's shared vocabulary.

@@ -15,7 +15,7 @@ import {
   CACHE_NS,
 } from '../analytics/analytics-cache.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { HANDOVER_STATUS } from '../ai/ai.constants';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {

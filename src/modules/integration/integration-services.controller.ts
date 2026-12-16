@@ -12,10 +12,10 @@ import { ApiKeyProtected } from '../platform/decorators/api-key-protected.decora
 import { INTEGRATION_SCOPE } from '../platform/integration-scopes.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { toIntegrationService } from './integration.mappers';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
 import { IntegrationServiceDto, IntegrationServicePage } from './dto/integration-response.dto';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * Read-only external view of the service catalog. Delegates entirely to the

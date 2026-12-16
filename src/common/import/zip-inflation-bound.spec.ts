@@ -1,7 +1,10 @@
 import { deflateRawSync } from 'node:zlib';
 
 import { AppError, ErrorCode } from '../errors';
-import { loadExcelJs, parseXlsxRows } from './xlsx-row-parser';
+import {
+  loadExcelJs,
+  parseXlsxRows,
+} from '../../modules/storage/xlsx-row-parser';
 import {
   assertZipInflationBounded,
   ZipInflationError,

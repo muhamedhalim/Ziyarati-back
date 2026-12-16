@@ -13,10 +13,10 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { AppError, ErrorCode } from '../../common/errors';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { ApiIntegrationMeErrors } from './integration-api-docs';
 import { IntegrationMeDto } from './dto/integration-response.dto';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /** `ApiKeyAuthGuard` builds the principal id as `apikey:<keyId>`. */
 const API_KEY_PRINCIPAL_PREFIX = 'apikey:';

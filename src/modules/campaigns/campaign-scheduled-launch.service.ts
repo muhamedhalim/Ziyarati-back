@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { CampaignExecutionService } from './campaign-execution.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
 
 /** A scheduled campaign this far overdue is left for a person to decide about. */

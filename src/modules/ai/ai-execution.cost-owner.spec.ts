@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { AiExecutionService } from './ai-execution.service';
 import { AiPromptBudgetService } from './prompt/ai-prompt-budget.service';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 
 /**
  * Who pays for an AI turn, and what is charged to whose plan.

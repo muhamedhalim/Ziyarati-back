@@ -1,8 +1,5 @@
 import { ValidateBy, type ValidationOptions } from 'class-validator';
-import {
-  PLATFORM_TIME_ZONE,
-  isPlatformTimeZone,
-} from '../../modules/scheduling/timezone.util';
+import { PLATFORM_TIME_ZONE, isPlatformTimeZone } from '../time/timezone.util';
 
 /**
  * A clinic or branch zone may only be the platform zone (Asia/Riyadh). Any

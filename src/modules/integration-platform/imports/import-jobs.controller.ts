@@ -33,8 +33,8 @@ import {
   INTEGRATION_RESOURCE,
   isIntegrationResource,
 } from '../integration-platform.constants';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin ASYNC import jobs (Phase 4) — the primary production import flow.

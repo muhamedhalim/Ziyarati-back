@@ -71,9 +71,10 @@ describe('the readers take the rule from branch-catalog.ts (no private copies)',
   const read = (f: string) => fs.readFileSync(path.join(src, f), 'utf8');
 
   it.each([
-    ['appointment/appointment.service.ts', 'resolveBranchOffers'],
-    ['public-discovery/public-discovery.service.ts', 'branchOffersServiceSql'],
-    ['public-discovery/public-discovery.service.ts', 'unbookableReasonSql'],
+    ['appointment/appointment-write-support.ts', 'resolveBranchOffers'],
+    // The discovery service is split over units (audit P-02).
+    ['public-discovery/public-discovery.shared.ts', 'branchOffersServiceSql'],
+    ['public-discovery/clinic-facts.ts', 'unbookableReasonSql'],
     ['marketplace-listing/listing-readiness.service.ts', 'offeredAtBranchSql'],
     ['services/service.service.ts', 'offeredAtBranchSql'],
   ])('%s uses %s', (file, fn) => {

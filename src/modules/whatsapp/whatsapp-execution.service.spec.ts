@@ -12,7 +12,7 @@ import { SubscriptionUsage } from '../../entities/SaaS-Core/SubscriptionUsage';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { BillingModeService } from '../subscription-billing/billing-mode.service';
 import { FreeAccessOverrideService } from '../subscription-billing/free-access-override.service';
@@ -63,7 +63,7 @@ describe('WhatsappExecutionService', () => {
   let customers: MockRepository;
   let router: { resolveForSend: jest.Mock };
   let templates: { getSendableTemplate: jest.Mock; refresh: jest.Mock };
-  let messaging: { send: jest.Mock };
+  let messaging: { sendAdmittedTemplate: jest.Mock };
   let queue: { enqueueWhatsappSend: jest.Mock };
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
   let usage: {
@@ -86,7 +86,7 @@ describe('WhatsappExecutionService', () => {
       refresh: jest.fn().mockResolvedValue(undefined),
     };
     messaging = {
-      send: jest
+      sendAdmittedTemplate: jest
         .fn()
         .mockResolvedValue({ success: true, providerMessageId: 'wamid.1' }),
     };
@@ -138,7 +138,7 @@ describe('WhatsappExecutionService', () => {
             variables: { 1: 'Sara', 2: '1012345678' },
           } as any),
         ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
         expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
       });
 
@@ -158,7 +158,7 @@ describe('WhatsappExecutionService', () => {
         }
         expect(message).toContain('clinical_term in "2"');
         expect(message).not.toContain('lab results');
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('refuses an identifier that only appears once the body is rendered', async () => {
@@ -193,7 +193,7 @@ describe('WhatsappExecutionService', () => {
           ),
         ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
 
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
         expect(logs.update).toHaveBeenCalledWith(
           { id: 'log-9' },
           expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.FAILED }),
@@ -231,7 +231,7 @@ describe('WhatsappExecutionService', () => {
             customerId: 'c1',
           } as any),
         ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('refuses a MARKETING template to a raw number (no consent record exists)', async () => {
@@ -276,7 +276,7 @@ describe('WhatsappExecutionService', () => {
             customerId: 'c1',
           } as any),
         ).rejects.toMatchObject({ publicContext: { reason: 'OPTED_OUT' } });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('a send BY CONTACT is held to the linked patient’s opt-out', async () => {
@@ -294,7 +294,7 @@ describe('WhatsappExecutionService', () => {
             contactId: 'ct1',
           } as any),
         ).rejects.toMatchObject({ publicContext: { reason: 'OPTED_OUT' } });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('a MARKETING send by contact needs the linked patient’s consent, and a contact with no patient has none', async () => {
@@ -328,7 +328,7 @@ describe('WhatsappExecutionService', () => {
         ).rejects.toMatchObject({
           publicContext: { reason: 'NO_MARKETING_CONSENT' },
         });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('a consenting linked patient may be messaged by contact', async () => {
@@ -348,7 +348,7 @@ describe('WhatsappExecutionService', () => {
       });
 
       it('passes Meta’s numeric error code back so the caller can tell a permanent failure from a passing one', async () => {
-        messaging.send.mockResolvedValueOnce({
+        messaging.sendAdmittedTemplate.mockResolvedValueOnce({
           success: false,
           error: 'not on WhatsApp',
           errorCode: 131026,
@@ -399,7 +399,7 @@ describe('WhatsappExecutionService', () => {
         expect.any(String),
         1,
       );
-      expect(messaging.send).toHaveBeenCalledWith(
+      expect(messaging.sendAdmittedTemplate).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: TENANT,
           accountId: ACCOUNT.id,
@@ -417,7 +417,7 @@ describe('WhatsappExecutionService', () => {
     // FND-034: quota is reserved BEFORE the send now, so a provider failure
     // must RELEASE it — net cost is still zero for a failed send, unchanged.
     it('releases the reservation when the provider reports failure', async () => {
-      messaging.send.mockResolvedValueOnce({
+      messaging.sendAdmittedTemplate.mockResolvedValueOnce({
         success: false,
         error: 'template paused',
       });
@@ -435,7 +435,7 @@ describe('WhatsappExecutionService', () => {
     });
 
     it('messaging audit 2026-11-06: a provider error is scrubbed before it is written to the log row', async () => {
-      messaging.send.mockResolvedValueOnce({
+      messaging.sendAdmittedTemplate.mockResolvedValueOnce({
         success: false,
         error: '(#131026) Message undeliverable to +966500000777',
       });
@@ -450,7 +450,9 @@ describe('WhatsappExecutionService', () => {
     });
 
     it('catches a provider throw, releases the reservation, and records it as a failed send rather than propagating', async () => {
-      messaging.send.mockRejectedValueOnce(new Error('ECONNRESET'));
+      messaging.sendAdmittedTemplate.mockRejectedValueOnce(
+        new Error('ECONNRESET'),
+      );
 
       const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
         toWaId: '966500000000',
@@ -486,7 +488,7 @@ describe('WhatsappExecutionService', () => {
           toWaId: '966500000000',
         } as any),
       ).rejects.toMatchObject({ code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED });
-      expect(messaging.send).not.toHaveBeenCalled();
+      expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
     });
 
     it('requires exactly one recipient selector', async () => {
@@ -507,7 +509,7 @@ describe('WhatsappExecutionService', () => {
           toWaId: '966500000000',
         } as any),
       ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
-      expect(messaging.send).not.toHaveBeenCalled();
+      expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
     });
 
     // ── FND-024 — RED: this is the "ad-hoc path checks consent not at all"
@@ -531,7 +533,7 @@ describe('WhatsappExecutionService', () => {
             customerId: 'cust-1',
           } as any),
         ).rejects.toThrow();
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('still sends to a customer who has never opted out (regression guard)', async () => {
@@ -545,7 +547,7 @@ describe('WhatsappExecutionService', () => {
           customerId: 'cust-1',
         } as any);
 
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
       });
 
@@ -554,7 +556,7 @@ describe('WhatsappExecutionService', () => {
           toWaId: '966500000000',
         } as any);
 
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
       });
     });
@@ -590,7 +592,7 @@ describe('WhatsappExecutionService', () => {
             variables: { '1': 'Sara' }, // missing "2"
           } as any),
         ).rejects.toThrow();
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('[FND-021] refuses a send with no variables at all when the template declares placeholders', async () => {
@@ -601,7 +603,7 @@ describe('WhatsappExecutionService', () => {
             toWaId: '966500000000',
           } as any),
         ).rejects.toThrow();
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('sends when every declared placeholder is supplied (regression guard)', async () => {
@@ -612,7 +614,7 @@ describe('WhatsappExecutionService', () => {
           variables: { '1': 'Sara', '2': '2026-06-15 10:00' },
         } as any);
 
-        expect(messaging.send).toHaveBeenCalledWith(
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalledWith(
           expect.objectContaining({
             variables: { '1': 'Sara', '2': '2026-06-15 10:00' },
           }),
@@ -633,7 +635,7 @@ describe('WhatsappExecutionService', () => {
           },
         } as any);
 
-        expect(messaging.send).toHaveBeenCalledWith(
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalledWith(
           expect.objectContaining({
             templateParameters: ['1', '2'],
             parameterFormat: 'POSITIONAL',
@@ -672,7 +674,7 @@ describe('WhatsappExecutionService', () => {
             variables: { '1': 'Sara', '2': 'x' },
           } as any),
         ).rejects.toMatchObject({ publicContext: { reason: 'WABA_MISMATCH' } });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it('G5: refuses a template whose WABA is unknown instead of skipping the check', async () => {
@@ -688,7 +690,7 @@ describe('WhatsappExecutionService', () => {
         ).rejects.toMatchObject({
           publicContext: { reason: 'TEMPLATE_WABA_UNKNOWN' },
         });
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       describe('dynamic link button', () => {
@@ -723,7 +725,7 @@ describe('WhatsappExecutionService', () => {
               variables: { '1': 'Sara', '2': 'Sunday' },
             } as any),
           ).rejects.toThrow(/button_1/);
-          expect(messaging.send).not.toHaveBeenCalled();
+          expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
         });
 
         it('passes the link value to the provider addressed by the button real index', async () => {
@@ -732,7 +734,7 @@ describe('WhatsappExecutionService', () => {
             toWaId: '966500000000',
             variables: { '1': 'Sara', '2': 'Sunday', button_1: 'tok-ABC' },
           } as any);
-          expect(messaging.send).toHaveBeenCalledWith(
+          expect(messaging.sendAdmittedTemplate).toHaveBeenCalledWith(
             expect.objectContaining({
               templateParameters: ['1', '2'],
               buttonParameters: [{ index: 1, text: 'tok-ABC' }],
@@ -765,13 +767,13 @@ describe('WhatsappExecutionService', () => {
             toWaId: '966500000000',
           } as any),
         ).rejects.toThrow(/approved/);
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
       });
 
       it.each([132015, 132016, 132001])(
         'refreshes the template from Meta when Meta refuses with template-state error %s',
         async (errorCode) => {
-          messaging.send.mockResolvedValueOnce({
+          messaging.sendAdmittedTemplate.mockResolvedValueOnce({
             success: false,
             error: '400: paused',
             errorCode,
@@ -787,7 +789,7 @@ describe('WhatsappExecutionService', () => {
       );
 
       it('does NOT refresh on an unrelated provider failure (e.g. recipient not on WhatsApp)', async () => {
-        messaging.send.mockResolvedValueOnce({
+        messaging.sendAdmittedTemplate.mockResolvedValueOnce({
           success: false,
           error: '400: nope',
           errorCode: 131026,
@@ -804,7 +806,7 @@ describe('WhatsappExecutionService', () => {
           toWaId: '966500000000',
         } as any);
 
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
       });
     });
@@ -830,7 +832,7 @@ describe('WhatsappExecutionService', () => {
         expect(qb.set).toHaveBeenCalledWith(
           expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.SENDING }),
         );
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
         expect(logs.update).toHaveBeenCalledWith(
           { id: 'log-1' },
           expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.SENT }),
@@ -867,7 +869,7 @@ describe('WhatsappExecutionService', () => {
               source_ref: `manual-send:${TENANT}:key-1`,
             }),
           );
-          expect(messaging.send).toHaveBeenCalledTimes(1);
+          expect(messaging.sendAdmittedTemplate).toHaveBeenCalledTimes(1);
         });
 
         it('a repeat with the same key (unique violation, row already claimed) NEVER sends and returns the current state', async () => {
@@ -886,7 +888,7 @@ describe('WhatsappExecutionService', () => {
 
           const res = await once();
 
-          expect(messaging.send).not.toHaveBeenCalled();
+          expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
           expect(res).toMatchObject({
             status: WHATSAPP_DELIVERY_STATUS.SENT,
             providerMessageId: 'wamid.first',
@@ -911,7 +913,7 @@ describe('WhatsappExecutionService', () => {
               status: WHATSAPP_DELIVERY_STATUS.FAILED,
             }),
           );
-          expect(messaging.send).not.toHaveBeenCalled();
+          expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
         });
       });
 
@@ -940,7 +942,7 @@ describe('WhatsappExecutionService', () => {
               return { affected: 1 };
             },
           );
-          messaging.send.mockImplementationOnce(async () => {
+          messaging.sendAdmittedTemplate.mockImplementationOnce(async () => {
             order.push('send');
             return { success: true, providerMessageId: 'wamid.1' };
           });
@@ -950,7 +952,7 @@ describe('WhatsappExecutionService', () => {
 
         it('an ambiguous outcome parks the row SEND_UNCERTAIN (never QUEUED/FAILED) and still reports FAILED+ambiguous', async () => {
           claimOk();
-          messaging.send.mockResolvedValueOnce({
+          messaging.sendAdmittedTemplate.mockResolvedValueOnce({
             success: false,
             error: 'Meta API timeout',
             ambiguous: true,
@@ -967,7 +969,7 @@ describe('WhatsappExecutionService', () => {
 
         it('a DEFINITE transient refusal (throttle) goes back to QUEUED with the marker cleared, so the retry can resend', async () => {
           claimOk();
-          messaging.send.mockResolvedValueOnce({
+          messaging.sendAdmittedTemplate.mockResolvedValueOnce({
             success: false,
             error: '400: throttled',
             errorCode: 130429,
@@ -984,7 +986,7 @@ describe('WhatsappExecutionService', () => {
 
         it('a permanent refusal is FAILED, not re-queued', async () => {
           claimOk();
-          messaging.send.mockResolvedValueOnce({
+          messaging.sendAdmittedTemplate.mockResolvedValueOnce({
             success: false,
             error: '400: template paused',
             errorCode: 132015,
@@ -1000,7 +1002,7 @@ describe('WhatsappExecutionService', () => {
 
         it('[IDM-10] Meta accepted but the log write fails: reports SENT with the wamid (no throw => no retry / email fallback)', async () => {
           claimOk();
-          messaging.send.mockResolvedValueOnce({
+          messaging.sendAdmittedTemplate.mockResolvedValueOnce({
             success: true,
             providerMessageId: 'wamid.ok',
           });
@@ -1024,7 +1026,7 @@ describe('WhatsappExecutionService', () => {
           (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
           (q.execute as jest.Mock).mockResolvedValue({ affected: 0 });
           const res = await run();
-          expect(messaging.send).not.toHaveBeenCalled();
+          expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
           expect(q.set).toHaveBeenCalledWith({
             status: WHATSAPP_DELIVERY_STATUS.UNCERTAIN,
           });
@@ -1044,7 +1046,7 @@ describe('WhatsappExecutionService', () => {
           { logId: 'log-1' },
         );
 
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
         expect(res).toMatchObject({ duplicate: true, logId: 'log-1' });
       });
 
@@ -1053,7 +1055,7 @@ describe('WhatsappExecutionService', () => {
           toWaId: '966500000000',
         } as any);
         expect(logs.createQueryBuilder).not.toHaveBeenCalled();
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
       });
     });
 
@@ -1104,7 +1106,7 @@ describe('WhatsappExecutionService', () => {
           { logId: 'log-1' },
         );
 
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
         expect((res as { duplicate?: boolean }).duplicate).toBeUndefined();
       });
@@ -1133,7 +1135,7 @@ describe('WhatsappExecutionService', () => {
           { logId: 'log-1' },
         );
 
-        expect(messaging.send).not.toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
         expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
         expect(res).toMatchObject({
           status: WHATSAPP_DELIVERY_STATUS.SENT,
@@ -1166,7 +1168,7 @@ describe('WhatsappExecutionService', () => {
           { logId: 'log-1' },
         );
 
-        expect(messaging.send).toHaveBeenCalled();
+        expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
         expect(logs.update).toHaveBeenCalledWith(
           { id: 'log-1' },
           expect.objectContaining({ provider_ref: 'wamid.1' }),
@@ -1288,7 +1290,7 @@ describe('WhatsappExecutionService', () => {
  */
 describe('WhatsappExecutionService — admin free access (real UsageService + AccessControlService)', () => {
   let service: WhatsappExecutionService;
-  let messaging: { send: jest.Mock };
+  let messaging: { sendAdmittedTemplate: jest.Mock };
   let subscriptionRepo: MockRepository;
   let usageRepo: MockRepository;
   let featureDefsRepo: MockRepository;
@@ -1347,7 +1349,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
     featureFlags = { getStates: jest.fn().mockResolvedValue(new Map()) };
 
     messaging = {
-      send: jest
+      sendAdmittedTemplate: jest
         .fn()
         .mockResolvedValue({ success: true, providerMessageId: 'wamid.free' }),
     };
@@ -1476,7 +1478,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
       status: WHATSAPP_DELIVERY_STATUS.SENT,
       providerMessageId: 'wamid.free',
     });
-    expect(messaging.send).toHaveBeenCalled();
+    expect(messaging.sendAdmittedTemplate).toHaveBeenCalled();
   });
 
   it('[5] never surfaces "No active subscription found" on that path', async () => {
@@ -1506,7 +1508,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
         toWaId: '966500000000',
       } as any),
     ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
-    expect(messaging.send).not.toHaveBeenCalled();
+    expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
   });
 
   it('[4] a grant for an unrelated feature does not unlock WhatsApp', async () => {
@@ -1521,7 +1523,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
         toWaId: '966500000000',
       } as any),
     ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
-    expect(messaging.send).not.toHaveBeenCalled();
+    expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
   });
 
   it('[3] a paid tenant keeps plan quota enforcement even with the feature flag on', async () => {
@@ -1547,7 +1549,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
         toWaId: '966500000000',
       } as any),
     ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
-    expect(messaging.send).not.toHaveBeenCalled();
+    expect(messaging.sendAdmittedTemplate).not.toHaveBeenCalled();
   });
 });
 
@@ -1587,7 +1589,9 @@ describe('WhatsappExecutionService — messaging audit 2026-11-06 (MSG-04 / MSG-
         },
         {
           provide: WhatsappMessagingService,
-          useValue: { send: jest.fn().mockResolvedValue(sendResult) },
+          useValue: {
+            sendAdmittedTemplate: jest.fn().mockResolvedValue(sendResult),
+          },
         },
         { provide: QueueService, useValue: {} },
         {

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
-import { UsageMetric } from './usage-metric';
+import { UsageMetric } from '../entitlements/usage-metric';
 
 /**
  * `tenant_metric_credits` — the MAINTAINED (not derived) prepaid-credit

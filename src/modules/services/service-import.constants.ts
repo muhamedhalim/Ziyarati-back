@@ -1,4 +1,4 @@
-import type { XlsxImportColumn } from '../../common/import/xlsx-row-parser';
+import type { XlsxImportColumn } from '../storage/xlsx-row-parser';
 import type { UploadPolicy } from '../storage/storage.constants';
 
 /**

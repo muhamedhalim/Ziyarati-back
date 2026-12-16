@@ -42,4 +42,27 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // Layering: `common/` (pure kernel: money, time, phone, validators) and
+    // `core/` (tenant context, scopes, principal) sit BELOW the feature
+    // modules and must not import them. Specs are exempt: several are
+    // deliberate cross-module contract tests. Also pinned by
+    // src/layering-invariant.spec.ts, which CI runs.
+    files: ['src/common/**/*.ts', 'src/core/**/*.ts'],
+    ignores: ['**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/modules/**'],
+              message:
+                'common/ and core/ must not import feature modules. Move the shared piece down into common/ or core/.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

@@ -23,7 +23,7 @@ import { CampaignLifecycle } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { UsageService } from '../subscription-billing/usage.service';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
 
 import { CreateCampaignDto } from './dto/create-campaign.dto';

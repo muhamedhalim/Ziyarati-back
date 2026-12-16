@@ -18,7 +18,7 @@ import {
 } from './notification.constants';
 import { AppointmentStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 import { NotificationChannelFactory } from './channels/notification-channel.factory';
 import {
   createMockRepository,

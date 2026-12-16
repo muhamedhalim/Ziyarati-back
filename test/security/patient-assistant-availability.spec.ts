@@ -34,11 +34,11 @@ import { AI_EVENT } from '../../src/modules/ai-realtime/ai-events.constants';
 import { AiRealtimeGateway } from '../../src/modules/ai-realtime/ai-realtime.gateway';
 import { AiOrchestratorService } from '../../src/modules/ai-orchestrator/ai-orchestrator.service';
 import { AccessControlService } from '../../src/modules/subscription-billing/access-control.service';
-import { FeatureKey } from '../../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../../src/modules/entitlements/feature-registry';
 import { PublicDiscoveryAccessService } from '../../src/modules/public-discovery/public-discovery-access.service';
 import { BillingModeService } from '../../src/modules/subscription-billing/billing-mode.service';
 import { GUEST_DISCOVERY_TENANT_SLUG } from '../../src/common/tenancy/system-tenants';
-import { currentPeriodMonth } from '../../src/modules/subscription-billing/usage-metric';
+import { currentPeriodMonth } from '../../src/modules/entitlements/usage-metric';
 
 const API = '/api/v1';
 const RUN = randomUUID().slice(0, 8);

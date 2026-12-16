@@ -5,7 +5,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ThrottlerModule } from '@nestjs/throttler';
-import { MarketplaceThrottlerGuard } from './common/throttler/marketplace-throttler.guard';
+import { MarketplaceThrottlerGuard } from './modules/public-discovery/throttling/marketplace-throttler.guard';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 
 import { AppRedisService } from './queue/app-redis.service';

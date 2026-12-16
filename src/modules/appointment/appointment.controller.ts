@@ -46,7 +46,7 @@ import { MarkVisitPaidDto } from './dto/mark-visit-paid.dto';
 import { VisitCheckoutService } from './visit-checkout.service';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -57,8 +57,8 @@ import {
 } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AppointmentActionOrigin,
   AppointmentSource,

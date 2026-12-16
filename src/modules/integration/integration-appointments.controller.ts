@@ -13,10 +13,10 @@ import { INTEGRATION_SCOPE } from '../platform/integration-scopes.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { toIntegrationAppointment } from './integration.mappers';
 import { PERMISSION } from '../../rbac/rbac.constants';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
 import { IntegrationAppointmentDto, IntegrationAppointmentPage } from './dto/integration-response.dto';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * M2M API-key access is authorized entirely by integration SCOPES

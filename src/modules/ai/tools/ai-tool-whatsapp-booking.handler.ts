@@ -10,7 +10,13 @@ import { isIsoInstant } from '../prompt/untrusted-text';
 import { toolLocalAppointmentTimes, type ToolResult } from './ai-tool-args';
 import type { AvailabilityToolHandler } from './ai-tool-availability.handler';
 import type { ToolContext } from './ai-tool-dispatch.service';
-import { AiToolHandlerBase, type AiToolHandlerDeps } from './ai-tool-handler.base';
+import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps } from './ai-tool-handler.base';
+import type { AppointmentsService } from '../../appointment/appointment.service';
+import type { AvailabilityService } from '../../scheduling/availability.service';
+import type { BranchService } from '../../tenant/branch.service';
+import type { CustomerService } from '../../crm/customer.service';
+import type { ConversationSessionService } from '../../ai-orchestrator/conversation-session.service';
+import type { AiBookingPaymentLink } from './ai-tool-payment-link';
 import { AI_WHATSAPP_BOOKING_TOOL } from './ai-whatsapp-booking-tools.constants';
 import {
   BOOKING_STEP,
@@ -106,6 +112,10 @@ const NEXT_ACTION: Record<BookingStep, string> = {
     'the summary was shown. If the patient now says yes, call booking_confirm; for a change, call the matching booking_select_* tool.',
 };
 
+
+/** What this handler uses (audit P-05). */
+export type WhatsappBookingToolDeps = AiToolHandlerCore &
+  Pick<AiToolHandlerDeps, 'appointments' | 'availability' | 'branches' | 'customers' | 'discovery' | 'sessions' | 'paymentLink'>;
 /**
  * The WhatsApp booking flow, enforced server-side.
  *
@@ -133,11 +143,51 @@ const NEXT_ACTION: Record<BookingStep, string> = {
  * service from another category, or a doctor who does not perform the service.
  */
 export class WhatsappBookingToolHandler extends AiToolHandlerBase {
+
+  private readonly appointments: AppointmentsService;
+  private readonly availability: AvailabilityService;
+  private readonly branches: BranchService;
+  private readonly customers: CustomerService;
+  private readonly discovery: PublicDiscoveryService;
+  private readonly sessions: ConversationSessionService;
+  private readonly paymentLink: AiBookingPaymentLink;
+
   constructor(
-    deps: AiToolHandlerDeps,
+    deps: WhatsappBookingToolDeps,
     private readonly availabilityTool: AvailabilityToolHandler,
   ) {
     super(deps);
+    this.appointments = deps.appointments;
+    this.availability = deps.availability;
+    this.branches = deps.branches;
+    this.customers = deps.customers;
+    this.discovery = deps.discovery;
+    this.sessions = deps.sessions;
+    this.paymentLink = deps.paymentLink;
+  }
+
+  /**
+   * The WhatsApp booking tools this handler runs (see `AiToolRoute`). Each step
+   * is session state; `booking_confirm` claims a real idempotency key.
+   */
+  routes(): AiToolRoutes {
+    const step = (
+      run: AiToolRoute['run'],
+    ): AiToolRoute => ({ sessionState: true, run });
+    const T = AI_WHATSAPP_BOOKING_TOOL;
+    return {
+      [T.GET_OPTIONS]: step((ctx, args) => this.getOptions(ctx, args)),
+      [T.SET_LOCATION]: step((ctx, args) => this.setLocation(ctx, args)),
+      [T.SELECT_BRANCH]: step((ctx, args) => this.selectBranch(ctx, args)),
+      [T.SELECT_CATEGORY]: step((ctx, args) => this.selectCategory(ctx, args)),
+      [T.SELECT_SERVICE]: step((ctx, args) => this.selectService(ctx, args)),
+      [T.SELECT_DOCTOR]: step((ctx, args) => this.selectDoctor(ctx, args)),
+      [T.SELECT_SLOT]: step((ctx, args) => this.selectSlot(ctx, args)),
+      [T.SET_INSURANCE]: step((ctx, args) => this.setInsurance(ctx, args)),
+      [T.REVIEW]: step((ctx) => this.review(ctx)),
+      [T.START_OVER]: step((ctx) => this.startOver(ctx)),
+      [T.CONFIRM]: { run: (ctx, args) => this.confirm(ctx, args) },
+    };
   }
 
   // ───────────────────────────── Tools ───────────────────────────────────── //
@@ -599,7 +649,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         );
         const paymentLink = hasInsurance
           ? undefined
-          : await this.maybeCreatePaymentLink(ctx.tenantId, appt);
+          : await this.paymentLink.maybeCreate(ctx.tenantId, appt);
         const outcome = {
           success: true,
           appointmentId: appt.id,

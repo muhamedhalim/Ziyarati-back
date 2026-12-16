@@ -3,7 +3,7 @@ import type { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
 import type { AccessControlService } from '../access-control.service';
-import type { FeatureKey } from '../feature-registry';
+import type { FeatureKey } from '../../entitlements/feature-registry';
 import type { PlanFitResourceKey } from '../plan-fit.resources';
 import { ALLOW_FOR_PLAN_RECONCILIATION_KEY } from './reconciliation-key';
 

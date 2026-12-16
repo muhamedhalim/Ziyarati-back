@@ -21,8 +21,8 @@ import { PERMISSIONS_KEY } from '../auth/decorators/permissions.decorator';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { REQUIRE_FEATURE_KEY } from '../subscription-billing/decorators/require-feature.decorator';
+import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../entitlements/decorators/require-active-subscription.decorator';
+import { REQUIRE_FEATURE_KEY } from '../entitlements/decorators/require-feature.decorator';
 
 function controllerFiles(dir: string): string[] {
   const out: string[] = [];

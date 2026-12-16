@@ -43,11 +43,11 @@ import {
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../subscription-billing/tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 
 const TENANT = 't1';
 const KEYWORDS = 'stop,unsubscribe,إلغاء,توقف';

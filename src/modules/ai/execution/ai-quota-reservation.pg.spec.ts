@@ -6,7 +6,7 @@ import { Subscription } from '../../../entities/SaaS-Core/Subscription';
 import { SubscriptionUsage } from '../../../entities/SaaS-Core/SubscriptionUsage';
 import { UsageService } from '../../subscription-billing/usage.service';
 import { TenantMetricCreditsService } from '../../subscription-billing/tenant-metric-credits.service';
-import { currentPeriodMonth } from '../../subscription-billing/usage-metric';
+import { currentPeriodMonth } from '../../entitlements/usage-metric';
 import { AiQuotaReservationService } from './ai-quota-reservation.service';
 
 /**

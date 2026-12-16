@@ -1,4 +1,4 @@
-import { USAGE_METRIC, UsageMetric } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC, UsageMetric } from '../entitlements/usage-metric';
 
 /**
  * Billing Upgrade Requests — constants.

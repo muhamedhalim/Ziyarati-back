@@ -3,7 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { WebhookEventListener } from './webhook-event.listener';
 import { WebhookDeliveryService } from './webhook-delivery.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AppointmentCancelledEvent,
   AppointmentCompletedEvent,

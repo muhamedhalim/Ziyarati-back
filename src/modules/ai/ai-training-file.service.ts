@@ -39,7 +39,7 @@ import { StorageService } from '../storage/storage.service';
 import { AI_TRAINING_UPLOAD_POLICY } from '../storage/storage.constants';
 import { UsageService } from '../subscription-billing/usage.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
 import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
 import {

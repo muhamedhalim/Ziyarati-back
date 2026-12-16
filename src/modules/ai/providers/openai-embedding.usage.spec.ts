@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 
 import { ErrorCode } from '../../../common/errors';
-import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../../entitlements/usage-metric';
 import { estimateEmbeddingTokens } from './embedding-usage';
 import { OpenAiEmbeddingProvider } from './openai-embedding.provider';
 

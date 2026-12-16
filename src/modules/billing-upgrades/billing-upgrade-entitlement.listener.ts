@@ -14,7 +14,7 @@ import {
 } from '../../events/payment.events';
 
 import { FeatureFlagService } from '../subscription-billing/feature-flag.service';
-import { isFeatureKey } from '../subscription-billing/feature-registry';
+import { isFeatureKey } from '../entitlements/feature-registry';
 import { TenantUsageLimitOverrideService } from '../subscription-billing/tenant-usage-limit-override.service';
 
 import { BillingUpgradeEventService } from './billing-upgrade-event.service';

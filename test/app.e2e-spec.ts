@@ -2,10 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
-import { AppModule } from './../src/app.module';
-import { AllExceptionsFilter } from './../src/common/filters/all-exceptions.filter';
-import { advertisedApiDocs } from './../src/config/api-docs';
-import { rootRouteHandler } from './../src/config/root-route';
+import { AppModule } from '../src/app.module';
+import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
+import { advertisedApiDocs } from '../src/config/api-docs';
+import { rootRouteHandler } from '../src/config/root-route';
 
 // Both documentation flags on, so the payload below is the same whatever NODE_ENV this suite runs under.
 const bothDocsOn = {

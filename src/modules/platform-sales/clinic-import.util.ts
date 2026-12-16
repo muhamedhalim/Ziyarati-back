@@ -3,7 +3,7 @@ import { isPlatformTimeZone, isValidTimeZone } from '../scheduling/timezone.util
 import { toE164 } from '../../common/utils/phone.util';
 import { CR_NUMBER_REGEX } from '../../common/validators/commercial-registration';
 
-import type { XlsxImportColumn } from '../../common/import/xlsx-row-parser';
+import type { XlsxImportColumn } from '../storage/xlsx-row-parser';
 import {
   CLINIC_IMPORT_LIMITS as LIMIT,
   type ClinicImportConflict,

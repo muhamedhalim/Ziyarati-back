@@ -6,8 +6,8 @@ import { NphiesProviderCredential } from '../../../entities/Nphies/NphiesProvide
 import { NphiesProviderProfile } from '../../../entities/Nphies/NphiesProviderProfile';
 import { AccessControlService } from '../../subscription-billing/access-control.service';
 import { FeatureFlagService } from '../../subscription-billing/feature-flag.service';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
-import { AccessSource } from '../../subscription-billing/tenant-access-decision';
+import { FeatureKey } from '../../entitlements/feature-registry';
+import { AccessSource } from '../../entitlements/tenant-access-decision';
 import { isObaSafeIdentifier } from '../fhir/__fixtures__/synthetic-identifiers';
 import { NPHIES_PROCESS_SETTINGS } from './nphies-gateway.factory';
 import type { NphiesProcessSettings } from './nphies-gateway.factory';

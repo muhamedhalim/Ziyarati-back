@@ -30,8 +30,8 @@ import { IntegrationConflictResolutionService } from './integration-conflict-res
 import { CONFLICT_STATUS } from '../integration-platform.constants';
 import { QueryConflictsDto } from '../dto/query-conflicts.dto';
 import { ResolveConflictDto } from '../dto/resolve-conflict.dto';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin conflict queue (Phase 4). Lists persisted conflicts (safe

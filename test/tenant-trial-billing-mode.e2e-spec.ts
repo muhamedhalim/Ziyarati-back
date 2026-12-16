@@ -57,11 +57,11 @@ import { TenantApprovalStatus } from '../src/entities/enums';
 import { AccessControlService } from '../src/modules/subscription-billing/access-control.service';
 import { TenantTrialService } from '../src/modules/subscription-billing/tenant-trial.service';
 import { SubscriptionService } from '../src/modules/subscription-billing/subscription.service';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../src/modules/subscription-billing/tenant-access-decision';
+} from '../src/modules/entitlements/tenant-access-decision';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { TenantService } from '../src/modules/tenant/tenant.service';
 import { ClinicImportService } from '../src/modules/platform-sales/clinic-import.service';

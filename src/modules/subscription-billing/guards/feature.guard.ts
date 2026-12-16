@@ -2,11 +2,11 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
-import { REQUIRE_FEATURE_KEY } from '../decorators/require-feature.decorator';
+import { REQUIRE_FEATURE_KEY } from '../../entitlements/decorators/require-feature.decorator';
 import { AccessControlService } from '../access-control.service';
-import { FeatureKey } from '../feature-registry';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import { accessDeniedError } from '../access-denial';
-import { AccessSource } from '../tenant-access-decision';
+import { AccessSource } from '../../entitlements/tenant-access-decision';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
 

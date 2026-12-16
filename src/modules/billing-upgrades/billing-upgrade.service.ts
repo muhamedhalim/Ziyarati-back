@@ -10,7 +10,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 
 import { UsageService } from '../subscription-billing/usage.service';
 import { FeatureFlagService } from '../subscription-billing/feature-flag.service';
-import { UsageMetric } from '../subscription-billing/usage-metric';
+import { UsageMetric } from '../entitlements/usage-metric';
 import { PaymentService } from '../payments/payment.service';
 import { PAYMENT_PURPOSE } from '../payments/payments.constants';
 

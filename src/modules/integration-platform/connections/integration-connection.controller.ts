@@ -35,8 +35,8 @@ import { QueryConnectionsDto } from '../dto/query-connections.dto';
 import { ReconnectConnectionDto } from '../dto/relink-mapping.dto';
 import { TestConnectionDto } from '../dto/test-connection.dto';
 import { RotateConnectionAuthDto } from '../dto/rotate-connection-auth.dto';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin management of external-system connections (Phase 3). Guarded by

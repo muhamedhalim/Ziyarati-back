@@ -14,11 +14,11 @@ import { AgentPresenceService } from './agent-presence.service';
 import { WsAuthService } from './ws-auth.service';
 import { AI_EVENT } from './ai-events.constants';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../subscription-billing/tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';

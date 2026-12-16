@@ -6,8 +6,8 @@ import { ResourceCatalogService } from './resource-catalog.service';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * Owner-facing pricing catalog — what a clinic may browse and buy

@@ -28,8 +28,8 @@ import { ActiveTenantGuard } from '../../../core/tenant-context/active-tenant.gu
 import { IntegrationSyncService } from './integration-sync.service';
 import { StartSyncDto } from '../dto/start-sync.dto';
 import { QueryJobsDto } from '../dto/query-jobs.dto';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin synchronization dashboard (Phase 4). Start full/incremental syncs,

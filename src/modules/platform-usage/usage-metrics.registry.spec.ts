@@ -2,7 +2,7 @@ import {
   RESOURCE_LIMIT_MAP,
   USAGE_METRIC,
   USAGE_METRIC_MAP,
-} from '../subscription-billing/usage-metric';
+} from '../entitlements/usage-metric';
 import {
   METERED_METRIC_KEYS,
   PLAN_LIMIT_COLUMN,

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { TenantAccessDecision } from './tenant-access-decision';
+import { TenantAccessDecision } from '../entitlements/tenant-access-decision';
 
 export const ACCESS_POLICY_MODE = {
   /** Evaluate the real policy, record what WOULD have been denied, block nothing. */

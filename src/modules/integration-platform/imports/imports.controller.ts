@@ -20,8 +20,8 @@ import {
   INTEGRATION_RESOURCE,
   isIntegrationResource,
 } from '../integration-platform.constants';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Tenant-admin synchronous batch import (Phase 3). The resource is a path param

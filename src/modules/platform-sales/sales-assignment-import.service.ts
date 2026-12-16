@@ -7,7 +7,7 @@ import {
   extractRow,
   loadExcelJs,
   parseXlsxRows,
-} from '../../common/import/xlsx-row-parser';
+} from '../storage/xlsx-row-parser';
 import { escapeSpreadsheetRow } from '../../common/import/spreadsheet-escape';
 import type { UploadedFileLike } from '../storage/uploads.controller';
 import {

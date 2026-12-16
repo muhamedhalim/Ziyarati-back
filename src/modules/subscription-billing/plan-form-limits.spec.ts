@@ -6,12 +6,12 @@ import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
 import { PLAN_LIMIT_FIELDS, PLAN_WRITABLE_LIMIT_FIELDS } from './plan-admin.service';
 import { findPlanMisfits } from './plan-fit';
-import { ENFORCED_RESOURCE_LIMITS } from './feature-registry';
+import { ENFORCED_RESOURCE_LIMITS } from '../entitlements/feature-registry';
 import {
   RESOURCE_LIMIT_MAP,
   USAGE_METRIC_MAP,
   type ResourceMetric,
-} from './usage-metric';
+} from '../entitlements/usage-metric';
 
 /**
  * The eight limits a plan is written with (/platform/subscriptions). Every one must be

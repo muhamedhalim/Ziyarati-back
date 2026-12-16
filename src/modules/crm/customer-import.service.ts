@@ -16,7 +16,7 @@ import {
   parseBooleanCell,
   parseXlsxRows,
   titleCase,
-} from '../../common/import/xlsx-row-parser';
+} from '../storage/xlsx-row-parser';
 import {
   CUSTOMER_IMPORT_COLUMNS,
   CUSTOMER_IMPORT_MAX_BYTES,

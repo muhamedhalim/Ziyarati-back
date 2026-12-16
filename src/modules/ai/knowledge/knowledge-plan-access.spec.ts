@@ -15,12 +15,12 @@ import { AccessControlService } from '../../subscription-billing/access-control.
 import {
   FeatureKey,
   RESOURCE_LIMIT_FEATURE,
-} from '../../subscription-billing/feature-registry';
+} from '../../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
   TenantAccessDecision,
-} from '../../subscription-billing/tenant-access-decision';
+} from '../../entitlements/tenant-access-decision';
 import { ErrorCode } from '../../../common/errors';
 
 /**

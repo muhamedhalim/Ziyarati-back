@@ -2,12 +2,12 @@ import { FeatureResolverService } from './feature-resolver.service';
 import { AccessControlService } from './access-control.service';
 import { SubscriptionService } from './subscription.service';
 import { UsageService } from './usage.service';
-import { FeatureKey } from './feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
   TenantAccessDecision,
-} from './tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
 import {
   createMockRepository,

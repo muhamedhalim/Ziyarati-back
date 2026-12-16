@@ -22,7 +22,7 @@ import {
   loadExcelJs,
   parseXlsxRows,
   titleCase,
-} from '../../common/import/xlsx-row-parser';
+} from '../storage/xlsx-row-parser';
 import {
   resolveIdentityDocument,
   type IdentityDocumentType,

@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { createHmac } from 'node:crypto';
 
 import { MarketplaceThrottlerGuard } from './marketplace-throttler.guard';
-import { UploadRateLimit } from './upload-rate-limit.guard';
+import { UploadRateLimit } from '../../../common/throttler/upload-rate-limit.guard';
 import { signedInSubject } from './signed-in-tracker';
 
 /**

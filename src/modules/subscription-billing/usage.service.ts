@@ -20,7 +20,7 @@ import {
   ENFORCED_RESOURCE_LIMITS,
   RESOURCE_LIMIT_FEATURE,
   featuresForMetric,
-} from './feature-registry';
+} from '../entitlements/feature-registry';
 import {
   COUNT_LIMIT,
   CountLimitColumn,
@@ -30,7 +30,7 @@ import {
   UnifiedUsageLine,
   UsageMetric,
   currentPeriodMonth,
-} from './usage-metric';
+} from '../entitlements/usage-metric';
 
 /**
  * Which mechanism admitted an `incrementIfWithinLimit` call (Phase 1.4,

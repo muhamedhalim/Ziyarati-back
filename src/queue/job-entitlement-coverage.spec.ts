@@ -6,7 +6,7 @@ import { JOB_AUTHZ_POLICY, OUTBOUND_JOBS } from './job-authorization.constants';
 import {
   FEATURE_KEYS,
   FEATURE_REGISTRY,
-} from '../modules/subscription-billing/feature-registry';
+} from '../modules/entitlements/feature-registry';
 
 /**
  * The background half of "no clinic capability silently outside the registry".

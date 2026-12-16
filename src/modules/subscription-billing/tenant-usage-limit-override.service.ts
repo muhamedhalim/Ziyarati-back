@@ -6,7 +6,7 @@ import { TenantUsageLimitOverride } from '../../entities/SaaS-Core/TenantUsageLi
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { User } from '../../entities/Auth&RBAC/User';
 import { BillingUpgradeRequest } from '../../entities/BillingUpgrades/BillingUpgradeRequest';
-import { UsageMetric } from './usage-metric';
+import { UsageMetric } from '../entitlements/usage-metric';
 
 export interface GrantUsageLimitOverrideInput {
   overrideLimit: number;

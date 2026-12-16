@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
-import { UsageMetric, ResourceMetric } from './usage-metric';
+import { UsageMetric, ResourceMetric } from '../entitlements/usage-metric';
 import { SellableKind } from '../resource-pricing/sellable-resource.registry';
 
 /**

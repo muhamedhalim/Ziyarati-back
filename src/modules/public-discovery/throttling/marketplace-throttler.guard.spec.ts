@@ -1,8 +1,8 @@
 import { ExecutionContext } from '@nestjs/common';
 import { MarketplaceThrottlerGuard } from './marketplace-throttler.guard';
-import { PublicDiscoveryController } from '../../modules/public-discovery/public-discovery.controller';
-import { PublicBookingController } from '../../modules/public-booking/public-booking.controller';
-import { INTEGRATION_SCOPE } from '../../modules/platform/integration-scopes.constants';
+import { PublicDiscoveryController } from '../public-discovery.controller';
+import { PublicBookingController } from '../../public-booking/public-booking.controller';
+import { INTEGRATION_SCOPE } from '../../platform/integration-scopes.constants';
 
 /**
  * Contract C11 — the guard's ONLY job is choosing a tracker string. Every

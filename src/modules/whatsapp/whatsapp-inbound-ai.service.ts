@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { AI_TOOL } from '../ai/tools/ai-tools.constants';
+import { WHATSAPP_BOOKING_TOOL_NAMES } from '../ai/tools/ai-whatsapp-booking-tools.constants';
 import { toE164 } from '../../common/utils/phone.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -1214,7 +1216,8 @@ export class WhatsappInboundAiService {
   /**
    * Renders the AI's last tool call as a tappable WhatsApp list when it
    * returned presentable options (clinics / branches / free time slots) —
-   * the interactive-reply support this bridge exposes. Any other tool (or no
+   * the interactive-reply support this bridge exposes. Keyed by the tool
+   * constants, so renaming a tool cannot silently drop its list (audit X-03). Any other tool (or no
    * tool call this turn) falls back to plain text only.
    */
   private buildInteractive(
@@ -1224,13 +1227,13 @@ export class WhatsappInboundAiService {
     // The booking steps render their options even from a refusal: a step that
     // was out of order or a choice that was invalid comes back WITH the valid
     // options (`current`), which is exactly what the patient should tap next.
-    if (lastTool.name.startsWith('booking_')) {
+    if (WHATSAPP_BOOKING_TOOL_NAMES.has(lastTool.name)) {
       return this.bookingInteractive(lastTool.result);
     }
     if (lastTool.result?.success === false) return undefined;
 
     switch (lastTool.name) {
-      case 'search_clinics': {
+      case AI_TOOL.SEARCH_CLINICS: {
         const clinics = Array.isArray(lastTool.result.clinics)
           ? lastTool.result.clinics
           : [];
@@ -1246,7 +1249,7 @@ export class WhatsappInboundAiService {
           .filter((r) => r.id);
         return this.list('Choose a clinic', rows, 'Clinics found');
       }
-      case 'get_clinic_details': {
+      case AI_TOOL.GET_CLINIC_DETAILS: {
         const branches = Array.isArray(lastTool.result.branches)
           ? lastTool.result.branches
           : [];
@@ -1259,7 +1262,7 @@ export class WhatsappInboundAiService {
           .filter((r) => r.id);
         return this.list('Choose a branch', rows, 'Branches');
       }
-      case 'list_clinic_branches': {
+      case AI_TOOL.LIST_CLINIC_BRANCHES: {
         const branches = Array.isArray(lastTool.result.branches)
           ? lastTool.result.branches
           : [];
@@ -1275,7 +1278,7 @@ export class WhatsappInboundAiService {
           .filter((r) => r.id);
         return this.list('Choose a branch', rows, 'Branches');
       }
-      case 'list_clinic_doctors': {
+      case AI_TOOL.LIST_CLINIC_DOCTORS: {
         const doctors = Array.isArray(lastTool.result.doctors)
           ? lastTool.result.doctors
           : [];
@@ -1289,7 +1292,7 @@ export class WhatsappInboundAiService {
           .filter((r) => r.id);
         return this.list('Choose a doctor', rows, 'Doctors');
       }
-      case 'list_clinic_services': {
+      case AI_TOOL.LIST_CLINIC_SERVICES: {
         const services = Array.isArray(lastTool.result.services)
           ? lastTool.result.services
           : [];
@@ -1303,8 +1306,8 @@ export class WhatsappInboundAiService {
           .filter((r) => r.id);
         return this.list('Choose a service', rows, 'Services');
       }
-      case 'search_public_availability':
-      case 'check_availability': {
+      case AI_TOOL.SEARCH_PUBLIC_AVAILABILITY:
+      case AI_TOOL.CHECK_AVAILABILITY: {
         // Shape from `availabilityPayload`: days[].slots[] for the asked day,
         // nextAvailable[] only when that day was empty. `localTime` is already
         // in the branch's zone; `startAt` is the ISO instant booking takes.

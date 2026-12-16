@@ -16,7 +16,7 @@ import {
   LedgerMetric,
 } from '../subscription-billing/tenant-entitlement-ledger.service';
 import { TenantMetricCreditsService } from '../subscription-billing/tenant-metric-credits.service';
-import { UsageMetric } from '../subscription-billing/usage-metric';
+import { UsageMetric } from '../entitlements/usage-metric';
 import { SELLABLE_KIND, SellableKind } from './sellable-resource.registry';
 
 /**

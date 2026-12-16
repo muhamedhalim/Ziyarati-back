@@ -8,10 +8,10 @@ import { INTEGRATION_SCOPE } from '../platform/integration-scopes.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { toIntegrationBranch } from './integration.mappers';
 import { QueryIntegrationBranchesDto } from './dto/query-integration-branches.dto';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
 import { IntegrationBranchDto, IntegrationBranchPage } from './dto/integration-response.dto';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * Read-only branch discovery.

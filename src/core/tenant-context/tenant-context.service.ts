@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable } from '@nestjs/common';
 
-import { AuthenticatedUser } from '../../modules/auth/interfaces/authenticated-user.interface';
+import { AuthenticatedUser } from '../auth/authenticated-user.interface';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { ROLE } from '../../rbac/rbac.constants';
 import { AppError, ErrorCode } from '../../common/errors';

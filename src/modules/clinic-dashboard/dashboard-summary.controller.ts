@@ -13,9 +13,9 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { PrivateCache } from '../../common/http/private-cache.decorator';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 import {
   DashboardSummaryService,

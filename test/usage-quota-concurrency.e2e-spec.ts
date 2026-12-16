@@ -37,7 +37,7 @@ import {
 } from './utils/subscription-e2e-fixtures';
 import { Campaign } from '../src/entities/Campaigns/Campaign';
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
-import { USAGE_METRIC } from '../src/modules/subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../src/modules/entitlements/usage-metric';
 
 const API = '/api/v1';
 

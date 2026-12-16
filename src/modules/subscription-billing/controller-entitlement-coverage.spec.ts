@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { FEATURE_KEYS, FEATURE_REGISTRY, FeatureKey } from './feature-registry';
+import { FEATURE_KEYS, FEATURE_REGISTRY, FeatureKey } from '../entitlements/feature-registry';
 
 const MODULES_DIR = path.join(__dirname, '..');
 

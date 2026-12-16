@@ -34,7 +34,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ROLE } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
 
 // ─── Reusable inline response schema fragments ────────────────────────────────
 

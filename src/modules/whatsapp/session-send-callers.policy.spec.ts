@@ -51,6 +51,19 @@ describe('sendSession callers carry an explicit opt-out policy', () => {
     expect(callers).toEqual(Object.keys(POLICY).sort());
   });
 
+  it('only WhatsappExecutionService calls the unmetered template send', () => {
+    // `sendAdmittedTemplate` neither checks entitlement nor meters: the caller
+    // must have admitted the send already. Only the execution service does.
+    const ADMITTED = /\.\s*sendAdmittedTemplate\s*\(/;
+    const templateCallers = walk(SRC)
+      .filter((f) => ADMITTED.test(readFileSync(f, 'utf8')))
+      .map((f) => relative(SRC, f).split(sep).join('/'))
+      .sort();
+    expect(templateCallers).toEqual([
+      'modules/whatsapp/whatsapp-execution.service.ts',
+    ]);
+  });
+
   it.each(Object.entries(POLICY).filter(([, p]) => p.kind === 'initiated'))(
     'business-initiated caller %p checks the patient opt-out',
     (file, policy) => {

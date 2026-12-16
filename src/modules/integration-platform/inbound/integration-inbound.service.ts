@@ -31,7 +31,7 @@ import {
   WebhookSignatureScheme,
 } from '../integration-platform.constants';
 import { AccessControlService } from '../../subscription-billing/access-control.service';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import { IntegrationAdmissionService } from '../admission/integration-admission.service';
 import { IntegrationAuditService, INTEGRATION_AUDIT_ACTION } from '../integration-audit.service';
 import { IntegrationConnectionService } from '../connections/integration-connection.service';

@@ -32,8 +32,8 @@ import {
   QueryStaffProvisioningDto,
   RejectStaffProvisioningDto,
 } from '../dto/staff-provisioning.dto';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * Staff provisioning review queue (Phase 4).

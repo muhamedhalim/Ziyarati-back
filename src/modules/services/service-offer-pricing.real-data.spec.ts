@@ -18,7 +18,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
 import { SeedDataSource } from '../../seed/data-source';
-import { AppointmentsService } from '../appointment/appointment.service';
+import { AppointmentWriteSupport } from '../appointment/appointment-write-support';
 import { ServiceService } from './service.service';
 import { effectivePriceSql, resolveEffectivePrice } from './service-pricing';
 import { issueInvoiceForAppointment } from '../payments/invoice-collection';
@@ -58,8 +58,9 @@ describe('Service offers → invoice → sale — real Postgres', () => {
   let slot = 0;
   const r = <T extends object>(e: new () => T) => ds.getRepository(e);
 
-  // Production methods, reached without the heavy constructor graph.
-  const appts = Object.create(AppointmentsService.prototype) as Record<
+  // Production methods, reached without the heavy constructor graph (the
+  // booking pricing helpers live in AppointmentWriteSupport, audit P-03).
+  const appts = Object.create(AppointmentWriteSupport.prototype) as Record<
     string,
     (...a: unknown[]) => unknown
   >;

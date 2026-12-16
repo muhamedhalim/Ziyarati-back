@@ -13,8 +13,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * Owner-facing resource-add-on purchases (Phase 2.2). Reuses

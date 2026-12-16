@@ -42,10 +42,10 @@ import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/a
 import { AiExecutionService } from '../../src/modules/ai/ai-execution.service';
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { UsageService } from '../../src/modules/subscription-billing/usage.service';
-import { USAGE_METRIC, currentPeriodMonth } from '../../src/modules/subscription-billing/usage-metric';
+import { USAGE_METRIC, currentPeriodMonth } from '../../src/modules/entitlements/usage-metric';
 import { AccessControlService } from '../../src/modules/subscription-billing/access-control.service';
-import { FeatureKey } from '../../src/modules/subscription-billing/feature-registry';
-import { AccessSource } from '../../src/modules/subscription-billing/tenant-access-decision';
+import { FeatureKey } from '../../src/modules/entitlements/feature-registry';
+import { AccessSource } from '../../src/modules/entitlements/tenant-access-decision';
 import { Subscription } from '../../src/entities/SaaS-Core/Subscription';
 import { SubscriptionPlan } from '../../src/entities/SaaS-Core/SubscriptionPlan';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';

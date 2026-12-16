@@ -42,8 +42,8 @@ import { ROLE } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { AppError, ErrorCode } from '../../common/errors';
 import { VerificationAuditService } from '../verification-audit/verification-audit.service';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /** Minimal shape of a multer in-memory file (avoids a hard @types/multer dep). */
 export interface UploadedFileLike {

@@ -25,11 +25,11 @@ import type { AiConversationAccessService } from '../ai/ai-conversation-access.s
 import type { AccessControlService } from '../subscription-billing/access-control.service';
 import type { AiWsRateLimitService } from './ai-ws-rate-limit.service';
 import type { AiMessageService } from '../ai/ai-message.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../subscription-billing/tenant-access-decision';
+} from '../entitlements/tenant-access-decision';
 
 const T = 'discovery-tenant';
 const CONV = '00000000-0000-4000-8000-00000000c0a1';

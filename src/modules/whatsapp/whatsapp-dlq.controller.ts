@@ -19,8 +19,8 @@ import { WhatsappDlqService } from './whatsapp-dlq.service';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * WhatsApp DLQ admin endpoints — parked (poison) inbound webhook/media jobs.

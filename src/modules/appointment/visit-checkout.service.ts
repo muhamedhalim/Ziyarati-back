@@ -43,7 +43,7 @@ import {
   APPOINTMENT_AUDIT_ACTION,
   AppointmentAuditService,
 } from './appointment-audit.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { UsageService } from '../subscription-billing/usage.service';
 import { AppointmentCaller } from './appointment.service';
 

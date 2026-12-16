@@ -27,8 +27,8 @@ import { ActiveTenantGuard } from '../../../core/tenant-context/active-tenant.gu
 
 import { IntegrationOAuthService } from './integration-oauth.service';
 import { OAuthCallbackDto } from '../dto/oauth.dto';
-import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 
 /**
  * OAuth2 Authorization-Code + PKCE CLIENT endpoints (Phase 4).

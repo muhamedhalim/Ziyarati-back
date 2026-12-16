@@ -3,8 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { AccessControlService } from '../../subscription-billing/access-control.service';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
-import { isBillingRestricted } from '../../subscription-billing/tenant-access-decision';
+import { FeatureKey } from '../../entitlements/feature-registry';
+import { isBillingRestricted } from '../../entitlements/tenant-access-decision';
 import { NotificationSchedulerService } from '../notification-scheduler.service';
 import { RECIPIENT_TYPE } from '../notification.constants';
 import { NotificationRuleLibraryService } from './rule-library.service';

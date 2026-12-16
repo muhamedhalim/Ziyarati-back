@@ -22,8 +22,8 @@ import {
 } from '@nestjs/swagger';
 
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
-import { NoEntitlementRequired } from '../../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import { InternalNotificationReadService } from './internal-notification-read.service';
 import { InternalNotificationPreferenceService } from './internal-notification-preference.service';
 import { InboxFilterDto } from './dto/inbox-filter.dto';

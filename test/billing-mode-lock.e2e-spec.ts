@@ -46,12 +46,12 @@ import { BillingModeService } from '../src/modules/subscription-billing/billing-
 import { PlanAdminService } from '../src/modules/subscription-billing/plan-admin.service';
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
 import { TenantService } from '../src/modules/tenant/tenant.service';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../src/modules/subscription-billing/tenant-access-decision';
-import { USAGE_METRIC } from '../src/modules/subscription-billing/usage-metric';
+} from '../src/modules/entitlements/tenant-access-decision';
+import { USAGE_METRIC } from '../src/modules/entitlements/usage-metric';
 import { BillingMode } from '../src/modules/subscription-billing/platform-billing.constants';
 import { WorkerAuthorizationService } from '../src/queue/worker-authorization.service';
 import { JOB } from '../src/queue/queue.constants';

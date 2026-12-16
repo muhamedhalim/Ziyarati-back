@@ -6,7 +6,7 @@ import {
   CreateDateColumn,
 } from 'typeorm';
 
-import { User } from '../Auth&RBAC/User';
+import { User } from './User';
 
 @Entity('refresh_tokens')
 export class RefreshToken {

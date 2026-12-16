@@ -30,7 +30,7 @@ import { isAmbiguousOutcome } from '../providers/openai-request-policy';
 import { AiDataResidencyService } from '../execution/ai-data-residency.service';
 import { AiCostLedgerService } from '../cost/ai-cost-ledger.service';
 import { UsageService } from '../../subscription-billing/usage.service';
-import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../../entitlements/usage-metric';
 import { AiKnowledgeIngestionService } from '../ingestion/ai-knowledge-ingestion.service';
 import { AiBatchCompletedEvent } from '../../../events/ai-batch.events';
 

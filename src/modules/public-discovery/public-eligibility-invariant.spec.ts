@@ -72,6 +72,15 @@ export function ungatedPublicQueries(source: string): number[] {
   return hits;
 }
 
+/** Calls `eligibleClinic()` imported from the discovery shared module. */
+function usesSharedEligibleClinic(text: string): boolean {
+  return (
+    /import \{[^}]*\beligibleClinic\b[^}]*\} from '\.\/public-discovery\.shared'/.test(
+      text,
+    ) && /\beligibleClinic\(\)/.test(text)
+  );
+}
+
 const key = (file: string) => relative(SRC_ROOT, file).split(sep).join('/');
 
 describe('Spec 022 — the marketplace listing gate is on every public clinic query', () => {
@@ -93,15 +102,29 @@ describe('Spec 022 — the marketplace listing gate is on every public clinic qu
   it('every file using CLINIC_HAS_PLATFORM_ACCESS also applies the listing gate (or is allow-listed)', () => {
     const missing = files
       .filter(({ text }) => text.includes('CLINIC_HAS_PLATFORM_ACCESS'))
-      // `eligibleClinicSql(` (audit S-07) applies the listing gate itself.
+      // `eligibleClinicSql(` (audit S-07) applies the listing gate itself, and
+      // so does the discovery units' `eligibleClinic()`, which is
+      // `eligibleClinicSql({ lock: 'visible' })` in public-discovery.shared.ts
+      // (audit P-02 split the discovery service over several files).
       .filter(
         ({ text }) =>
           !text.includes('clinicIsMarketplaceApproved(') &&
-          !text.includes('eligibleClinicSql('),
+          !text.includes('eligibleClinicSql(') &&
+          !usesSharedEligibleClinic(text),
       )
       .map(({ file }) => key(file))
       .filter((k) => !(k in NOT_MARKETPLACE_EXPOSURE));
     expect(missing).toEqual([]);
+  });
+
+  it('the shared eligibleClinic() wrapper is the gated helper', () => {
+    const shared = files.find(
+      ({ file }) =>
+        key(file) === 'modules/public-discovery/public-discovery.shared.ts',
+    );
+    expect(shared?.text).toMatch(
+      /export const eligibleClinic = \(\): string =>\s*eligibleClinicSql\(\{ lock: 'visible' \}\);/,
+    );
   });
 
   it('the allow-list names only files that exist and still need the exception', () => {

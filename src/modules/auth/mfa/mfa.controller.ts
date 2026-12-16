@@ -23,8 +23,8 @@ import { CurrentUser } from '../decorators/current-user.decorator';
 import { Public } from '../decorators/public.decorator';
 import { Roles } from '../decorators/roles.decorator';
 import { RolesGuard } from '../guards/roles.guard';
-import { NoEntitlementRequired } from '../../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../../entitlements/feature-registry';
 import { ROLE } from '../../../rbac/rbac.constants';
 import { SkipCsrf } from '../decorators/skip-csrf.decorator';
 import {

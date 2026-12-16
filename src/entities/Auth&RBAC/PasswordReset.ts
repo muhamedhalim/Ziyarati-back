@@ -6,7 +6,7 @@ import {
   CreateDateColumn,
 } from 'typeorm';
 
-import { User } from '../Auth&RBAC/User';
+import { User } from './User';
 
 @Entity('password_resets')
 export class PasswordReset {

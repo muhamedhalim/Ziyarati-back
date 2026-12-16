@@ -1,6 +1,6 @@
 import { accessDeniedError } from './access-denial';
-import { AccessSource } from './tenant-access-decision';
-import { FeatureKey } from './feature-registry';
+import { AccessSource } from '../entitlements/tenant-access-decision';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { ErrorCode } from '../../common/errors';
 
 /**

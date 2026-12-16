@@ -20,8 +20,8 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { PrivacyLockPolicyGuard } from './privacy-lock-policy.guard';
 
 import { DataSubjectRequestService } from './data-subject-request.service';

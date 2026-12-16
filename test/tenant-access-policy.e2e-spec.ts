@@ -47,12 +47,12 @@ import { FeatureCatalogService } from '../src/modules/subscription-billing/featu
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
 import { TenantService } from '../src/modules/tenant/tenant.service';
 import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
-} from '../src/modules/subscription-billing/tenant-access-decision';
-import { USAGE_METRIC } from '../src/modules/subscription-billing/usage-metric';
+} from '../src/modules/entitlements/tenant-access-decision';
+import { USAGE_METRIC } from '../src/modules/entitlements/usage-metric';
 import { SubscriptionLifecycleService } from '../src/modules/subscription-billing/subscription-lifecycle.service';
 import { WorkerAuthorizationService } from '../src/queue/worker-authorization.service';
 import { JOB } from '../src/queue/queue.constants';

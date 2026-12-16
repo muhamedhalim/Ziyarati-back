@@ -15,7 +15,15 @@ import {
   aiBookingRequiresVerifiedPatient,
   VERIFY_TO_CONFIRM,
 } from '../../public-booking/verified-booking-handoff';
-import { AiToolHandlerBase } from './ai-tool-handler.base';
+import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps, requirePublicContext } from './ai-tool-handler.base';
+import type { AppointmentsService } from '../../appointment/appointment.service';
+import type { AvailabilityService } from '../../scheduling/availability.service';
+import type { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
+import type { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
+import type { WhatsappBotActorService } from '../../whatsapp/whatsapp-bot-actor.service';
+import type { CustomerService } from '../../crm/customer.service';
+import type { TenantContextService } from '../../../core/tenant-context/tenant-context.service';
+import type { AiBookingPaymentLink } from './ai-tool-payment-link';
 import type { ToolContext } from './ai-tool-dispatch.service';
 import {
   classificationHint,
@@ -25,11 +33,79 @@ import {
 // Moved verbatim out of `AiToolDispatchService` (Phase 4 / S-01). Behaviour is unchanged.
 
 
+
+/** What this handler uses (audit P-05). */
+export type PublicBookingToolDeps = AiToolHandlerCore &
+  Pick<AiToolHandlerDeps, 'appointments' | 'availability' | 'bookingContext' | 'botActor' | 'customers' | 'discovery' | 'tenantContext' | 'paymentLink'>;
 /** Shown to the model when a selected clinic is visible but not taking online bookings (SUB-18). */
 export const ONLINE_BOOKING_GUIDANCE =
   'Online booking at this clinic is not available right now. Keep helping with this clinic (its services, doctors, branches, hours, location), but do not start a booking here: offer to contact the clinic directly or to find another clinic for online booking. Never speculate about the reason.';
 
 export class PublicBookingToolHandler extends AiToolHandlerBase {
+  private readonly appointments: AppointmentsService;
+  private readonly availability: AvailabilityService;
+  private readonly bookingContext: PublicBookingContextService;
+  private readonly botActor: WhatsappBotActorService;
+  private readonly customers: CustomerService;
+  private readonly discovery: PublicDiscoveryService;
+  private readonly tenantContext: TenantContextService;
+  private readonly paymentLink: AiBookingPaymentLink;
+
+  constructor(deps: PublicBookingToolDeps) {
+    super(deps);
+    this.appointments = deps.appointments;
+    this.availability = deps.availability;
+    this.bookingContext = deps.bookingContext;
+    this.botActor = deps.botActor;
+    this.customers = deps.customers;
+    this.discovery = deps.discovery;
+    this.tenantContext = deps.tenantContext;
+    this.paymentLink = deps.paymentLink;
+  }
+
+  /** Resolves the booking context, turning a missing step into model-readable guidance. */
+  requirePublicContext(ctx: ToolContext, need: 'branch' | 'doctor' | 'book') {
+    return requirePublicContext(this.bookingContext, ctx, need);
+  }
+
+  /**
+   * The public booking tools this handler runs (see `AiToolRoute`). Every
+   * step but the booking itself is session state: `list_cities` used to write
+   * no row at all, so a booking that dead-ended at the city step was invisible
+   * to monitoring.
+   */
+  routes(): AiToolRoutes {
+    const step = (
+      run: AiToolRoute['run'],
+    ): AiToolRoute => ({ sessionState: true, run });
+    return {
+      [AI_PUBLIC_TOOL.LIST_CITIES]: step(() => this.listCities()),
+      [AI_PUBLIC_TOOL.SELECT_CLINIC]: step((ctx, args) =>
+        this.selectClinic(ctx, args),
+      ),
+      [AI_PUBLIC_TOOL.SELECT_BRANCH]: step((ctx, args) =>
+        this.selectBranch(ctx, args),
+      ),
+      [AI_PUBLIC_TOOL.LIST_BRANCH_SERVICES]: step((ctx) =>
+        this.listBranchServices(ctx),
+      ),
+      [AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS]: step((ctx, args) =>
+        this.listBranchDoctors(ctx, args),
+      ),
+      [AI_PUBLIC_TOOL.SELECT_SERVICE]: step((ctx, args) =>
+        this.selectService(ctx, args),
+      ),
+      [AI_PUBLIC_TOOL.SELECT_DOCTOR]: step((ctx, args) =>
+        this.selectDoctor(ctx, args),
+      ),
+      [AI_PUBLIC_TOOL.SELECT_SLOT]: step((ctx, args) =>
+        this.selectSlot(ctx, args),
+      ),
+      [AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT]: {
+        run: (ctx, args) => this.bookPublicAppointment(ctx, args),
+      },
+    };
+  }
   /**
    * The cities that have bookable clinics — AND the counts that stop an empty
    * list from being read as an empty platform.
@@ -528,7 +604,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
 
         const paymentLink = hasInsurance
           ? undefined
-          : await this.maybeCreatePaymentLink(booking.tenantId, appt);
+          : await this.paymentLink.maybeCreate(booking.tenantId, appt);
 
         return {
           appointmentId: appt.id,

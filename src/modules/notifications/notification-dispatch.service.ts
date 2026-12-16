@@ -10,7 +10,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { AppError } from '../../common/errors';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 
 import { NotificationLogService } from './notification-log.service';
 import {

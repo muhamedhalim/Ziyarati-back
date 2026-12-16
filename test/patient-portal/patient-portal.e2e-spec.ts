@@ -7,7 +7,7 @@
  * Only the SMS edge is a stand-in: the `noop` provider's test-only sink hands the suite the code a
  * handset would get. Nothing talks to Unifonic, AWS or any production resource.
  */
-import './../utils/patient-portal-env.setup';
+import '../utils/patient-portal-env.setup';
 
 import { randomUUID } from 'node:crypto';
 

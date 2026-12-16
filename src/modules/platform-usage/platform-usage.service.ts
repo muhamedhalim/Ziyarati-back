@@ -17,7 +17,7 @@ import {
   RESOURCE_LIMIT_MAP,
   type ResourceMetric,
   type UnifiedUsageLine,
-} from '../subscription-billing/usage-metric';
+} from '../entitlements/usage-metric';
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { QueueService } from '../../queue/queue.service';
 

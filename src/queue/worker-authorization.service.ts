@@ -8,11 +8,11 @@ import { TenantApprovalStatus } from '../entities/enums';
 import { TenantLookupService } from '../core/tenant-context/tenant-lookup.service';
 import { AuthService } from '../modules/auth/auth.service';
 import { AccessControlService } from '../modules/subscription-billing/access-control.service';
-import { FeatureKey } from '../modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../modules/entitlements/feature-registry';
 import {
   TenantAccessDecision,
   isBillingRestricted,
-} from '../modules/subscription-billing/tenant-access-decision';
+} from '../modules/entitlements/tenant-access-decision';
 import { ROLE } from '../rbac/rbac.constants';
 import { BaseJobData } from './job-data.interface';
 import {

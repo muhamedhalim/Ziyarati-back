@@ -63,9 +63,9 @@ describe('AiExecutionService — availableTools() / defaultSystemPrompt() channe
   });
 
   const availableTools = (channel: string) =>
-    (service as any).availableTools(channel) as { name: string }[];
+    (service as any).context.availableTools(channel) as { name: string }[];
   const defaultSystemPrompt = (channel: string) =>
-    (service as any).defaultSystemPrompt(channel) as string;
+    (service as any).context.defaultSystemPrompt(channel) as string;
   const names = (channel: string) => availableTools(channel).map((t) => t.name);
 
   describe('WHATSAPP channel (authenticated bot actor)', () => {
@@ -278,7 +278,7 @@ describe('AiExecutionService — buildBookingContext() per transport (F-28)', ()
       unused, // directives
     );
     const build = (channel?: string) =>
-      (service as any).buildBookingContext('tenant-1', 'conv-1', channel) as Promise<
+      (service as any).context.buildBookingContext('tenant-1', 'conv-1', channel) as Promise<
         string | undefined
       >;
     return { service, build, describeOwnClinicContext, describeSelection };
@@ -328,7 +328,7 @@ describe('AiExecutionService — buildBookingContext() per transport (F-28)', ()
       { role: 'system', content: 'stale block' },
     ];
 
-    const next = await (service as any).refreshBookingContext(
+    const next = await (service as any).context.refreshBookingContext(
       messages,
       'tenant-1',
       'conv-1',

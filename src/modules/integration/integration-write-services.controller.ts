@@ -15,9 +15,9 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { IntegrationWriteService } from '../integration-platform/write/integration-write.service';
 import { INTEGRATION_RESOURCE } from '../integration-platform/integration-platform.constants';
 import { UpsertRecordDto } from '../integration-platform/dto/upsert-record.dto';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { ApiIntegrationUpsertOk, ApiIntegrationWriteErrors } from './integration-api-docs';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 
 /**
  * External (M2M) service-catalog WRITE/upsert. Requires the

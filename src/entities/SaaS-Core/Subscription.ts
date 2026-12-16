@@ -9,7 +9,7 @@ import {
   UpdateDateColumn,
   DeleteDateColumn,
 } from 'typeorm';
-import { Tenant } from '../SaaS-Core/Tenant';
+import { Tenant } from './Tenant';
 import { SubscriptionPlan } from './SubscriptionPlan';
 import { SubscriptionStatus } from '../enums';
 

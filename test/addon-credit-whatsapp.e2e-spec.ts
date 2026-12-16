@@ -32,7 +32,7 @@ import { ResourcePriceCatalog } from '../src/entities/ResourcePricing/ResourcePr
 import { ResourcePurchase } from '../src/entities/ResourcePricing/ResourcePurchase';
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
 import { TenantMetricCreditsService } from '../src/modules/subscription-billing/tenant-metric-credits.service';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 
 const API = '/api/v1';
 

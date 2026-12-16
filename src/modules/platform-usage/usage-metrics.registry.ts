@@ -27,8 +27,8 @@ import {
   RESOURCE_LIMIT_MAP,
   USAGE_METRIC,
   USAGE_METRIC_MAP,
-} from '../subscription-billing/usage-metric';
-import type { ResourceMetric } from '../subscription-billing/usage-metric';
+} from '../entitlements/usage-metric';
+import type { ResourceMetric } from '../entitlements/usage-metric';
 import {
   LEDGER_CLINIC_SQL,
   LEDGER_TOKENS_SQL,

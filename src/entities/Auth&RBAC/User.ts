@@ -10,8 +10,8 @@ import {
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
-import { UserRole } from '../Auth&RBAC/UserRole';
-import { RefreshToken } from '../Auth&RBAC/RefreshToken';
+import { UserRole } from './UserRole';
+import { RefreshToken } from './RefreshToken';
 
 /**
  * D7 — email uniqueness is GLOBAL across every live user (any tenant,

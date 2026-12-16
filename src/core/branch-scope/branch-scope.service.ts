@@ -6,7 +6,7 @@ import { BranchUser } from '../../entities/Multi Branch/BranchUser';
 import { AppRedisService } from '../../queue/app-redis.service';
 import { AppError, ErrorCode } from '../../common/errors';
 import { isBranchRestricted } from '../../rbac/rbac.constants';
-import type { AuthenticatedUser } from '../../modules/auth/interfaces/authenticated-user.interface';
+import type { AuthenticatedUser } from '../auth/authenticated-user.interface';
 import { TenantContextService } from '../tenant-context/tenant-context.service';
 
 /**

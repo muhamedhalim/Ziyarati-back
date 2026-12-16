@@ -15,9 +15,9 @@ import { PERMISSION } from '../../rbac/rbac.constants';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AttributionReportService } from './attribution-report.service';
 import {
   AttributionReportQueryDto,

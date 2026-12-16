@@ -4,8 +4,8 @@ import {
   RESOURCE_LIMIT_MAP,
   UsageMetric,
   ResourceMetric,
-} from '../subscription-billing/usage-metric';
-import { FeatureKey, RESOURCE_LIMIT_FEATURE } from '../subscription-billing/feature-registry';
+} from '../entitlements/usage-metric';
+import { FeatureKey, RESOURCE_LIMIT_FEATURE } from '../entitlements/feature-registry';
 
 /**
  * The sellable-resource registry — Pricing Catalog plan, Phase 1.1.

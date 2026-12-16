@@ -55,10 +55,10 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
-import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
-import { AdmitFeatureGrant } from '../subscription-billing/decorators/admit-feature-grant.decorator';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
+import { NoEntitlementRequired } from '../entitlements/decorators/no-entitlement-required.decorator';
+import { AdmitFeatureGrant } from '../entitlements/decorators/admit-feature-grant.decorator';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 /** ZT-004b: bounds field-name nesting depth and non-file field count. */

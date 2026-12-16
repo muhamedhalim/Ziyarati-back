@@ -29,19 +29,21 @@ import {
 } from './ai-tool-args';
 import { AiToolCallLedger } from './ai-tool-call-ledger';
 import { AiToolConfirmationGate } from './ai-tool-confirmation-gate';
+import { AiBookingPaymentLink } from './ai-tool-payment-link';
 import { AppointmentChangeToolHandler } from './ai-tool-appointment-change.handler';
 import { AvailabilityToolHandler } from './ai-tool-availability.handler';
-import type { AiToolHandlerDeps } from './ai-tool-handler.base';
+import type {
+  AiToolHandlerDeps,
+  AiToolRoute,
+  AiToolRoutes,
+} from './ai-tool-handler.base';
 import { OwnClinicToolHandler } from './ai-tool-own-clinic.handler';
 import {
   ONLINE_BOOKING_GUIDANCE,
   PublicBookingToolHandler,
 } from './ai-tool-public-booking.handler';
 import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
-import {
-  AI_WHATSAPP_BOOKING_TOOL,
-  WHATSAPP_BOOKING_TOOL_NAMES,
-} from './ai-whatsapp-booking-tools.constants';
+import { WHATSAPP_BOOKING_TOOL_NAMES } from './ai-whatsapp-booking-tools.constants';
 import { WhatsappBookingToolHandler } from './ai-tool-whatsapp-booking.handler';
 import { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
 import { ConversationSessionService } from '../../ai-orchestrator/conversation-session.service';
@@ -123,6 +125,25 @@ const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
 
 
 /**
+ * One route table from several. A tool name claimed twice is a wiring bug
+ * (one handler would silently shadow the other), so it fails at startup.
+ */
+export function mergeToolRoutes(
+  parts: readonly AiToolRoutes[],
+): ReadonlyMap<string, AiToolRoute> {
+  const merged = new Map<string, AiToolRoute>();
+  for (const part of parts) {
+    for (const [name, route] of Object.entries(part)) {
+      if (merged.has(name)) {
+        throw new Error(`AI tool "${name}" has two routes`);
+      }
+      merged.set(name, route);
+    }
+  }
+  return merged;
+}
+
+/**
  * Executes the model's tool calls against the EXISTING domain services — the
  * model never writes to appointment tables.
  *
@@ -151,6 +172,8 @@ export class AiToolDispatchService {
   private readonly logger = new Logger('AiToolDispatchService');
   private readonly ledger: AiToolCallLedger;
   private readonly gate: AiToolConfirmationGate;
+  /** The `payment_required` auto payment link, shared by every booking tool. */
+  private readonly paymentLink: AiBookingPaymentLink;
   /** Public guest booking tools (`select_*`, `book_public_appointment`, ...). */
   private readonly publicBooking: PublicBookingToolHandler;
   /** `reschedule_appointment`, `cancel_appointment`, `list_my_appointments`. */
@@ -161,6 +184,8 @@ export class AiToolDispatchService {
   private readonly availabilityTool: AvailabilityToolHandler;
   /** The WhatsApp booking state machine (`booking_*` tools). */
   private readonly whatsappBooking: WhatsappBookingToolHandler;
+  /** Tool name to how it runs: this service's own tools plus each handler's. */
+  private readonly routes: ReadonlyMap<string, AiToolRoute>;
 
   constructor(
     private readonly appointments: AppointmentsService,
@@ -195,6 +220,11 @@ export class AiToolDispatchService {
       this.logger,
     );
     this.gate = new AiToolConfirmationGate(this.sessions);
+    this.paymentLink = new AiBookingPaymentLink(
+      this.tenants,
+      this.paymentLinks,
+      this.logger,
+    );
     const deps: AiToolHandlerDeps = {
       appointments: this.appointments,
       availability: this.availability,
@@ -213,6 +243,7 @@ export class AiToolDispatchService {
       ledger: this.ledger,
       gate: this.gate,
       logger: this.logger,
+      paymentLink: this.paymentLink,
     };
     this.publicBooking = new PublicBookingToolHandler(deps);
     this.appointmentChange = new AppointmentChangeToolHandler(deps);
@@ -222,6 +253,71 @@ export class AiToolDispatchService {
       deps,
       this.availabilityTool,
     );
+    this.routes = mergeToolRoutes([
+      this.ownRoutes(),
+      this.ownClinic.routes(),
+      this.appointmentChange.routes(),
+      this.publicBooking.routes(),
+      this.whatsappBooking.routes(),
+    ]);
+  }
+
+  /**
+   * The tools this service runs itself: cross-clinic discovery, the staff
+   * booking tools, handover and the Dashboard Assistant's admin tools.
+   */
+  private ownRoutes(): AiToolRoutes {
+    const routes: Record<string, AiToolRoute> = {
+      [AI_TOOL.SEARCH_CLINICS]: {
+        run: (ctx, args) => this.searchClinics(ctx, args),
+      },
+      [AI_TOOL.GET_CLINIC_DETAILS]: {
+        run: (ctx, args) => this.getClinicDetails(ctx, args),
+      },
+      [AI_TOOL.SEARCH_PUBLIC_AVAILABILITY]: {
+        run: (ctx, args) =>
+          this.availabilityTool.answer(
+            ctx,
+            AI_TOOL.SEARCH_PUBLIC_AVAILABILITY,
+            'pub_avail',
+            args,
+          ),
+      },
+      // Informational and staff tools never write the booking selection: on
+      // WhatsApp it belongs to the booking_* state machine alone, whose every
+      // choice is validated and cascades.
+      [AI_TOOL.GET_BRANCH_INFO]: {
+        run: async (ctx, args) =>
+          this.getBranchInfo(
+            ctx,
+            await this.ownClinic.withOnlyBranch(ctx, args),
+          ),
+      },
+      [AI_TOOL.GET_DOCTOR_SCHEDULE]: {
+        run: (ctx, args) => this.getDoctorSchedule(ctx, args),
+      },
+      [AI_TOOL.CHECK_AVAILABILITY]: {
+        run: (ctx, args) => this.checkAvailability(ctx, args),
+      },
+      [AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS]: {
+        run: (ctx, args) => this.getCustomerInsuranceStatus(ctx, args),
+      },
+      [AI_TOOL.BOOK_APPOINTMENT]: {
+        run: (ctx, args) =>
+          ctx.channel === AI_CHANNEL.WHATSAPP
+            ? this.refuseWhatsappDirectBooking(ctx, args)
+            : this.bookAppointment(ctx, args),
+      },
+      [AI_TOOL.REQUEST_HUMAN_HANDOVER]: {
+        run: (ctx, args) => this.requestHumanHandover(ctx, args),
+      },
+    };
+    for (const name of Object.values(AI_ADMIN_TOOL)) {
+      routes[name] = {
+        run: (ctx, args) => this.executeAdminTool(ctx, name, args),
+      };
+    }
+    return routes;
   }
 
   /**
@@ -260,152 +356,18 @@ export class AiToolDispatchService {
       return { success: false, error: reason };
     }
 
+    const route = this.routes.get(call.name);
+    if (!route) {
+      return { success: false, error: `Unknown tool "${call.name}".` };
+    }
     try {
-      switch (call.name) {
-        case AI_TOOL.SEARCH_CLINICS:
-          return await this.searchClinics(ctx, args);
-        case AI_TOOL.GET_CLINIC_DETAILS:
-          return await this.getClinicDetails(ctx, args);
-        case AI_TOOL.SEARCH_PUBLIC_AVAILABILITY:
-          return await this.availabilityTool.answer(
-            ctx,
-            AI_TOOL.SEARCH_PUBLIC_AVAILABILITY,
-            'pub_avail',
-            args,
-          );
-        // Informational and staff tools never write the booking selection:
-        // on WhatsApp it belongs to the booking_* state machine alone, whose
-        // every choice is validated and cascades (the old "working set" wrote
-        // a branch/doctor from any successful lookup, with no cascade).
-        case AI_TOOL.GET_BRANCH_INFO:
-          return await this.getBranchInfo(
-            ctx,
-            await this.ownClinic.withOnlyBranch(ctx, args),
-          );
-        case AI_TOOL.GET_DOCTOR_SCHEDULE:
-          return await this.getDoctorSchedule(ctx, args);
-        case AI_TOOL.LIST_CLINIC_BRANCHES:
-          return await this.ownClinic.listClinicBranches(ctx);
-        case AI_TOOL.LIST_CLINIC_DOCTORS:
-          return await this.ownClinic.listClinicDoctors(ctx, args);
-        case AI_TOOL.LIST_CLINIC_SERVICES:
-          return await this.ownClinic.listClinicServices(ctx, args);
-        case AI_TOOL.CHECK_AVAILABILITY:
-          return await this.checkAvailability(ctx, args);
-        case AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS:
-          return await this.getCustomerInsuranceStatus(ctx, args);
-        case AI_TOOL.BOOK_APPOINTMENT:
-          if (ctx.channel === AI_CHANNEL.WHATSAPP) {
-            return await this.refuseWhatsappDirectBooking(ctx, args);
-          }
-          return await this.bookAppointment(ctx, args);
-        case AI_TOOL.RESCHEDULE_APPOINTMENT:
-          return await this.appointmentChange.rescheduleAppointment(ctx, args);
-        case AI_TOOL.CANCEL_APPOINTMENT:
-          return await this.appointmentChange.cancelAppointment(ctx, args);
-        case AI_TOOL.LIST_MY_APPOINTMENTS:
-          return await this.appointmentChange.listMyAppointments(ctx);
-        case AI_TOOL.REQUEST_HUMAN_HANDOVER:
-          return await this.requestHumanHandover(ctx, args);
-        // ── Public booking (anonymous visitors) ────────────────────────────
-        // Recorded like its siblings: it used to return without writing any
-        // row at all, so a booking that dead-ended at the city step left no
-        // trace in `ai_tool_calls` and the failure was invisible to the
-        // monitoring surfaces.
-        case AI_PUBLIC_TOOL.LIST_CITIES:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.listCities(),
-          );
-        // AI-008/C1 (FR-026): these 7 session-state tools never call
-        // run() — recordSessionAttempt records one attempt-only row per
-        // call, on the same terms as a denial, regardless of outcome.
-        case AI_PUBLIC_TOOL.SELECT_CLINIC:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.selectClinic(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_BRANCH:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.selectBranch(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.LIST_BRANCH_SERVICES:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.listBranchServices(ctx),
-          );
-        case AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.listBranchDoctors(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_SERVICE:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.selectService(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_DOCTOR:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.selectDoctor(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_SLOT:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.selectSlot(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
-          return await this.publicBooking.bookPublicAppointment(ctx, args);
-        // ── WhatsApp booking state machine ─────────────────────────────────
-        // Session-state steps record one attempt row each (like the public
-        // select_* tools); booking_confirm claims a real idempotency key.
-        case AI_WHATSAPP_BOOKING_TOOL.GET_OPTIONS:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.getOptions(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SET_LOCATION:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.setLocation(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SELECT_BRANCH:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.selectBranch(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SELECT_CATEGORY:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.selectCategory(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SELECT_SERVICE:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.selectService(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SELECT_DOCTOR:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.selectDoctor(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SELECT_SLOT:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.selectSlot(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.SET_INSURANCE:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.setInsurance(ctx, args),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.REVIEW:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.review(ctx),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.START_OVER:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.whatsappBooking.startOver(ctx),
-          );
-        case AI_WHATSAPP_BOOKING_TOOL.CONFIRM:
-          return await this.whatsappBooking.confirm(ctx, args);
-        case AI_ADMIN_TOOL.GET_DASHBOARD_KPIS:
-        case AI_ADMIN_TOOL.GET_SUBSCRIPTION_STATUS:
-        case AI_ADMIN_TOOL.GET_USAGE_QUOTA:
-        case AI_ADMIN_TOOL.GET_APPOINTMENT_OVERVIEW:
-        case AI_ADMIN_TOOL.GET_PATIENT_OVERVIEW:
-        case AI_ADMIN_TOOL.GET_STAFF_OVERVIEW:
-        case AI_ADMIN_TOOL.GET_AI_USAGE_REPORT:
-        case AI_ADMIN_TOOL.GET_AI_MONITORING_SUMMARY:
-          return await this.executeAdminTool(ctx, call.name, args);
-        default:
-          return { success: false, error: `Unknown tool "${call.name}".` };
-      }
+      // AI-008/C1 (FR-026): a session-state step never calls run(); one
+      // attempt-only row per call records it, on the same terms as a denial.
+      return route.sessionState
+        ? await this.recordSessionAttempt(ctx, call.name, args, () =>
+            route.run(ctx, args),
+          )
+        : await route.run(ctx, args);
     } catch (err) {
       // Defensive: business errors are handled per-tool; this catches the rest.
       return { success: false, error: this.msg(err) };
@@ -1017,7 +979,7 @@ export class AiToolDispatchService {
       // (not just left to maybeCreatePaymentLink) so the intent reads clearly.
       const paymentLink = hasInsurance
         ? undefined
-        : await this.publicBooking.maybeCreatePaymentLink(ctx.tenantId, appt);
+        : await this.paymentLink.maybeCreate(ctx.tenantId, appt);
 
       return {
         appointmentId: appt.id,

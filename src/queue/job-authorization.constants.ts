@@ -1,6 +1,6 @@
 import { JOB, JobName } from './queue.constants';
 import { PERMISSION, PermissionSlug } from '../rbac/rbac.constants';
-import { FeatureKey } from '../modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../modules/entitlements/feature-registry';
 
 /**
  * Per-job-name authorization tier (gap-closure pass — see

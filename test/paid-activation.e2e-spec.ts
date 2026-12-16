@@ -36,7 +36,7 @@ import {
 } from './utils/subscription-e2e-fixtures';
 import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
 import { PAID_ACTIVATED_SETTING_KEY } from '../src/modules/subscription-billing/paid-activation.service';
-import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
+import { FeatureKey } from '../src/modules/entitlements/feature-registry';
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 import { User } from '../src/entities/Auth&RBAC/User';
 import { UserRole } from '../src/entities/Auth&RBAC/UserRole';

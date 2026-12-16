@@ -1,6 +1,6 @@
 import type { DataSource, EntityManager } from 'typeorm';
 
-import type { ResourceMetric } from './usage-metric';
+import type { ResourceMetric } from '../entitlements/usage-metric';
 
 /**
  * ONE definition of what each plan-capped resource COUNTS (subscription audit 2026-11-11,

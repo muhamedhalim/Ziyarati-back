@@ -8,7 +8,7 @@ import {
   BILLING_UPGRADE_STATUS,
   BILLING_UPGRADE_TYPE,
 } from './billing-upgrade.constants';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
 import {
   createMockDataSource,

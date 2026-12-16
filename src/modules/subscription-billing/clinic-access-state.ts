@@ -1,6 +1,6 @@
 import { SubscriptionStatus } from '../../entities/enums';
 
-import { AccessSource, TenantAccessDecision } from './tenant-access-decision';
+import { AccessSource, TenantAccessDecision } from '../entitlements/tenant-access-decision';
 import type { PlanFitResourceKey } from './plan-fit.resources';
 
 /**

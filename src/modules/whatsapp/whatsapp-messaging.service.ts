@@ -9,9 +9,9 @@ import {
 } from './providers/whatsapp-message.provider.interface';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { UsageService } from '../subscription-billing/usage.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
-import { isBillingRestricted } from '../subscription-billing/tenant-access-decision';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import { FeatureKey } from '../entitlements/feature-registry';
+import { isBillingRestricted } from '../entitlements/tenant-access-decision';
+import { USAGE_METRIC } from '../entitlements/usage-metric';
 import {
   assessSessionContent,
   describeViolations,
@@ -53,7 +53,17 @@ export class WhatsappMessagingService {
     @Optional() private readonly config?: ConfigService,
   ) {}
 
-  send(payload: WhatsappSendPayload): Promise<WhatsappSendResult> {
+  /**
+   * Sends an approved TEMPLATE with no entitlement check and no metering of its
+   * own. The name carries the precondition: the caller must already have
+   * admitted the send. `WhatsappExecutionService` is the only caller and does
+   * both (access check, then `incrementIfWithinLimit`) before it gets here;
+   * `session-send-callers.policy.spec.ts` keeps it that way. Anything else that
+   * needs a template send goes through `WhatsappExecutionService`.
+   */
+  sendAdmittedTemplate(
+    payload: WhatsappSendPayload,
+  ): Promise<WhatsappSendResult> {
     const provider = this.factory.resolve(payload);
     return provider.send(payload);
   }

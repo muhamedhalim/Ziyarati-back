@@ -29,7 +29,7 @@ import { AgentPresenceService, PresenceStatus } from './agent-presence.service';
 import { WsAuthService } from './ws-auth.service';
 import { AI_EVENT, room } from './ai-events.constants';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { normalizeException } from '../../common/errors/error-normalizer';
 import { ErrorCode } from '../../common/errors/error-code';
 import {
@@ -47,7 +47,7 @@ import {
 } from '../public-booking/verified-booking-handoff';
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
 import { AiMessageService } from '../ai/ai-message.service';
-import type { TenantAccessDecision } from '../subscription-billing/tenant-access-decision';
+import type { TenantAccessDecision } from '../entitlements/tenant-access-decision';
 
 /**
  * How many times `mayUseAi` reads the AI entitlement decision before refusing a

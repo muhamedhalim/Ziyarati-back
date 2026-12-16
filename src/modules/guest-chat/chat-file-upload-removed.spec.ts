@@ -74,6 +74,11 @@ describe('chat file upload is removed', () => {
     // the staff-only knowledge training-file upload, a different feature.
     for (const file of [
       'modules/ai/ai-execution.service.ts',
+      // The turn pipeline units AiExecutionService delegates to (audit P-01).
+      'modules/ai/execution/ai-turn-planner.ts',
+      'modules/ai/execution/ai-turn-context.ts',
+      'modules/ai/execution/ai-tool-loop.ts',
+      'modules/ai/execution/ai-turn-outcome.ts',
       'modules/ai/prompt/ai-prompt-budget.service.ts',
       'modules/ai/providers/ai-provider.interface.ts',
       'modules/ai/providers/openai-chat.provider.ts',

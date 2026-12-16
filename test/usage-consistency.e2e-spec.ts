@@ -38,7 +38,7 @@ import {
 } from '../src/modules/subscription-billing/resource-counts';
 import { findPlanMisfits } from '../src/modules/subscription-billing/plan-fit';
 import { TenantEntitlementLedgerService } from '../src/modules/subscription-billing/tenant-entitlement-ledger.service';
-import type { ResourceMetric } from '../src/modules/subscription-billing/usage-metric';
+import type { ResourceMetric } from '../src/modules/entitlements/usage-metric';
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 
 const pdf = (bytes: number): Buffer => {

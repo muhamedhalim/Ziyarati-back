@@ -5,8 +5,8 @@ import {
   Unique,
 } from 'typeorm';
 
-import { Role } from '../Auth&RBAC/Role';
-import { Permission } from '../Auth&RBAC/Permission';
+import { Role } from './Role';
+import { Permission } from './Permission';
 
 @Entity('role_permissions')
 @Unique(['role', 'permission'])

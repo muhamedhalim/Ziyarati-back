@@ -25,7 +25,7 @@ import {
   FeatureKey,
   dependencyClosure,
   isFeatureKey,
-} from './feature-registry';
+} from '../entitlements/feature-registry';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
 import { AccessCacheService } from './access-cache.service';
 import {

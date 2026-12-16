@@ -7,7 +7,7 @@ import { User } from '../../entities/Auth&RBAC/User';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { UsageService } from '../subscription-billing/usage.service';
-import { UsageMetric } from '../subscription-billing/usage-metric';
+import { UsageMetric } from '../entitlements/usage-metric';
 import { assertSafeMinor } from '../resource-pricing/money';
 
 import { BillingUpgradeEventService } from './billing-upgrade-event.service';

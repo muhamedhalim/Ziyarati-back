@@ -22,7 +22,7 @@ import { ListTenantsQueryDto } from './dto/list-tenants.query.dto';
 import { UpdateTenantSettingsDto } from './dto/update-tenant-settings.dto';
 import { AppError, ErrorCode, isUniqueViolation } from '../../common/errors';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
+import { FeatureKey } from '../entitlements/feature-registry';
 import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { User } from '../../entities/Auth&RBAC/User';
