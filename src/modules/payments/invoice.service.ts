@@ -36,6 +36,7 @@ import {
   type Receivables,
 } from './invoice-queries';
 import { consumeInvoiceUnit } from './invoice-meter';
+import { clinicCurrencyOrDefault } from '../tenant/tenant-locale.defaults';
 import {
   applyInvoiceTax,
   isVatInvoicingActive,
@@ -170,7 +171,9 @@ export class InvoiceService {
           invoice_number: invoiceNumber,
           total_amount: 0,
           status: InvoiceStatus.DRAFT,
-          currency: settings?.currency ?? 'USD',
+          // Same rule booking uses: a clinic without a settings row is billed
+          // in the platform default, never a different currency (was 'USD').
+          currency: clinicCurrencyOrDefault(settings?.currency),
         }),
       );
 

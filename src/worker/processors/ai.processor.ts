@@ -14,7 +14,7 @@ import { validateJobPayload } from '../../queue/job-payload-validator';
 import { minimizeCompletedJob } from '../../queue/job-pii-redaction';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { WorkerAuthorizationService } from '../../queue/worker-authorization.service';
-import { AiExecutionService } from '../../modules/ai/ai-execution.service';
+import { AiOrchestratorService } from '../../modules/ai-orchestrator/ai-orchestrator.service';
 import { AiBatchService } from '../../modules/ai/batch/ai-batch.service';
 import { AiTrainingFileService } from '../../modules/ai/ai-training-file.service';
 import { AiMemoryService } from '../../modules/ai-memory/ai-memory.service';
@@ -35,7 +35,7 @@ export class AiProcessor extends WorkerHost {
   private readonly logger = new Logger('AiProcessor');
 
   constructor(
-    private readonly exec: AiExecutionService,
+    private readonly orchestrator: AiOrchestratorService,
     private readonly ctx: TenantContextService,
     private readonly memory: AiMemoryService,
     private readonly batch: AiBatchService,
@@ -105,8 +105,10 @@ export class AiProcessor extends WorkerHost {
     this.logger.log(
       `[cid=${data.correlationId ?? '-'}] ${job.name} tenant=${data.tenantId} conv=${data.aiConversationId} attempt=${job.attemptsMade + 1}`,
     );
+    // Through the orchestrator, the one entry point to the AI engine
+    // (architecture audit X-01), never `AiExecutionService` directly.
     return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
-      this.exec.sendMessage(
+      this.orchestrator.sendToConversation(
         data.tenantId,
         data.aiConversationId,
         {

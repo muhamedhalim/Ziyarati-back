@@ -10,6 +10,7 @@ import { AiSessionModule } from '../ai-session/ai-session.module';
 import { AiOrchestratorService } from './ai-orchestrator.service';
 import { AgentRouterService } from './agent-router.service';
 import { AiOrchestratorController } from './ai-orchestrator.controller';
+import { AiConversationTurnController } from './ai-conversation-turn.controller';
 import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
 
 /**
@@ -28,7 +29,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     // ConversationSessionService now lives here (see AiSessionModule).
     AiSessionModule,
   ],
-  controllers: [AiOrchestratorController],
+  controllers: [AiOrchestratorController, AiConversationTurnController],
   // AiWsRateLimitService: RL-11 — the REST turn endpoint shares the socket's
   // per-user turn budget (same Redis keys), as WhatsappModule already does.
   providers: [AiOrchestratorService, AgentRouterService, AiWsRateLimitService],

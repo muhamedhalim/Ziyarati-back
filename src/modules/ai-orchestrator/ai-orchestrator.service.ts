@@ -6,6 +6,7 @@ import {
   AiExecutionService,
   type AiToolProgressListener,
 } from '../ai/ai-execution.service';
+import type { SendMessageDto } from '../ai/dto/send-message.dto';
 import { ConversationSessionService } from './conversation-session.service';
 import { AgentRouterService } from './agent-router.service';
 import { AiMemoryService } from '../ai-memory/ai-memory.service';
@@ -208,6 +209,53 @@ export class AiOrchestratorService {
       lastTool: result.lastTool,
       handedOver: false as const,
     };
+  }
+
+  /**
+   * A turn on an EXISTING conversation, answered in the engine's own result
+   * shape — for `POST /ai/conversations/:id/messages` and the `ai.execute` job,
+   * which used to call `AiExecutionService.sendMessage` directly and so skipped
+   * this class (architecture audit X-01).
+   *
+   * Same gates a resumed `handle()` turn gets: the ownership check, a
+   * bridge-owned channel (WhatsApp) refused to a caller that is not the bridge
+   * (F-13), and the promised-contact escalation. The conversation's channel,
+   * session and agent are left as they are — this route never re-stamps them.
+   * A HANDED_OVER/closed conversation is still refused by the engine (422),
+   * exactly as before, so the response contract is unchanged.
+   */
+  async sendToConversation(
+    tenantId: string,
+    aiConversationId: string,
+    dto: SendMessageDto,
+    transport: 'REST' | 'BACKGROUND_JOB' = 'REST',
+  ) {
+    const conv = await this.access.assertAccess(
+      tenantId,
+      aiConversationId,
+      this.tenantContext.getUser(),
+    );
+    // A server-enqueued job is trusted like a bridge; an HTTP caller is not.
+    if (
+      transport === 'REST' &&
+      BRIDGE_OWNED_CHANNELS.includes(conv.channel as AiChannel)
+    ) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'This channel is not available to the caller',
+      });
+    }
+    const result = await this.execution.sendMessage(
+      tenantId,
+      conv.id,
+      dto,
+      transport,
+    );
+    await this.maybeEscalateOnPromisedContact(
+      tenantId,
+      conv.id,
+      result.message?.content,
+    );
+    return result;
   }
 
   /** Whether a turn keyed `key` (a WhatsApp wamid) already started: a replay. */

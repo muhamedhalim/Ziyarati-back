@@ -34,6 +34,7 @@ export const TENANT_SCOPED_CONTROLLERS: readonly string[] = [
   'AiAgentController',
   'AiAnalyticsController',
   'AiConversationController',
+  'AiConversationTurnController',
   'AiKnowledgeBaseController',
   'AiMemoryController',
   'AiMetricsController',

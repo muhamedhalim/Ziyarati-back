@@ -32,6 +32,7 @@ describe('RebookService.rebook', () => {
       visit?: Record<string, unknown> | null;
       lines?: Array<{ serviceId: string; price: string | null }>;
       offered?: Array<{ id: string; name: string; price: number | null }>;
+      currency?: string | null;
       doctors?: Array<{ id: string }>;
       selectClinic?: jest.Mock;
       selectBranch?: jest.Mock;
@@ -43,7 +44,13 @@ describe('RebookService.rebook', () => {
       if (sql.includes('appointment_services'))
         return over.lines ?? [{ serviceId: 'svc-1', price: '200.00' }];
       if (sql.includes('"tenants"'))
-        return [{ name: 'Noor Dental', slug: 'noor-dental' }];
+        return [
+          {
+            name: 'Noor Dental',
+            slug: 'noor-dental',
+            currency: over.currency ?? null,
+          },
+        ];
       if (sql.includes('"branches"')) return [{ name: 'Olaya' }];
       if (sql.includes('staff_profiles'))
         return [{ name: 'Dr. Amal', slug: 'dr-amal' }];
@@ -99,6 +106,22 @@ describe('RebookService.rebook', () => {
     });
     // No time, no notes, no price of the old visit in the answer.
     expect(JSON.stringify(out)).not.toMatch(/startAt|notes/);
+  });
+
+  // Architecture audit S-01: the shown currency is the clinic's own, not a literal.
+  it("shows the clinic's own currency, and the platform default when it has none", async () => {
+    const aed = await build({ currency: ' AED ' }).service.rebook(
+      ME,
+      SESSION,
+      APPT,
+    );
+    expect(aed.selection.services[0].currency).toBe('AED');
+    const unset = await build({ currency: null }).service.rebook(
+      ME,
+      SESSION,
+      APPT,
+    );
+    expect(unset.selection.services[0].currency).toBe('SAR');
   });
 
   it("reports a price change and shows today's price, not the old one", async () => {

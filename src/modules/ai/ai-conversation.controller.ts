@@ -28,11 +28,9 @@ import {
 } from '@nestjs/swagger';
 
 import { AiConversationService } from './ai-conversation.service';
-import { AiExecutionService } from './ai-execution.service';
 import { AiMessageService } from './ai-message.service';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import { ConversationFilterDto } from './dto/conversation-filter.dto';
-import { SendMessageDto } from './dto/send-message.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -106,40 +104,11 @@ const S_CONVERSATION = {
   },
 };
 
-const S_SEND_RESULT = {
-  type: 'object',
-  properties: {
-    message: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', format: 'uuid' },
-        role: { type: 'string', example: 'assistant' },
-        content: { type: 'string' },
-        tokens_used: { type: 'number' },
-        created_at: { type: 'string', format: 'date-time' },
-      },
-    },
-    retrievedChunks: { type: 'number', example: 3 },
-    usage: {
-      type: 'object',
-      properties: {
-        promptTokens: { type: 'number' },
-        completionTokens: { type: 'number' },
-        totalTokens: { type: 'number' },
-      },
-    },
-    fallback: {
-      type: 'boolean',
-      example: true,
-      description:
-        'True when produced by the no-op provider (no real LLM configured).',
-    },
-  },
-};
-
 /**
- * AI conversations + the RAG message turn. Guarded by PermissionsGuard +
- * ActiveTenantGuard; tenant id from TenantContext.
+ * AI conversations. Guarded by PermissionsGuard + ActiveTenantGuard; tenant
+ * id from TenantContext. The message turn (`POST :id/messages`) is served by
+ * `AiConversationTurnController` in the orchestrator module, so it goes
+ * through the one AI entry point (`AiOrchestratorService`).
  */
 @ApiTags('AI Conversations')
 @ApiBearerAuth('JWT-auth')
@@ -150,7 +119,6 @@ const S_SEND_RESULT = {
 export class AiConversationController {
   constructor(
     private readonly conversations: AiConversationService,
-    private readonly execution: AiExecutionService,
     private readonly messages: AiMessageService,
     private readonly ctx: TenantContextService,
   ) {}
@@ -228,51 +196,6 @@ export class AiConversationController {
   @RequirePermissions(PERMISSION.AI_CONVERSATIONS_READ)
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.conversations.findOne(this.ctx.requireTenantId(), id);
-  }
-
-  @ApiOperation({
-    summary: 'Send a message (RAG turn)',
-    description: `
-**Protected — requires \`ai.conversations.manage\`. Clinic must be active.**
-
-Runs the RAG pipeline transactionally: persists the user message → retrieves
-knowledge context for the agent → assembles the prompt → calls the provider
-abstraction (no-op fallback by default) → persists the assistant message →
-records usage + cost. 422 if the conversation is not ACTIVE.
-    `.trim(),
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'AI conversation UUID',
-    type: 'string',
-    format: 'uuid',
-  })
-  @ApiCreatedResponse({
-    description: 'Assistant reply + usage.',
-    schema: S_SEND_RESULT,
-  })
-  @ApiBadRequestResponse({ description: 'Validation failed.', schema: S_ERROR })
-  @ApiUnauthorizedResponse({
-    description: 'Missing or invalid access token.',
-    schema: S_ERROR,
-  })
-  @ApiForbiddenResponse({
-    description: 'Caller lacks `ai.conversations.manage`, or clinic inactive.',
-    schema: S_ERROR,
-  })
-  @ApiNotFoundResponse({
-    description: 'AI conversation not found.',
-    schema: S_ERROR,
-  })
-  @ApiUnprocessableEntityResponse({
-    description: 'Conversation is not ACTIVE.',
-    schema: S_ERROR,
-  })
-  @Post(':id/messages')
-  @HttpCode(HttpStatus.CREATED)
-  @RequirePermissions(PERMISSION.AI_CONVERSATIONS_MANAGE)
-  send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendMessageDto) {
-    return this.execution.sendMessage(this.ctx.requireTenantId(), id, dto);
   }
 
   @ApiOperation({

@@ -1,5 +1,7 @@
 import type { EntityManager } from 'typeorm';
 
+import { clinicCurrencyOrDefault } from '../tenant/tenant-locale.defaults';
+
 /**
  * The `tenant_settings` columns the booking reads.
  *
@@ -33,6 +35,6 @@ export async function readBookingSettings(
     );
   return {
     paymentRequired: rows[0]?.payment_required ?? true,
-    currency: rows[0]?.currency?.trim() || 'SAR',
+    currency: clinicCurrencyOrDefault(rows[0]?.currency),
   };
 }

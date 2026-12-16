@@ -5,6 +5,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { AppointmentStatus } from '../../entities/enums';
 import type { PatientPrincipal } from '../patient-auth/patient-auth.constants';
 import { PublicBookingFlowService } from '../public-booking/public-booking-flow.service';
+import { clinicCurrencyOrDefault } from '../tenant/tenant-locale.defaults';
 import type { GuestBookingSession } from './patient-booking.service';
 
 /** Terminal statuses — the visits that can be booked again (display rule shared with the list). */
@@ -29,7 +30,8 @@ export interface RebookSelection {
     id: string;
     name: string;
     price: number | null;
-    currency: 'SAR';
+    /** The currency the clinic charges bookings in (the same rule booking applies). */
+    currency: string;
   }>;
   doctor: { name: string | null; slug: string | null } | null;
   doctorMode: 'SPECIFIC' | 'ANY';
@@ -212,11 +214,18 @@ export class RebookService {
     services: Array<{ id: string; name: string; price: number | null }>,
     doctorMode: 'SPECIFIC' | 'ANY',
   ): Promise<RebookSelection> {
-    const [clinic]: Array<{ name: string; slug: string }> =
-      await this.dataSource.query(
-        `SELECT t."name", t."slug" FROM "tenants" t WHERE t."id" = $1`,
-        [visit.tenantId],
-      );
+    const [clinic]: Array<{
+      name: string;
+      slug: string;
+      currency: string | null;
+    }> = await this.dataSource.query(
+      `SELECT t."name", t."slug", ts."currency"
+         FROM "tenants" t
+         LEFT JOIN "tenant_settings" ts ON ts."tenant_id" = t."id"
+        WHERE t."id" = $1`,
+      [visit.tenantId],
+    );
+    const currency = clinicCurrencyOrDefault(clinic?.currency);
     const [branch]: Array<{ name: string | null }> =
       await this.dataSource.query(
         `SELECT b."name" FROM "branches" b WHERE b."id" = $1`,
@@ -241,7 +250,7 @@ export class RebookService {
         id: s.id,
         name: s.name,
         price: s.price,
-        currency: 'SAR' as const,
+        currency,
       })),
       doctor,
       doctorMode,

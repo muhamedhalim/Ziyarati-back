@@ -332,22 +332,30 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
     });
   });
 
-  it('falls back to USD when the tenant has no tenant_settings row yet', async () => {
-    settingsRepoInTx().findOne.mockResolvedValueOnce(null);
-    invoiceRepoInTx().save.mockImplementationOnce(async (i: any) => ({
-      ...i,
-      id: 'inv-2',
-    }));
-    invoices.findOne.mockResolvedValueOnce({
-      id: 'inv-2',
-      status: InvoiceStatus.DRAFT,
-      currency: 'USD',
-    });
+  // Architecture audit S-01: a clinic without a settings row is booked in the
+  // platform default (SAR), so its invoices must be too — never USD.
+  it.each([
+    ['no tenant_settings row yet', null],
+    ['a blank currency value', { currency: '  ' }],
+  ])(
+    'falls back to the platform default currency (SAR) for %s',
+    async (_label, row) => {
+      settingsRepoInTx().findOne.mockResolvedValueOnce(row);
+      invoiceRepoInTx().save.mockImplementationOnce(async (i: any) => ({
+        ...i,
+        id: 'inv-2',
+      }));
+      invoices.findOne.mockResolvedValueOnce({
+        id: 'inv-2',
+        status: InvoiceStatus.DRAFT,
+        currency: 'SAR',
+      });
 
-    await service.create(TENANT, {});
+      await service.create(TENANT, {});
 
-    expect(invoiceRepoInTx().save).toHaveBeenCalledWith(
-      expect.objectContaining({ currency: 'USD' }),
-    );
-  });
+      expect(invoiceRepoInTx().save).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'SAR' }),
+      );
+    },
+  );
 });

@@ -1,0 +1,370 @@
+{
+  "common/logging/typeorm-safe-logger.ts": {
+    "count": 1,
+    "reason": "MAINTENANCE (by path): bootstrap, sweep or maintenance code that runs across tenants by design; not reviewed statement by statement."
+  },
+  "maintenance/demo-reset/demo-data-reset.ts": {
+    "count": 3,
+    "reason": "MAINTENANCE (by path): bootstrap, sweep or maintenance code that runs across tenants by design; not reviewed statement by statement."
+  },
+  "maintenance/trial-plan-cleanup.ts": {
+    "count": 19,
+    "reason": "MAINTENANCE (by path): bootstrap, sweep or maintenance code that runs across tenants by design; not reviewed statement by statement."
+  },
+  "modules/activity-log/activity-log.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/ai-memory/ai-memory-vector.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/ai/ai-analytics.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/ai/ai-metrics.service.ts": {
+    "count": 3,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/ai/batch/ai-batch.service.ts": {
+    "count": 8,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/analytics/analytics-schema.bootstrap.ts": {
+    "count": 1,
+    "reason": "MAINTENANCE (by path): bootstrap, sweep or maintenance code that runs across tenants by design; not reviewed statement by statement."
+  },
+  "modules/analytics/people/people-aggregation.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/appointment/appointment.service.ts": {
+    "count": 2,
+    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped."
+  },
+  "modules/appointment/review-moderation.service.ts": {
+    "count": 3,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/attribution/tracking-links.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/billing-upgrades/billing-upgrade.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/campaigns/campaign-scheduled-launch.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/clinic-dashboard/dashboard-summary.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/consultation-sales/consultation-sales.service.ts": {
+    "count": 6,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/consultation-sales/sales-figures.sql.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/conversations/conversations-schema.bootstrap.ts": {
+    "count": 1,
+    "reason": "MAINTENANCE (by path): bootstrap, sweep or maintenance code that runs across tenants by design; not reviewed statement by statement."
+  },
+  "modules/crm/customer-segment.service.ts": {
+    "count": 8,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/data-governance/patient-account-erasure.registry.ts": {
+    "count": 3,
+    "reason": "PATIENT-SCOPED (by path): a patient's own records across clinics, filtered by patient id / link; not reviewed statement by statement."
+  },
+  "modules/data-governance/subject-export.service.ts": {
+    "count": 9,
+    "reason": "PATIENT-SCOPED (by path): a patient's own records across clinics, filtered by patient id / link; not reviewed statement by statement."
+  },
+  "modules/email/email-delivery.service.ts": {
+    "count": 7,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/expenses/expense-query.service.ts": {
+    "count": 3,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/medical-records/clinical-visit.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped."
+  },
+  "modules/notifications/internal/internal-notification-read.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/nphies/authorization/authorization.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/nphies/claims/claim.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/nphies/messaging/nphies-maintenance.service.ts": {
+    "count": 3,
+    "reason": "MAINTENANCE (by path): bootstrap, sweep or maintenance code that runs across tenants by design; not reviewed statement by statement."
+  },
+  "modules/nphies/test-support/claim-harness.ts": {
+    "count": 7,
+    "reason": "TEST HARNESS: not reachable from production routes."
+  },
+  "modules/patient-auth/patient-linking.service.ts": {
+    "count": 3,
+    "reason": "PATIENT-SCOPED (by path): a patient's own records across clinics, filtered by patient id / link; not reviewed statement by statement."
+  },
+  "modules/patient-portal/favorites.service.ts": {
+    "count": 2,
+    "reason": "PATIENT-SCOPED (by path): a patient's own records across clinics, filtered by patient id / link; not reviewed statement by statement."
+  },
+  "modules/patient-portal/patient-appointments.service.ts": {
+    "count": 3,
+    "reason": "PATIENT-SCOPED (by path): a patient's own records across clinics, filtered by patient id / link; not reviewed statement by statement."
+  },
+  "modules/patient-portal/patient-reviews.service.ts": {
+    "count": 4,
+    "reason": "PATIENT-SCOPED (by path): a patient's own records across clinics, filtered by patient id / link; not reviewed statement by statement."
+  },
+  "modules/patient-portal/rebook.service.ts": {
+    "count": 3,
+    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped."
+  },
+  "modules/patient-queue/patient-queue.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/patient-queue/queue-pending.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped."
+  },
+  "modules/payments/financial-metrics.service.ts": {
+    "count": 3,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/invoice-collection.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/invoice-queries.ts": {
+    "count": 4,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/payments/invoice-refund.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/payment-reconciliation.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/payment-webhook.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/reconciliation/provider-reconciliation.service.ts": {
+    "count": 4,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/reconciliation/reconciliation-exception.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/refund-completion.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/refund-recovery.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/payments/settlement.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/platform-ai-monitoring/ai-monitoring.service.ts": {
+    "count": 8,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-dashboard/dashboard-alerts.service.ts": {
+    "count": 2,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-dashboard/platform-dashboard.service.ts": {
+    "count": 3,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-finance/marketplace-finance.service.ts": {
+    "count": 17,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-monitoring/monitoring.service.ts": {
+    "count": 6,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-sales/clinic-import.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-sales/sales-activity.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-sales/sales-assignment.service.ts": {
+    "count": 4,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-sales/sales-bonus.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-sales/sales-employee.service.ts": {
+    "count": 5,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-sales/sales-target.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-staff/platform-staff.service.ts": {
+    "count": 3,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-support/support-activity.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-support/support-booking.service.ts": {
+    "count": 7,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-support/support-delivery.service.ts": {
+    "count": 4,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-support/support-jobs.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-usage/platform-usage.service.ts": {
+    "count": 7,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform-users/platform-users.service.ts": {
+    "count": 4,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/platform/platform-specialties.service.ts": {
+    "count": 1,
+    "reason": "PLATFORM (by path): super-admin / platform-wide surface, cross-tenant by design; not reviewed statement by statement."
+  },
+  "modules/public-discovery/provider-projection.ts": {
+    "count": 1,
+    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
+  },
+  "modules/public-discovery/public-discovery.service.ts": {
+    "count": 7,
+    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
+  },
+  "modules/public-discovery/public-reviews.service.ts": {
+    "count": 4,
+    "reason": "PUBLIC DIRECTORY (by path): cross-clinic public reads gated by the eligibility predicate, not a tenant filter; not reviewed statement by statement."
+  },
+  "modules/resource-pricing/resource-purchase.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/staff/compensation/compensation-agreements.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/staff/compensation/compensation-totals.sql.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/staff/provider-eligibility.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/staff/provider-profile-report.sql.ts": {
+    "count": 4,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/staff/staff.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: public slug uniqueness check is global across clinics by design (slugs are public URLs)."
+  },
+  "modules/subscription-billing/free-access-notice.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/subscription-billing/free-access-override.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/subscription-billing/plan-admin.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/subscription-billing/subscription-invoice-refund.service.ts": {
+    "count": 4,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/subscription-billing/subscription.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/subscription-billing/trial-engagement-admin.service.ts": {
+    "count": 3,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/subscription-billing/trial-engagement.service.ts": {
+    "count": 7,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/support-tickets/support-ticket.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/treasury/cash-shift.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: the WHERE clause is composed elsewhere (`${where}`) and carries the tenant predicate, or the statement is a correlated sub-select of a tenant-filtered outer query."
+  },
+  "modules/waitlist/waitlist-offer.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/whatsapp/template-create-budget.service.ts": {
+    "count": 3,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/workflow/workflow.service.ts": {
+    "count": 1,
+    "reason": "REVIEWED 2026-12-16: child rows read through a parent id (appointment, encounter, staff, run) that the caller already loaded tenant-scoped."
+  },
+  "modules/zatca/documents/zatca-document.hooks.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/zatca/monitoring/zatca-metrics.service.ts": {
+    "count": 3,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "modules/zatca/submission/zatca-reconciliation.service.ts": {
+    "count": 2,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  },
+  "worker/payment-outcome.service.ts": {
+    "count": 1,
+    "reason": "UNREVIEWED: pre-existing statement without a visible tenant predicate (baseline 2026-12-16). Likely composed or parent-scoped; audit and either add the predicate or replace this reason."
+  }
+}
