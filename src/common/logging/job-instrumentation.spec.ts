@@ -226,6 +226,9 @@ describe('job instrumentation (real BullMQ + Redis)', () => {
     available = await redisAvailable();
   });
 
+  // Real Redis teardown needs more than Jest's 5 s hook default: an idle
+  // BullMQ worker blocks on Redis for `drainDelay` (5 s) at a time, so a
+  // close() that has to sit that out overruns a 5 s hook on a loaded runner.
   afterAll(async () => {
     await worker?.close();
     await events?.close();
@@ -234,7 +237,7 @@ describe('job instrumentation (real BullMQ + Redis)', () => {
       await queue.close();
     }
     Logger.overrideLogger(['error']);
-  });
+  }, 20_000);
 
   it('logs success, retry and exhausted failure from real job runs', async () => {
     if (!available) {

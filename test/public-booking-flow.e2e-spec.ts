@@ -727,6 +727,14 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
        VALUES ($1, $2, $3, 'Filling', 30, 100, true) RETURNING id`,
       [clinic.tenantId, dental, `filling-${randomUUID().slice(0, 8)}`],
     );
+    // A second service the doctor's classification covers: ticking it narrows
+    // the doctor to it. (A tick OUTSIDE the classification counts for nothing
+    // — see test/owner-booking-provider.e2e-spec.ts.)
+    const [eyeExam] = await q(
+      `INSERT INTO services ("tenantId", "categoryId", public_slug, name, duration_minutes, base_price, is_active)
+       VALUES ($1, $2, $3, 'Eye Exam', 30, 100, true) RETURNING id`,
+      [clinic.tenantId, eye, `eye-exam-${randomUUID().slice(0, 8)}`],
+    );
 
     const client = agent();
     const post = (path: string, body: object) =>
@@ -748,9 +756,10 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
       phone: `+96650${phoneTail(7)}`,
       hasInsurance: false,
     };
-    // The clinic then ticks a different service: the stale pair is refused at confirm...
+    // The clinic then ticks a different service within the classification:
+    // the doctor is narrowed to it, so the stale pair is refused at confirm...
     await assignServices(e2e.dataSource, clinic.tenantId, clinic.staffId, [
-      filling.id,
+      eyeExam.id,
     ]);
     await post('confirm', patient).expect(422);
     // ...and once the tick is removed the classification applies again.
