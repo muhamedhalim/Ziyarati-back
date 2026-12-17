@@ -157,7 +157,7 @@ export function describePatientIdentity(identity: PatientIdentity): string {
 
 /** How both assistants ask for it. English: the model answers in the patient's language. */
 export const ASK_FOR_IDENTITY =
-  'Ask the patient for their National ID or Iqama number: 10 digits, starting with 1 (National ID) or 2 (Iqama). Never ask for a phone number. The system records the number itself when the patient types it and hides it from you; no tool takes it, so never repeat or guess it.';
+  'Ask the patient for their National ID or Iqama number: 10 digits, starting with 1 (National ID) or 2 (Iqama). Never ask for a phone number, and never for a patient file or medical record number. The system records the number itself when the patient types it and hides it from you; no tool takes it, so never repeat or guess it.';
 
 /**
  * Staff-facing note for a booking whose ID number could not be put on the file
@@ -166,3 +166,11 @@ export const ASK_FOR_IDENTITY =
  */
 export const IDENTITY_NOT_SAVED_NOTE =
   "The ID number given in the chat was not saved to this patient's file. Please check the patient's ID at check-in.";
+
+/**
+ * Staff-facing note for a booking placed on an existing file that carries another
+ * mobile number (or none) than the one the patient booked from. The file is not
+ * changed: the number on it is the clinic's record of the patient.
+ */
+export const otherPhoneNote = (phone: string): string =>
+  `Booked by the patient from ${phone}, which is not the mobile number on this file. Please confirm the number at check-in.`;

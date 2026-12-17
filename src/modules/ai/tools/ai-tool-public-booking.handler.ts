@@ -21,6 +21,7 @@ import {
   IDENTITY_NOT_SAVED_NOTE,
   bookedPatientIdentity,
   identifiedCustomerId,
+  otherPhoneNote,
   readPatientIdentity,
 } from '../../public-booking/booking-patient-identity';
 import {
@@ -655,7 +656,18 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     // Spec 022 (T042) — marketplace guests confirm with a verified phone instead: hand the
     // complete selection to the booking sheet and book nothing here. Only the anonymous
     // marketplace widget (a guest principal) is affected; nothing else uses this tool.
-    if (aiBookingRequiresVerifiedPatient() && ctx.principal?.guest === true) {
+    // A patient who is signed in has verified already and is booked right here.
+    const session = await this.bookingContext.getSelection(
+      ctx.tenantId,
+      ctx.aiConversationId,
+      ctx.principal,
+    );
+    const account = await this.bookingContext.signedInPatient(session);
+    if (
+      aiBookingRequiresVerifiedPatient() &&
+      ctx.principal?.guest === true &&
+      !account
+    ) {
       const booking = await this.requirePublicContext(ctx, 'book');
       const selection = await this.bookingContext.selectionSummary(booking);
       return {
@@ -667,26 +679,24 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
       };
     }
 
-    const fullName = this.str(args.fullName);
+    const fullName = this.str(args.fullName) ?? account?.fullName ?? undefined;
     if (!fullName) {
       return { success: false, error: 'fullName is required to book.' };
     }
-    // A phone is never asked for. One the guest volunteered is held to the same
-    // country-aware rule as every other phone entry point, and ignored when it
-    // does not pass: it must not block a booking that does not need it.
-    const phone = toE164(this.str(args.phone) ?? '') ?? undefined;
-    const email = this.str(args.email)?.trim() || undefined;
+    // A phone is never asked for. A signed-in patient's verified number always
+    // wins. One a guest volunteered is held to the same country-aware rule as
+    // every other phone entry point, and ignored when it does not pass: it must
+    // not block a booking that does not need it.
+    const phone =
+      account?.phone ?? toE164(this.str(args.phone) ?? '') ?? undefined;
+    const email =
+      this.str(args.email)?.trim() || account?.email || undefined;
 
     const booking = await this.requirePublicContext(ctx, 'book');
     const hasInsurance =
       typeof args.hasInsurance === 'boolean' ? args.hasInsurance : false;
 
     // The ID number comes from the server-side session, never from the model.
-    const session = await this.bookingContext.getSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      ctx.principal,
-    );
     const identity = readPatientIdentity(session);
     const knownCustomerId = identifiedCustomerId(
       session,
@@ -734,10 +744,10 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         // Act as the SELECTED clinic's bot, in that clinic's tenant context — the
         // guest principal is never elevated and never leaves its own tenant.
         const appt = await runAsBotActor(this.botActor, this.tenantContext, booking.tenantId, async (bot) => {
-          const { customer, identityOnRecord } = identity
+          const { customer, identityOnRecord, phoneOnRecord } = identity
             ? await this.customers.findOrCreateForBookingByIdentity(
                 booking.tenantId,
-                { fullName, identity, phone, email },
+                { fullName, identity, phone, phoneVerified: !!account, email },
               )
             : {
                 customer: await this.customers.findOneOrThrow(
@@ -745,6 +755,8 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
                   knownCustomerId!,
                 ),
                 identityOnRecord: true,
+                // The same person's earlier booking in this chat settled it.
+                phoneOnRecord: true,
               };
 
           // Bind the customer server-side so nothing later in this conversation
@@ -763,14 +775,28 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
             staffId: booking.staffId!,
             startAt: booking.startAt!,
             serviceIds: booking.serviceIds,
-            notes: identityOnRecord
-              ? this.str(args.notes)
-              : [this.str(args.notes), IDENTITY_NOT_SAVED_NOTE]
-                  .filter(Boolean)
-                  .join('\n'),
+            notes:
+              [
+                this.str(args.notes),
+                identityOnRecord ? undefined : IDENTITY_NOT_SAVED_NOTE,
+                account && !phoneOnRecord
+                  ? otherPhoneNote(account.phone)
+                  : undefined,
+              ]
+                .filter(Boolean)
+                .join('\n') || undefined,
             source: AppointmentSource.PUBLIC_AI,
             hasInsurance,
           });
+          // Only a record carrying the verified number is theirs to see in the
+          // account: a typed name and ID alone must not open a patient's history.
+          if (account && identity && phoneOnRecord) {
+            await this.bookingContext.linkSignedInBooking(account, {
+              tenantId: booking.tenantId,
+              customerId: customer.id,
+              fullName,
+            });
+          }
           // Booked: the number leaves the chat session. Best effort, because the
           // appointment exists whatever happens here.
           if (identity) {

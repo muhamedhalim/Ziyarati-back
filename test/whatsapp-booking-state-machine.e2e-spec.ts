@@ -475,7 +475,7 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     await c.call(T.SELECT_SLOT, { startAt: slot });
     // The first test's booking put the ID on this patient's record: not asked again.
     const review = await c.call(T.SET_INSURANCE, { hasInsurance: true });
-    expect(review.next).toMatchObject({ step: 'REVIEW', review: { patientId: 'on file' } });
+    expect(review.next).toMatchObject({ step: 'REVIEW', review: { patientId: 'already recorded' } });
     c.nextTurn();
     const first = await c.call(T.CONFIRM);
     const again = await c.call(T.CONFIRM);

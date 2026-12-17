@@ -99,6 +99,15 @@ export function phoneDigits(raw: string | null | undefined): string {
   return String(raw ?? '').replace(/\D/g, '');
 }
 
+/** Two spellings of one valid number. Blank or unreadable numbers are never "the same". */
+export function isSamePhone(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const left = toE164(a ?? '');
+  return !!left && left === toE164(b ?? '');
+}
+
 /**
  * The digits a phone SEARCH should look for inside stored numbers, or `null`
  * when the term is not phone-shaped (letters, or fewer than 3 digits).

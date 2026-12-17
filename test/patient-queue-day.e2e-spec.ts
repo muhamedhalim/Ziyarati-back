@@ -451,4 +451,174 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
         .expect(401);
     });
   });
+
+  /**
+   * Regression: `GET /queue/day` answered 500 for a branch with a visit whose patient
+   * had been deleted. `DELETE /crm/customers/:id` is a soft delete and keeps the
+   * visits; TypeORM leaves soft-deleted rows out of a joined relation, so the
+   * board read `customer.id` of null. One such visit took the whole board down.
+   */
+  describe('visits whose patient, doctor or appointment was deleted', () => {
+    let deletedBranch: string;
+
+    const customerOf = async (appointmentId: string) =>
+      (
+        await e2e.dataSource.query(
+          `SELECT c.id, c.full_name FROM appointments a JOIN customers c ON c.id = a."customerId" WHERE a.id = $1`,
+          [appointmentId],
+        )
+      )[0] as { id: string; full_name: string };
+    const deletePatient = async (appointmentId: string) => {
+      const patient = await customerOf(appointmentId);
+      await http()
+        .delete(`${API}/crm/customers/${patient.id}`)
+        .set(...authHeader(owner.token))
+        .expect(200);
+      return patient;
+    };
+    const list = (tok: string, params: Record<string, string>) =>
+      http()
+        .get(`${API}/queue`)
+        .query(params)
+        .set(...authHeader(tok));
+
+    beforeAll(async () => {
+      deletedBranch = await makeBranch(owner.tenantId, 'Deleted Patients');
+    });
+
+    it('the board still loads and names the patient; the rest of the day is intact', async () => {
+      const gone = await makeAppointment(doctorA.staffId, TODAY, '16:00', {
+        branch: deletedBranch,
+      });
+      const kept = await makeAppointment(doctorB.staffId, TODAY, '16:00', {
+        branch: deletedBranch,
+      });
+      const patient = await deletePatient(gone);
+
+      for (const tok of [owner.token, receptionistToken]) {
+        const res = await day(tok, { branchId: deletedBranch }).expect(200);
+        expect(res.body.data).toHaveLength(2);
+        expect(rowFor(res.body, gone).customer).toMatchObject({
+          id: patient.id,
+          fullName: patient.full_name,
+        });
+        expect(rowFor(res.body, kept)).toBeDefined();
+      }
+      // A doctor is still confined to their own visits, another clinic to none.
+      const own = await day(doctorB.token, { branchId: deletedBranch });
+      expect(own.status).toBe(200);
+      expect(own.body.data.map((r: any) => r.appointmentId)).toEqual([kept]);
+      await day(foreign.token, { branchId: deletedBranch }).expect(404);
+    });
+
+    it('the visit can still be processed: skip, arrived, live queue, start', async () => {
+      const appt = await makeAppointment(doctorA.staffId, TODAY, '17:00', {
+        branch: deletedBranch,
+      });
+      const patient = await deletePatient(appt);
+      await act(receptionistToken, 'skip', appt).expect(200);
+      const arrived = await act(receptionistToken, 'arrived', appt).expect(200);
+      expect(arrived.body.customer.id).toBe(patient.id);
+
+      const live = await list(owner.token, { branchId: deletedBranch }).expect(
+        200,
+      );
+      expect(live.body.data.map((r: any) => r.appointment.id)).toContain(appt);
+      await http()
+        .post(`${API}/queue/${arrived.body.id}/start`)
+        .set(...authHeader(owner.token))
+        .send()
+        .expect(200);
+
+      const noShow = await makeAppointment(doctorB.staffId, TODAY, '17:00', {
+        branch: deletedBranch,
+      });
+      await deletePatient(noShow);
+      await act(receptionistToken, 'absent', noShow).expect(200);
+    });
+
+    it('a removed doctor’s visits stay on the board under their name', async () => {
+      const leaver = await makeDoctor('Leaver');
+      const appt = await makeAppointment(leaver.staffId, TODAY, '18:00', {
+        branch: deletedBranch,
+      });
+      await e2e.dataSource
+        .getRepository(StaffProfile)
+        .softDelete({ id: leaver.staffId });
+      const res = await day(owner.token, { branchId: deletedBranch }).expect(
+        200,
+      );
+      expect(rowFor(res.body, appt).staff).toMatchObject({
+        id: leaver.staffId,
+      });
+      await act(receptionistToken, 'arrived', appt).expect(200);
+    });
+
+    it('a deleted appointment leaves the board AND the live queue, without breaking either', async () => {
+      const appt = await makeAppointment(doctorA.staffId, TODAY, '19:00', {
+        branch: deletedBranch,
+      });
+      await act(receptionistToken, 'arrived', appt).expect(200);
+      await act(receptionistToken, 'absent', appt).expect(200);
+      await http()
+        .delete(`${API}/appointments/${appt}`)
+        .set(...authHeader(owner.token))
+        .expect((r) => expect(r.status).toBeLessThan(300));
+
+      const board = await day(owner.token, { branchId: deletedBranch });
+      expect(board.status).toBe(200);
+      expect(rowFor(board.body, appt)).toBeUndefined();
+      const live = await list(owner.token, { branchId: deletedBranch });
+      expect(live.status).toBe(200);
+      expect(live.body.data.map((r: any) => r.appointment.id)).not.toContain(
+        appt,
+      );
+      await act(receptionistToken, 'arrived', appt).expect(404);
+    });
+  });
+
+  describe('empty days and invalid input', () => {
+    it('a branch with no appointments answers 200 with an empty board', async () => {
+      const empty = await makeBranch(owner.tenantId, 'Empty Branch');
+      for (const tok of [owner.token, receptionistToken, doctorA.token]) {
+        const res = await day(tok, { branchId: empty }).expect(200);
+        expect(res.body).toMatchObject({
+          data: [],
+          date: TODAY,
+          isToday: true,
+        });
+      }
+    });
+
+    it.each([
+      ['no branchId', {}],
+      ['a branchId that is not a UUID', { branchId: 'main' }],
+      ['an empty branchId', { branchId: '' }],
+    ])('%s is a 400', async (_label, params) => {
+      await day(owner.token, params as Record<string, string>).expect(400);
+    });
+
+    it.each(['2026-02-31', '2026-04-31', '2026-13-01', '11/11/2026', ''])(
+      'date "%s" is a 400, also when the branch has visits',
+      async (date) => {
+        await day(owner.token, { branchId, date }).expect(400);
+      },
+    );
+
+    it('a staffId that is not a UUID is a 400', async () => {
+      await day(owner.token, { branchId, staffId: 'dr-a' }).expect(400);
+    });
+
+    it('an unknown or deleted branch is the same 404 as another clinic’s', async () => {
+      await day(owner.token, { branchId: randomUUID() }).expect(404);
+      const closed = await makeBranch(owner.tenantId, 'Closed Branch');
+      await e2e.dataSource.getRepository(Branch).softDelete({ id: closed });
+      await day(owner.token, { branchId: closed }).expect(404);
+      await day(owner.token, { branchId: foreignBranchId }).expect(404);
+    });
+
+    it('needs a session', async () => {
+      await http().get(`${API}/queue/day`).query({ branchId }).expect(401);
+    });
+  });
 });

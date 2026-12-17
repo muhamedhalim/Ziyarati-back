@@ -112,6 +112,12 @@ export interface AiSession {
    */
   patientIdentity?: StoredPatientIdentity;
   /**
+   * The ZiyaraBooking account (and the sign-in) this website chat was tied to by
+   * the signed-in browser itself — `ChatPatientService`. Server-write-only: it
+   * decides whose verified mobile number a booking carries.
+   */
+  signedInPatient?: { patientId: string; sid: string };
+  /**
    * WhatsApp booking state machine — a service the patient named before its step
    * was reached, or one the branch they moved to does not offer. Applied as soon
    * as a branch that offers it is chosen, so it is not asked for again.
@@ -216,10 +222,14 @@ export const SESSION_CLIENT_PATCHABLE_KEYS = [
   'timezone',
 ] as const satisfies readonly (keyof AiSession)[];
 
-/** The session as any API or socket may return it: without the patient's ID number. */
+/** The session as any API or socket may return it: without the patient's ID number or account. */
 export function sessionForClient(session: AiSession): AiSession {
-  if (!session.patientIdentity) return session;
-  const { patientIdentity: _omitted, ...rest } = session;
+  if (!session.patientIdentity && !session.signedInPatient) return session;
+  const {
+    patientIdentity: _identity,
+    signedInPatient: _account,
+    ...rest
+  } = session;
   return rest;
 }
 

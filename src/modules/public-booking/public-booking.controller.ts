@@ -17,6 +17,7 @@ import type { Request, Response } from 'express';
 import { AppError, ErrorCode } from '../../common/errors';
 import { ATTRIBUTION_COOKIE } from '../attribution/attribution.constants';
 import { AttributionService } from '../attribution/attribution.service';
+import { sessionForClient } from '../ai-orchestrator/ai-channel.constants';
 
 import { Public } from '../auth/decorators/public.decorator';
 import { SkipCsrf } from '../auth/decorators/skip-csrf.decorator';
@@ -90,7 +91,13 @@ export class PublicBookingController {
     // `conversationId` and `guestId` let the chat widget resume the SAME conversation the
     // selections now live on (both are already the caller's own: the id is a conversation this
     // guest owns, the guest id is the identity `POST /public/guest/session` returns too).
-    return { selection: session, conversationId, guestId: principal.id };
+    // The same conversation holds the assistant's server-only state (the patient's ID number, the
+    // signed-in account), which `sessionForClient` keeps on the server.
+    return {
+      selection: sessionForClient(session),
+      conversationId,
+      guestId: principal.id,
+    };
   }
 
   @Public()
@@ -106,7 +113,7 @@ export class PublicBookingController {
       conversationId,
       principal,
     );
-    return { selection: session };
+    return { selection: sessionForClient(session) };
   }
 
   @Public()

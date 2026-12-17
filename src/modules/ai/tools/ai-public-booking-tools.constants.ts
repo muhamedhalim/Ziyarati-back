@@ -164,7 +164,7 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
       'You must also know their health-insurance status: ask a plain yes/no question, IN THE LANGUAGE THE PATIENT HAS BEEN USING (never a fixed script and never switch language for this one question) — and pass the answer as hasInsurance. ' +
       'Insured patients are never charged online and no payment link is created for them, regardless of what you say. ' +
       "Uninsured patients may receive a payment link in this tool's result when the clinic requires online payment; if `paymentLink` is present, share its `payUrl` and amount. That decision is the backend's, not yours. " +
-      'The ID number is recorded by the server when the visitor types it: there is no argument for it, and you never repeat it. NEVER ask for a phone number. ' +
+      'The ID number is recorded by the server when the visitor types it: there is no argument for it, and you never repeat it. NEVER ask for a phone number or a patient file / medical record number. ' +
       'Takes no clinic, branch, service, doctor or time arguments — those come from what you already recorded, so they cannot drift. ' +
       'Do not tell the visitor the booking succeeded until this tool returns success.',
     parameters: {

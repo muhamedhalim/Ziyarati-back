@@ -177,6 +177,25 @@ export class PatientAuthService {
     await this.tokens.revokeAll(patientId, 'logout_all');
   }
 
+  /** The live account and its verified number, for server-side use only (never returned to a client). */
+  async verifiedAccount(patientId: string): Promise<{
+    id: string;
+    phone: string;
+    fullName: string | null;
+    email: string | null;
+  } | null> {
+    const p = await this.patients.findOne({
+      where: { id: patientId, deleted_at: IsNull() },
+    });
+    if (!p?.phone_e164 || p.status !== 'ACTIVE' || !p.is_active) return null;
+    return {
+      id: p.id,
+      phone: p.phone_e164,
+      fullName: p.full_name?.trim() || null,
+      email: p.email?.trim() || null,
+    };
+  }
+
   async me(patientId: string): Promise<PatientProfile> {
     const p = await this.patients.findOne({
       where: { id: patientId, deleted_at: IsNull() },

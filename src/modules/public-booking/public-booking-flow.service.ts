@@ -192,6 +192,8 @@ export class PublicBookingFlowService {
    * with no assignments yields an empty list. `scope: 'branch'` lists the whole branch instead:
    * the sheet asks for it when the service is chosen BEFORE the doctor, where picking a service
    * the doctor does not perform clears that doctor ({@link selectService}).
+   *
+   * Each service carries its `mainCategory`, which the sheet asks for first.
    */
   async listServices(
     guestTenantId: string,
@@ -209,11 +211,10 @@ export class PublicBookingFlowService {
       scope === 'selection' && ctx.doctorMode !== 'ANY'
         ? ctx.staffId
         : undefined;
-    return this.discovery.listBranchServices(
-      ctx.tenantId,
-      ctx.branchId,
-      staffId ? { staffId } : {},
-    );
+    return this.discovery.listBranchServices(ctx.tenantId, ctx.branchId, {
+      byCategory: true,
+      ...(staffId ? { staffId } : {}),
+    });
   }
 
   async selectService(

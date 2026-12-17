@@ -56,6 +56,9 @@ import {
   bilingual,
 } from './public-discovery.shared';
 
+/** Bound on the categorised list: far above any real branch, so it never cuts one. */
+const MAX_CATEGORISED_SERVICES = 1000;
+
 /**
  * Facts about ONE clinic: its branches' hours, closures and insurers, its
  * services and doctors per branch, doctor schedules and public availability.
@@ -80,11 +83,24 @@ export class ClinicFactsService {
    * existed (used by the Marketplace projections) but no AI-reachable tool
    * ever read it, so the assistant could never answer "what does this service
    * involve?" beyond the bare name.
+   *
+   * `byCategory` (the booking sheet, which asks for the main category first) adds
+   * `mainCategory` to every row and orders by it. The main category is the one
+   * `listBranchBookableCatalog` uses: the parent when the service sits in a
+   * subcategory, the category itself when it sits in a main one, null when the
+   * clinic never categorised it. A row carries exactly one, so a service can
+   * never appear under two categories. This list is complete, not the first 50 by
+   * name: a cut would silently empty whole categories. The assistants do not ask
+   * for it, so their tool payload is unchanged.
    */
   async listBranchServices(
     tenantId: string,
     branchId: string,
-    opts: { staffId?: string; serviceIds?: string[] } = {},
+    opts: {
+      staffId?: string;
+      serviceIds?: string[];
+      byCategory?: boolean;
+    } = {},
   ): Promise<
     {
       id: string;
@@ -96,6 +112,8 @@ export class ClinicFactsService {
       /** D4: false when it cannot be booked here now; `unbookableReason` says why. */
       bookable: boolean;
       unbookableReason: UnbookableReason | null;
+      /** Only with `byCategory`. */
+      mainCategory?: { id: string; name: string } | null;
     }[]
   > {
     const params: unknown[] = [tenantId, branchId];
@@ -122,11 +140,19 @@ export class ClinicFactsService {
       idScope = `
           AND s.id = ANY($${params.length}::uuid[])`;
     }
+    const listLimit = opts.byCategory
+      ? MAX_CATEGORISED_SERVICES
+      : opts.serviceIds
+        ? 200
+        : 50;
     const rows = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
               COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
               s.pricing_type,
-              ${unbookableReasonSql('$1', '$2::uuid')} AS unbookable_reason
+              ${unbookableReasonSql('$1', '$2::uuid')} AS unbookable_reason,
+              COALESCE(p.id, c.id) AS main_category_id,
+              COALESCE(p.name, c.name) AS main_category_name,
+              COALESCE(p.sort_order, c.sort_order) AS main_category_sort
          FROM services s
          ${branchPriceJoinSql('$2')}
          ${SERVICE_CATEGORY_JOINS}
@@ -136,7 +162,11 @@ export class ClinicFactsService {
           AND ${categorySelectedSql()}
           AND ${LIVE_CATEGORY_SQL}
           AND ${BRANCH_OFFERS_SERVICE}${doctorScope}${idScope}
-        ORDER BY s.name LIMIT ${opts.serviceIds ? 200 : 50}`,
+        ORDER BY ${
+          opts.byCategory
+            ? 'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, '
+            : ''
+        }s.name LIMIT ${listLimit}`,
       params,
     );
     return rows.map((r: Record<string, unknown>) => ({
@@ -148,6 +178,16 @@ export class ClinicFactsService {
       pricingType: r.pricing_type as string,
       bookable: r.unbookable_reason == null,
       unbookableReason: (r.unbookable_reason as UnbookableReason) ?? null,
+      ...(opts.byCategory
+        ? {
+            mainCategory: r.main_category_id
+              ? {
+                  id: r.main_category_id as string,
+                  name: r.main_category_name as string,
+                }
+              : null,
+          }
+        : {}),
     }));
   }
 

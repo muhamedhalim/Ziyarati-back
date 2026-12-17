@@ -15,6 +15,7 @@ import { Customer } from '../../entities/CRM/Customer';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
+  isSamePhone,
   phoneDigits,
   phoneSearchDigits,
   toE164,
@@ -409,6 +410,13 @@ export class CustomerService {
    *
    * With no phone the column is stored empty (it is NOT NULL): the clinic then
    * has no number to message or call, exactly as the sweeps already expect.
+   *
+   * `phoneVerified` — the phone is the OTP-verified number of the signed-in
+   * account, not something typed in the chat. It then counts as a second detail:
+   * document AND phone match → that record, however the name is spelled. Two
+   * gaps may be filled, never overwritten: the number on a record an earlier
+   * anonymous booking left without one, and the document on the record matched
+   * by this phone and name. `phoneOnRecord` says whether the record carries it.
    */
   async findOrCreateForBookingByIdentity(
     tenantId: string,
@@ -416,11 +424,44 @@ export class CustomerService {
       fullName: string;
       identity: { type: IdentityDocumentType; number: string };
       phone?: string;
+      phoneVerified?: boolean;
       email?: string;
     },
-  ): Promise<{ customer: Customer; identityOnRecord: boolean }> {
+  ): Promise<{
+    customer: Customer;
+    identityOnRecord: boolean;
+    phoneOnRecord: boolean;
+  }> {
     const { number, type } = input.identity;
     const phone = input.phone?.trim() ? canonicalPhone(input.phone.trim()) : '';
+    const verified = input.phoneVerified === true && phone !== '';
+
+    const settle = async (found: {
+      customer: Customer;
+      identityOnRecord: boolean;
+    }) => {
+      const { customer } = found;
+      let { identityOnRecord } = found;
+      if (verified && !customer.phone && customer.source === 'public_ai') {
+        await this.customers.update(
+          { id: customer.id, tenant: { id: tenantId }, phone: '' },
+          { phone },
+        );
+        customer.phone = phone;
+      }
+      if (verified && !identityOnRecord) {
+        identityOnRecord = await this.saveBookingIdentity(
+          tenantId,
+          customer.id,
+          input.identity,
+        );
+      }
+      return {
+        customer,
+        identityOnRecord,
+        phoneOnRecord: isSamePhone(customer.phone, phone),
+      };
+    };
 
     const look = async (): Promise<{
       match?: { customer: Customer; identityOnRecord: boolean };
@@ -433,7 +474,11 @@ export class CustomerService {
           })
         : null;
       const wanted = normalizePersonName(input.fullName);
-      if (holder && wanted && normalizePersonName(holder.full_name) === wanted) {
+      if (
+        holder &&
+        ((wanted && normalizePersonName(holder.full_name) === wanted) ||
+          (verified && isSamePhone(holder.phone, phone)))
+      ) {
         return {
           match: { customer: holder, identityOnRecord: true },
           heldByAnother: false,
@@ -467,10 +512,10 @@ export class CustomerService {
     });
 
     const first = await look();
-    if (first.match) return first.match;
+    if (first.match) return settle(first.match);
     const email = input.email?.trim() || undefined;
     try {
-      return await create(first.heldByAnother, email);
+      return await settle(await create(first.heldByAnother, email));
     } catch (err) {
       // A plan cap is a real refusal, not a race: never retried or swallowed.
       if (
@@ -481,13 +526,80 @@ export class CustomerService {
       }
       // A concurrent booking inserted this person or took the number meanwhile…
       const raced = await look();
-      if (raced.match) return raced.match;
+      if (raced.match) return settle(raced.match);
       // …or the email belongs to somebody else: book without it, as by phone.
       if (email || raced.heldByAnother !== first.heldByAnother) {
-        return create(raced.heldByAnother);
+        return settle(await create(raced.heldByAnother));
       }
       throw err;
     }
+  }
+
+  /**
+   * Which clinic record a WhatsApp booking belongs on, once the patient gave
+   * their ID. `boundCustomerId` is the record their chat is bound to: often one
+   * the first message created, while the clinic already has this person's file.
+   *
+   *   1. the bound record holds this document, or no other live patient does
+   *      (it is then saved there) → the bound record;
+   *   2. another patient holds it and a second detail agrees → THEIR record, so
+   *      the visit does not land on a duplicate:
+   *        - `whatsappPhone` (the number Meta delivered the message from, never
+   *          typed) is the phone on that record, or
+   *        - the two records carry the same name;
+   *   3. otherwise → the bound record, without the document (staff get a note).
+   *
+   * `rebind` — the chat itself may move to the record: only for a proven phone
+   * match, and never when the bound record is an identified person of its own (a
+   * household sharing one number). A name match alone books, but gives the chat
+   * no access to that patient's appointments. `trusted` — the record is this
+   * person's beyond a typed claim, so booking answers may be saved on it.
+   */
+  async resolveWhatsappBookingPatient(
+    tenantId: string,
+    boundCustomerId: string,
+    identity: { type: IdentityDocumentType; number: string },
+    whatsappPhone?: string,
+  ): Promise<{
+    customerId: string;
+    identityOnRecord: boolean;
+    phoneOnRecord: boolean;
+    rebind: boolean;
+    trusted: boolean;
+  }> {
+    const bound = await this.findOneOrThrow(tenantId, boundCustomerId);
+    const onBound = async () => ({
+      customerId: bound.id,
+      identityOnRecord: await this.saveBookingIdentity(
+        tenantId,
+        bound.id,
+        identity,
+      ),
+      phoneOnRecord: true,
+      rebind: false,
+      trusted: true,
+    });
+    if (bound.national_id === identity.number) return onBound();
+
+    const [holderId] = (
+      await this.liveIdsByNationalId(tenantId, identity.number)
+    ).filter((id) => id !== bound.id);
+    if (!holderId) return onBound();
+
+    const holder = await this.findOneOrThrow(tenantId, holderId);
+    const samePhone =
+      !!whatsappPhone && isSamePhone(holder.phone, whatsappPhone);
+    const name = normalizePersonName(bound.full_name);
+    const sameName =
+      !!name && normalizePersonName(holder.full_name) === name;
+    if (!samePhone && !sameName) return onBound();
+    return {
+      customerId: holder.id,
+      identityOnRecord: true,
+      phoneOnRecord: samePhone,
+      rebind: samePhone && !bound.national_id,
+      trusted: samePhone,
+    };
   }
 
   /**

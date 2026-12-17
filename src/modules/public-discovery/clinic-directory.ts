@@ -35,6 +35,8 @@ import {
   CLINIC_CURRENCY_SQL,
   MARKETPLACE_PROFILE_JOIN,
   MARKETPLACE_PROFILE_COLUMNS,
+  CLINIC_REGISTRATION_JOIN,
+  CLINIC_REGISTRATION_COLUMNS,
   BranchHours,
   textOrNull,
   clampPublicPage,
@@ -444,15 +446,17 @@ export class ClinicDirectoryService {
 
     const tenantRows = await this.dataSource.query(
       isUuid(trimmed)
-        ? `SELECT t.id, t.name, t.slug, t.logo_url, ${CLINIC_CURRENCY_SQL} AS default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
+        ? `SELECT t.id, t.name, t.slug, t.logo_url, ${CLINIC_CURRENCY_SQL} AS default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}, ${CLINIC_REGISTRATION_COLUMNS}
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
              ${MARKETPLACE_PROFILE_JOIN}
+             ${CLINIC_REGISTRATION_JOIN}
             WHERE t.id = $1::uuid AND ${eligibleClinic()}`
-        : `SELECT t.id, t.name, t.slug, t.logo_url, ${CLINIC_CURRENCY_SQL} AS default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
+        : `SELECT t.id, t.name, t.slug, t.logo_url, ${CLINIC_CURRENCY_SQL} AS default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}, ${CLINIC_REGISTRATION_COLUMNS}
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
              ${MARKETPLACE_PROFILE_JOIN}
+             ${CLINIC_REGISTRATION_JOIN}
             WHERE t.slug = $1 AND ${eligibleClinic()}`,
       [trimmed],
     );
@@ -617,6 +621,9 @@ export class ClinicDirectoryService {
               tenant.cover_storage_key as string | null,
             )
           : null,
+        /** Null when the clinic has not entered it (or is not VAT-registered). */
+        commercialRegistrationNumber: textOrNull(tenant.cr_number),
+        taxNumber: textOrNull(tenant.vat_number),
       },
       branches: {
         items: branchRows.map((b: Record<string, unknown>) => ({

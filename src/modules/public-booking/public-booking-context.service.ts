@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 
@@ -18,6 +18,7 @@ import {
   describePatientIdentity,
   readPatientIdentity,
 } from './booking-patient-identity';
+import { ChatPatientService, type ChatPatient } from './chat-patient.service';
 import { aiBookingRequiresVerifiedPatient } from './verified-booking-handoff';
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
@@ -111,7 +112,22 @@ export class PublicBookingContextService {
     private readonly sessions: ConversationSessionService,
     @InjectRepository(AiConversation)
     private readonly aiConversations: Repository<AiConversation>,
+    @Optional()
+    private readonly chatPatients?: ChatPatientService,
   ) {}
+
+  /** The signed-in account behind this chat, when there is one (see `ChatPatientService`). */
+  async signedInPatient(session: AiSession): Promise<ChatPatient | undefined> {
+    return this.chatPatients?.resolve(session);
+  }
+
+  /** Shows a booking made in the chat in the patient's account. Never throws. */
+  async linkSignedInBooking(
+    patient: ChatPatient,
+    booked: { tenantId: string; customerId: string; fullName: string },
+  ): Promise<void> {
+    await this.chatPatients?.linkBooking(patient, booked);
+  }
 
   /**
    * Spec 014 (Clinic Platform Completion) — T065 (S4, R16). The deterministic
@@ -489,7 +505,14 @@ export class PublicBookingContextService {
     }
 
     // A guest who must verify by phone in the booking panel is not asked here.
-    const asksIdentity = !aiBookingRequiresVerifiedPatient();
+    // A signed-in one already did, so the chat books for them like for anyone else.
+    const signedIn = await this.signedInPatient(session);
+    const asksIdentity = !aiBookingRequiresVerifiedPatient() || !!signedIn;
+    if (signedIn) {
+      lines.push(
+        'patient mobile number: verified by their sign-in and added to the booking by the system — never ask for it.',
+      );
+    }
     const identity = readPatientIdentity(session);
     const booked = session.patientIdentity?.bookedFor;
     if (asksIdentity && identity) {

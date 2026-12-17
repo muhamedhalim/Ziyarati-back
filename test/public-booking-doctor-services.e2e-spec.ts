@@ -210,4 +210,103 @@ describe('Public booking — doctor-specific services', () => {
     // Offered only at the other branch: not in this branch's list for the doctor.
     expect(await bookingList(staff.eye)).not.toContain(svc.elsewhere);
   });
+
+  /** The booking sheet asks for the main category first, then its services. */
+  describe('GET /public/booking/services by main category', () => {
+    type Row = {
+      id: string;
+      name: string;
+      mainCategory: { id: string; name: string } | null;
+    };
+    const agentAtBranch = async (branch: string) => {
+      const client = request.agent(server());
+      await client
+        .post(`${API}/public/booking/select/clinic`)
+        .send({ clinicId: owner.tenantId })
+        .expect(200);
+      await client
+        .post(`${API}/public/booking/select/branch`)
+        .send({ branchId: branch })
+        .expect(200);
+      return client;
+    };
+    const listed = async (client: ReturnType<typeof request.agent>) =>
+      (await client.get(`${API}/public/booking/services`).expect(200)).body
+        .services as Row[];
+    const of = (rows: Row[], id: string) => rows.find((r) => r.id === id);
+
+    it('every service carries its one MAIN category (a subcategory resolves to its parent)', async () => {
+      const rows = await listed(await agentAtBranch(branchId));
+      expect(of(rows, svc.eyeExam)?.mainCategory?.id).toBe(cat.eye);
+      expect(of(rows, svc.retina)?.mainCategory?.id).toBe(cat.eye);
+      expect(of(rows, svc.filling)?.mainCategory?.id).toBe(cat.dental);
+      expect(of(rows, svc.general)?.mainCategory).toBeNull();
+      // Never listed twice, and nothing of the other branch.
+      expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
+      expect(of(rows, svc.elsewhere)).toBeUndefined();
+      expect(
+        of(await listed(await agentAtBranch(otherBranchId)), svc.elsewhere)
+          ?.mainCategory?.id,
+      ).toBe(cat.eye);
+      // Services of one category are contiguous, uncategorised ones last.
+      const order = rows.map((r) => r.mainCategory?.id ?? null);
+      expect(order.filter((c, i) => c !== order[i - 1])).toHaveLength(
+        new Set(order).size,
+      );
+      expect(order[order.length - 1]).toBeNull();
+    });
+
+    it('a selected doctor narrows the categories too', async () => {
+      const client = await agentAtBranch(branchId);
+      await client
+        .post(`${API}/public/booking/select/doctor`)
+        .send({ staffId: staff.dentist })
+        .expect(200);
+      const rows = await listed(client);
+      expect(rows.map((r) => r.mainCategory?.id)).toEqual([cat.dental]);
+    });
+
+    it('choosing a service of another category replaces the first, never adds to it', async () => {
+      const client = await agentAtBranch(branchId);
+      for (const id of [svc.eyeExam, svc.filling]) {
+        await client
+          .post(`${API}/public/booking/select/service`)
+          .send({ serviceIds: [id] })
+          .expect(200);
+      }
+      const { selection } = (
+        await client.get(`${API}/public/booking/selection`).expect(200)
+      ).body;
+      expect(selection.selectedServiceIds).toEqual([svc.filling]);
+      await client
+        .post(`${API}/public/booking/select/service`)
+        .send({ serviceIds: [svc.filling, svc.filling] })
+        .expect(400);
+    });
+
+    it('a deselected category takes its services out; more than 50 services are all listed', async () => {
+      const big = await category('Aesthetics', null);
+      const off = await category('Switched off', null);
+      const hidden = await service('Hidden service', off);
+      await e2e.dataSource.query(
+        `UPDATE service_categories SET is_active = false WHERE id = $1`,
+        [off],
+      );
+      // Names sort AFTER every other service: the old 50-row cut dropped these.
+      for (let i = 0; i < 60; i++) {
+        await service(`Zz aesthetic ${String(i).padStart(2, '0')}`, big);
+      }
+      const rows = await listed(await agentAtBranch(branchId));
+      expect(rows.filter((r) => r.mainCategory?.id === big)).toHaveLength(60);
+      expect(of(rows, svc.filling)).toBeDefined();
+      expect(of(rows, hidden)).toBeUndefined();
+      // The assistants' list is unchanged: capped, and without the new field.
+      const plain = await discovery.listBranchServices(
+        owner.tenantId,
+        branchId,
+      );
+      expect(plain).toHaveLength(50);
+      expect(plain[0]).not.toHaveProperty('mainCategory');
+    });
+  });
 });

@@ -75,6 +75,8 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
       timezone: 'Africa/Cairo',
       description: { ar: null, en: null },
       coverUrl: null,
+      commercialRegistrationNumber: null,
+      taxNumber: null,
     });
     expect(result.clinic).not.toHaveProperty('contact_email');
     expect(result.clinic).not.toHaveProperty('email');

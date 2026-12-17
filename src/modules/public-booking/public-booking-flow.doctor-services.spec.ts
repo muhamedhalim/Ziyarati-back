@@ -105,7 +105,7 @@ describe('doctor-specific services (GET /public/booking/services)', () => {
     expect(discovery.listBranchServices).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { staffId: DOC_A },
+      { byCategory: true, staffId: DOC_A },
     );
   });
 
@@ -130,7 +130,7 @@ describe('doctor-specific services (GET /public/booking/services)', () => {
     expect(discovery.listBranchServices).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { staffId: 'doc-c' },
+      { byCategory: true, staffId: 'doc-c' },
     );
   });
 
@@ -147,7 +147,7 @@ describe('doctor-specific services (GET /public/booking/services)', () => {
     await service.listServices(TENANT, CONV, PRINCIPAL, 'branch');
 
     for (const call of discovery.listBranchServices.mock.calls) {
-      expect(call).toEqual([TENANT, 'branch-1', {}]);
+      expect(call).toEqual([TENANT, 'branch-1', { byCategory: true }]);
     }
   });
 

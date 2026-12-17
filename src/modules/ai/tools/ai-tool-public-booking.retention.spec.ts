@@ -57,6 +57,8 @@ describe('website assistant — nothing is asked twice, and an ID number books',
     };
     const bookingContext = {
       getSelection: jest.fn(async () => ({ ...session })),
+      signedInPatient: jest.fn(async (): Promise<unknown> => undefined),
+      linkSignedInBooking: jest.fn(),
       patchSelection: jest.fn(async (_t: string, _c: string, p: Record<string, unknown>) => {
         session = { ...session, ...p };
         return session;
@@ -165,6 +167,7 @@ describe('website assistant — nothing is asked twice, and an ID number books',
         fullName: 'Sara Ali',
         identity,
         phone: undefined,
+        phoneVerified: false,
         email: undefined,
       });
       expect(JSON.stringify(h.session())).not.toContain(identity.number);
@@ -172,6 +175,41 @@ describe('website assistant — nothing is asked twice, and an ID number books',
       expect(await h.call('book_public_appointment', { fullName: 'Omar Ali' })).toMatchObject({
         errorCode: 'IDENTITY_REQUIRED',
       });
+    });
+
+    it('signed in: the account’s number is used whatever was typed, and the booking is shown in the account', async () => {
+      const account = { id: 'pat-1', phone: '+966501234567', fullName: 'Sara Ali', email: null };
+      const h = build({ session: given() });
+      h.bookingContext.signedInPatient.mockResolvedValue(account);
+      h.customers.findOrCreateForBookingByIdentity.mockResolvedValue({
+        customer: { id: 'cust-2' },
+        identityOnRecord: true,
+        phoneOnRecord: true,
+      } as never);
+      const res = await h.call('book_public_appointment', { phone: '0509999999' });
+      expect(res.success).toBe(true);
+      expect(h.customers.findOrCreateForBookingByIdentity).toHaveBeenCalledWith(
+        CLINIC,
+        expect.objectContaining({ fullName: 'Sara Ali', phone: account.phone, phoneVerified: true }),
+      );
+      expect(h.bookingContext.linkSignedInBooking).toHaveBeenCalledWith(account, {
+        tenantId: CLINIC,
+        customerId: 'cust-2',
+        fullName: 'Sara Ali',
+      });
+    });
+
+    it('signed in, but the record carries another number: staff get a note and the account is not linked', async () => {
+      const h = build({ session: given() });
+      h.bookingContext.signedInPatient.mockResolvedValue({ id: 'pat-1', phone: '+966501234567', fullName: null, email: null });
+      h.customers.findOrCreateForBookingByIdentity.mockResolvedValue({
+        customer: { id: 'cust-2' },
+        identityOnRecord: true,
+        phoneOnRecord: false,
+      } as never);
+      expect((await h.call('book_public_appointment', { fullName: 'Sara Ali' })).success).toBe(true);
+      expect(h.appointments.create.mock.calls[0][2].notes).toContain('+966501234567');
+      expect(h.bookingContext.linkSignedInBooking).not.toHaveBeenCalled();
     });
 
     it('a number that could not be put on the file leaves staff a note, and tells the visitor nothing', async () => {

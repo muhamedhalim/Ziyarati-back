@@ -20,8 +20,13 @@ import {
   ASK_FOR_IDENTITY,
   IDENTITY_NOT_SAVED_NOTE,
   describePatientIdentity,
+  otherPhoneNote,
   readPatientIdentity,
 } from '../../public-booking/booking-patient-identity';
+import {
+  moveWhatsappChat,
+  whatsappChatPhone,
+} from './whatsapp-booking/whatsapp-contact';
 import { matchServicesByName } from './whatsapp-booking/service-name-match';
 import type { ToolContext } from './ai-tool-dispatch.service';
 import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps } from './ai-tool-handler.base';
@@ -156,7 +161,7 @@ const NEXT_ACTION: Record<BookingStep, string> = {
 
 /** What this handler uses (audit P-05). */
 export type WhatsappBookingToolDeps = AiToolHandlerCore &
-  Pick<AiToolHandlerDeps, 'appointments' | 'availability' | 'branches' | 'customers' | 'discovery' | 'sessions' | 'paymentLink' | 'tenants'>;
+  Pick<AiToolHandlerDeps, 'appointments' | 'availability' | 'branches' | 'customers' | 'dataSource' | 'discovery' | 'sessions' | 'paymentLink' | 'tenants'>;
 /**
  * The WhatsApp booking flow, enforced server-side.
  *
@@ -193,6 +198,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   private readonly availability: AvailabilityService;
   private readonly branches: BranchService;
   private readonly customers: CustomerService;
+  private readonly dataSource: AiToolHandlerDeps['dataSource'];
   private readonly discovery: PublicDiscoveryService;
   private readonly sessions: ConversationSessionService;
   private readonly paymentLink: AiBookingPaymentLink;
@@ -207,6 +213,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     this.availability = deps.availability;
     this.branches = deps.branches;
     this.customers = deps.customers;
+    this.dataSource = deps.dataSource;
     this.discovery = deps.discovery;
     this.sessions = deps.sessions;
     this.paymentLink = deps.paymentLink;
@@ -756,7 +763,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     const serviceId = draft.serviceId!;
     const startAt = draft.startAt!;
     const hasInsurance = draft.hasInsurance === true;
-    const customerId = ctx.customerId;
+    const boundCustomerId = ctx.customerId;
     const mainCategoryId =
       draft.categoryId && draft.categoryId !== UNCATEGORIZED_CATEGORY_ID
         ? draft.categoryId
@@ -771,12 +778,23 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       `wa_book:${ctx.aiConversationId}:${token ?? `${staffId}:${startAt}`}`,
       args,
       async () => {
-        await this.persistInsurance(ctx.tenantId, customerId, hasInsurance);
-        const identitySaved = await this.persistIdentity(
-          ctx.tenantId,
-          customerId,
+        const patient = await this.bookingPatient(
+          ctx,
+          boundCustomerId,
           session,
         );
+        const customerId = patient.customerId;
+        if (patient.trusted) {
+          await this.persistInsurance(ctx.tenantId, customerId, hasInsurance);
+        }
+        const notes = [
+          patient.identityOnRecord ? undefined : IDENTITY_NOT_SAVED_NOTE,
+          patient.phoneOnRecord || !patient.phone
+            ? undefined
+            : otherPhoneNote(patient.phone),
+        ]
+          .filter(Boolean)
+          .join('\n');
         // The ONE booking path every channel uses: tenant, branch ⊂ clinic,
         // service at branch and in the main category, doctor at branch and
         // configured for the service, slot free (transactional) — all
@@ -793,9 +811,22 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
             ...(mainCategoryId ? { mainCategoryId } : {}),
             source: AppointmentSource.WHATSAPP_BOT,
             hasInsurance,
-            ...(identitySaved ? {} : { notes: IDENTITY_NOT_SAVED_NOTE }),
+            ...(notes ? { notes } : {}),
           },
         );
+        if (patient.rebind) {
+          await moveWhatsappChat(
+            this.dataSource,
+            ctx.tenantId,
+            ctx.aiConversationId,
+            boundCustomerId,
+            customerId,
+          ).catch((err) =>
+            this.logger.warn(
+              `booked, but the WhatsApp chat was not moved to the patient's record: ${this.msg(err)}`,
+            ),
+          );
+        }
         const paymentLink = hasInsurance
           ? undefined
           : await this.paymentLink.maybeCreate(ctx.tenantId, appt);
@@ -1559,7 +1590,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       guidance:
         (onFile === null
           ? 'Ask yes or no.'
-          : `On file the patient answered ${onFile ? 'YES' : 'NO'} last time: ask them to confirm it for this visit.`) +
+          : `The patient answered ${onFile ? 'YES' : 'NO'} last time: ask them to confirm it for this visit.`) +
         ' If they ask which insurers are accepted, name only acceptedInsurance; never promise coverage.',
     };
   }
@@ -1701,7 +1732,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         timezone: zone,
         insurance: draft.hasInsurance ? 'yes' : 'no',
         patient: customer?.full_name ?? null,
-        patientId: identity ? describePatientIdentity(identity) : 'on file',
+        patientId: identity ? describePatientIdentity(identity) : 'already recorded',
       },
     };
   }
@@ -1794,27 +1825,46 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   }
 
   /**
-   * Puts the ID given in this chat on the patient's record. `false` when one was
-   * given and the record does not hold it afterwards (staff get a note). Never
-   * fails the booking.
+   * The record this booking goes on, with the ID given in this chat settled
+   * against the clinic's patients and the chat's own WhatsApp number
+   * (`CustomerService.resolveWhatsappBookingPatient`). Never fails the booking:
+   * on an error it stays on the record the chat is bound to, with the staff note.
    */
-  private async persistIdentity(
-    tenantId: string,
-    customerId: string,
+  private async bookingPatient(
+    ctx: ToolContext,
+    boundCustomerId: string,
     session: AiSession,
-  ): Promise<boolean> {
+  ): Promise<
+    Awaited<ReturnType<CustomerService['resolveWhatsappBookingPatient']>> & {
+      phone?: string;
+    }
+  > {
+    const onBound = {
+      customerId: boundCustomerId,
+      identityOnRecord: true,
+      phoneOnRecord: true,
+      rebind: false,
+      trusted: true,
+    };
     const identity = readPatientIdentity(session);
-    if (!identity) return true;
+    if (!identity) return onBound;
     try {
-      return await this.customers.saveBookingIdentity(
-        tenantId,
-        customerId,
-        identity,
+      const phone = await whatsappChatPhone(
+        this.dataSource,
+        ctx.tenantId,
+        ctx.aiConversationId,
       );
+      const resolved = await this.customers.resolveWhatsappBookingPatient(
+        ctx.tenantId,
+        boundCustomerId,
+        identity,
+        phone,
+      );
+      return { ...resolved, phone };
     } catch {
       // No error detail: a database message can quote the value it refused.
-      this.logger.warn(`could not save the ID of customer ${customerId}`);
-      return false;
+      this.logger.warn(`could not save the ID of customer ${boundCustomerId}`);
+      return { ...onBound, identityOnRecord: false };
     }
   }
 }

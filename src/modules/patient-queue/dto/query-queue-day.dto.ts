@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsUUID, Matches } from 'class-validator';
+import { IsISO8601, IsOptional, IsUUID, Matches } from 'class-validator';
 
 /**
  * `GET /queue/day` — the branch's appointment-derived daily board. `date` is a
@@ -27,5 +27,7 @@ export class QueryQueueDayDto {
   @Matches(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, {
     message: 'date must be YYYY-MM-DD',
   })
+  // The pattern alone admits 2026-02-31, which Postgres refuses as a `date`.
+  @IsISO8601({ strict: true }, { message: 'date must be a real calendar date' })
   date?: string;
 }

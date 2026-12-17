@@ -1,7 +1,15 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, In, LessThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
+import {
+  And,
+  In,
+  IsNull,
+  LessThan,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
 import { QueueEntry } from '../../entities/Calendar&Appointments/QueueEntry';
@@ -10,10 +18,7 @@ import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { Customer } from '../../entities/CRM/Customer';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
-import {
-  AppointmentStatus,
-  QueueState,
-} from '../../entities/enums';
+import { AppointmentStatus, QueueState } from '../../entities/enums';
 import { fromCents, toCents } from '../../common/utils/money.util';
 import { AppError, ErrorCode } from '../../common/errors';
 import { QueueEntryChangedEvent } from '../../events/queue.events';
@@ -66,6 +71,18 @@ const TERMINAL_QUEUE_STATES: QueueState[] = [
   QueueState.CANCELLED,
   QueueState.NO_SHOW,
 ];
+
+/**
+ * Every queue read that needs a visit's patient or doctor.
+ *
+ * Deleting a patient or removing a staff member is a SOFT delete that keeps
+ * their visits, and TypeORM leaves soft-deleted rows out of joined relations:
+ * without `withDeleted` the relation is null, and one such visit turned the
+ * whole day's board into a 500. `withDeleted` also lifts the filter from the
+ * visit itself, so each query states `deleted_at: IsNull()` for it.
+ */
+const KEEP_DELETED_PEOPLE = { withDeleted: true } as const;
+const NOT_DELETED = { deleted_at: IsNull() };
 
 /** Postgres unique_violation (23505), however the driver wraps it. */
 function isUniqueViolation(err: unknown): boolean {
@@ -233,8 +250,14 @@ export class PatientQueueService {
     dto: CheckInQueueDto,
   ): Promise<QueueEntryView> {
     const appointment = await this.appointments.findOne({
-      where: { id: dto.appointmentId, tenant: { id: tenantId } },
+      where: {
+        id: dto.appointmentId,
+        tenant: { id: tenantId },
+        branch: NOT_DELETED,
+        ...NOT_DELETED,
+      },
       relations: { branch: true, customer: true, staff: { user: true } },
+      ...KEEP_DELETED_PEOPLE,
     });
     if (!appointment) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -421,6 +444,7 @@ export class PatientQueueService {
         tenant: { id: tenantId },
         branch: { id: branch.id },
         business_date: businessDate,
+        appointment: NOT_DELETED,
         // A patient skipped before arrival is not in the live queue yet.
         state: Not(QueueState.NOT_ARRIVED),
         ...(ownScoped
@@ -430,6 +454,7 @@ export class PatientQueueService {
             : {}),
       },
       relations: { appointment: true, customer: true, staff: { user: true } },
+      ...KEEP_DELETED_PEOPLE,
     });
 
     const orderable: (OrderableQueueEntry & { row: QueueEntry })[] = rows.map(
@@ -537,9 +562,11 @@ export class PatientQueueService {
         branch: { id: branch.id },
         start_at: And(MoreThanOrEqual(dayStart), LessThan(dayEnd)),
         status: Not(AppointmentStatus.CANCELLED),
+        ...NOT_DELETED,
         ...(staffFilter ? { staff: { id: staffFilter } } : {}),
       },
       relations: { customer: true, staff: { user: true } },
+      ...KEEP_DELETED_PEOPLE,
       order: { start_at: 'ASC' },
       take: 200,
     });
@@ -698,8 +725,14 @@ export class PatientQueueService {
     appointmentId: string,
   ): Promise<Appointment> {
     const appointment = await this.appointments.findOne({
-      where: { id: appointmentId, tenant: { id: tenantId } },
+      where: {
+        id: appointmentId,
+        tenant: { id: tenantId },
+        branch: NOT_DELETED,
+        ...NOT_DELETED,
+      },
       relations: { branch: true, staff: true, customer: true },
+      ...KEEP_DELETED_PEOPLE,
     });
     if (!appointment) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -1271,13 +1304,19 @@ export class PatientQueueService {
     entryId: string,
   ): Promise<QueueEntry> {
     const entry = await this.entries.findOne({
-      where: { id: entryId, tenant: { id: tenantId } },
+      where: {
+        id: entryId,
+        tenant: { id: tenantId },
+        branch: NOT_DELETED,
+        appointment: NOT_DELETED,
+      },
       relations: {
         branch: true,
         appointment: { staff: true },
         customer: true,
         staff: { user: true },
       },
+      ...KEEP_DELETED_PEOPLE,
     });
     if (!entry) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -1347,6 +1386,7 @@ export class PatientQueueService {
     const entry = await this.entries.findOne({
       where: { id: entryId, tenant: { id: tenantId } },
       relations: { appointment: true, customer: true, staff: { user: true } },
+      ...KEEP_DELETED_PEOPLE,
     });
     if (!entry) {
       throw new AppError(ErrorCode.NOT_FOUND, {

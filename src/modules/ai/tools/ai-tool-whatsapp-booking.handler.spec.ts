@@ -122,6 +122,10 @@ function harness(
     /** `null`: the patient's record holds no ID document yet. */
     nationalId?: string | null;
     saveIdentity?: boolean;
+    /** What the ID resolved to, when it is another record of the clinic. */
+    resolved?: Record<string, unknown>;
+    /** The number the chat's contact writes from. */
+    waId?: string;
   } = {},
 ) {
   let store: Record<string, unknown> = { ...(opts.session ?? {}) };
@@ -167,6 +171,7 @@ function harness(
         }
         return [];
       }
+      if (/SELECT wa_id FROM whatsapp_contacts/.test(sql)) return opts.waId ? [{ wa_id: opts.waId }] : [];
       if (/SELECT timezone FROM branches/.test(sql)) return [{ timezone: 'Asia/Riyadh' }];
       return [];
     }),
@@ -235,7 +240,14 @@ function harness(
       has_health_insurance: null,
       national_id: opts.nationalId === undefined ? '1000000001' : opts.nationalId,
     })),
-    saveBookingIdentity: jest.fn(async () => opts.saveIdentity ?? true),
+    resolveWhatsappBookingPatient: jest.fn(async (_t: string, id: string) => ({
+      customerId: id,
+      identityOnRecord: opts.saveIdentity ?? true,
+      phoneOnRecord: true,
+      rebind: false,
+      trusted: true,
+      ...opts.resolved,
+    })),
     setInsuranceStatus: jest.fn(async () => undefined),
   };
   let created = 0;
@@ -1146,10 +1158,12 @@ describe('the ID number (National ID / Iqama)', () => {
     expect(await h.service.describeOwnClinicContext(TENANT, CONV)).not.toContain('1098765432');
     h.nextTurn();
     expect((await h.call(T.CONFIRM)).success).toBe(true);
-    expect(h.customers.saveBookingIdentity).toHaveBeenCalledWith(TENANT, 'cust-1', {
-      type: 'NATIONAL_ID',
-      number: '1098765432',
-    });
+    expect(h.customers.resolveWhatsappBookingPatient).toHaveBeenCalledWith(
+      TENANT,
+      'cust-1',
+      { type: 'NATIONAL_ID', number: '1098765432' },
+      undefined,
+    );
     expect(h.session().patientIdentity).toBeNull();
   });
 
@@ -1171,6 +1185,27 @@ describe('the ID number (National ID / Iqama)', () => {
 
   it('is not asked when the patient’s record already holds one', async () => {
     const res = await toReview(harness());
-    expect(res.next).toMatchObject({ step: 'REVIEW', review: { patientId: 'on file' } });
+    expect(res.next).toMatchObject({ step: 'REVIEW', review: { patientId: 'already recorded' } });
+  });
+
+  it('the clinic already has this patient: booked on that record, on the number the chat comes from, and nothing is said about it', async () => {
+    const h = harness({
+      nationalId: null,
+      waId: '966501234567',
+      session: { patientIdentity: given() },
+      resolved: { customerId: 'cust-real', phoneOnRecord: false, trusted: false },
+    });
+    await toReview(h);
+    h.nextTurn();
+    const res = await h.call(T.CONFIRM);
+    expect(res.success).toBe(true);
+    expect(h.customers.resolveWhatsappBookingPatient.mock.calls[0]).toHaveLength(4);
+    expect((h.customers.resolveWhatsappBookingPatient.mock.calls[0] as unknown[])[3]).toBe('+966501234567');
+    const dto = h.appointments.create.mock.calls[0][2];
+    expect(dto.customerId).toBe('cust-real');
+    expect(dto.notes).toContain('+966501234567');
+    // a name-only match is not proof: nothing is written on that patient's record
+    expect(h.customers.setInsuranceStatus).not.toHaveBeenCalled();
+    expect(JSON.stringify(res)).not.toMatch(/cust-real|\+966501234567/);
   });
 });

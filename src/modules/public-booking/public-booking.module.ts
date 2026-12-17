@@ -11,7 +11,9 @@ import { AppointmentModule } from '../appointment/appointment.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { AttributionModule } from '../attribution/attribution.module';
+import { PatientAuthModule } from '../patient-auth/patient-auth.module';
 
+import { ChatPatientService } from './chat-patient.service';
 import { PublicBookingContextService } from './public-booking-context.service';
 import { PublicBookingFlowService } from './public-booking-flow.service';
 import { PublicBookingController } from './public-booking.controller';
@@ -53,15 +55,18 @@ import { PublicBookingSessionService } from './public-booking-session.service';
     PaymentsModule,
     AiBotActorModule,
     AttributionModule,
+    PatientAuthModule,
   ],
   controllers: [PublicBookingController],
   providers: [
+    ChatPatientService,
     PublicBookingContextService,
     PublicBookingFlowService,
     PublicBookingSessionService,
   ],
   // The flow + session services are exported for the verified-patient confirm (spec 022, T041).
   exports: [
+    ChatPatientService,
     PublicBookingContextService,
     PublicBookingFlowService,
     PublicBookingSessionService,

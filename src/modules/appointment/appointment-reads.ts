@@ -3,6 +3,7 @@ import {
   DataSource,
   FindOptionsWhere,
   In,
+  IsNull,
   LessThan,
   MoreThanOrEqual,
   Raw,
@@ -188,8 +189,13 @@ export class AppointmentReads {
     id: string,
     caller?: AppointmentCaller,
   ): Promise<Appointment> {
+    // `withDeleted`: deleting a patient (or removing a doctor) keeps their visits,
+    // but TypeORM drops soft-deleted rows from joins. Every status change re-reads
+    // the visit here AFTER committing and then needs `customer.id` for its event,
+    // so a null patient answered 500 for a change that had in fact been saved.
+    // The visit itself must still not be deleted.
     const appointment = await this.appointments.findOne({
-      where: { id, tenant: { id: tenantId } },
+      where: { id, tenant: { id: tenantId }, deleted_at: IsNull() },
       relations: {
         branch: true,
         customer: true,
@@ -197,6 +203,7 @@ export class AppointmentReads {
         services: { service: true },
         booked_by: true,
       },
+      withDeleted: true,
     });
     if (!appointment) {
       throw new AppError(ErrorCode.NOT_FOUND, {

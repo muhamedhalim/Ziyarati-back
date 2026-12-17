@@ -17,7 +17,12 @@ import { AttributionService } from '../attribution/attribution.service';
 import { PatientRoute } from '../auth/decorators/patient-route.decorator';
 import { CurrentPatient } from '../patient-auth/decorators/current-patient.decorator';
 import type { PatientPrincipal } from '../patient-auth/patient-auth.constants';
-import { PUBLIC_BOOKING_CONFIRM_THROTTLE } from '../public-booking/public-booking.throttle';
+import {
+  PUBLIC_AVAILABILITY_THROTTLE,
+  PUBLIC_BOOKING_CONFIRM_THROTTLE,
+} from '../public-booking/public-booking.throttle';
+import { BookingSessionDto } from '../public-booking/dto/public-booking.dto';
+import { ChatPatientService } from '../public-booking/chat-patient.service';
 import { PublicBookingSessionService } from '../public-booking/public-booking-session.service';
 import { PatientConfirmBookingDto } from './dto/patient-booking.dto';
 import { PatientBookingService } from './patient-booking.service';
@@ -40,7 +45,34 @@ export class PatientBookingController {
     private readonly bookings: PatientBookingService,
     private readonly rebooks: RebookService,
     private readonly attribution: AttributionService,
+    private readonly chatPatients: ChatPatientService,
   ) {}
+
+  /**
+   * Ties this browser's assistant chat to the signed-in account, so a booking made in the chat
+   * carries the account's verified mobile number without asking for it. The conversation is
+   * resolved exactly as `POST /public/booking/session` does (own guest only); the account comes
+   * from the session cookie, never from the body.
+   */
+  @ApiOperation({ summary: 'Use the signed-in account in the assistant chat' })
+  @PatientRoute()
+  @Throttle(PUBLIC_AVAILABILITY_THROTTLE)
+  @Post('bookings/chat-session')
+  @HttpCode(HttpStatus.OK)
+  async chatSession(
+    @CurrentPatient() me: PatientPrincipal,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto?: BookingSessionDto,
+  ) {
+    const { conversationId, principal } = await this.sessions.resolve(
+      req,
+      res,
+      { adoptConversationId: dto?.conversationId },
+    );
+    await this.chatPatients.bind(principal.tenantId, conversationId, me);
+    return { conversationId, guestId: principal.id };
+  }
 
   @ApiOperation({
     summary: 'Confirm the current booking selection as the signed-in patient',

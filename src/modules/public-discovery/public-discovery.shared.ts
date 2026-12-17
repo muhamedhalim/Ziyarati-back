@@ -191,6 +191,15 @@ export const LIVE_INSURER_LINKS_FROM = `FROM nphies_tenant_payers tp
 export const CLINIC_CURRENCY_SQL = `COALESCE(NULLIF(btrim(ts.currency), ''), t.default_currency)`;
 
 export const MARKETPLACE_PROFILE_JOIN = `LEFT JOIN clinic_marketplace_listings mpl ON mpl.tenant_id = t.id`;
+/**
+ * The clinic's registration numbers, read from where the clinic maintains them —
+ * no copy is kept for the marketplace. The current Tax Profile is the one source
+ * of legal identity (`payments/legal-identity.ts`); the Profile form's CR number
+ * applies only while the Tax Profile has none, the rule invoices already use.
+ */
+export const CLINIC_REGISTRATION_JOIN = `LEFT JOIN tenant_tax_profiles ttp ON ttp."tenantId" = t.id
+             LEFT JOIN tenant_tax_profile_versions ttv ON ttv.id = ttp.current_version_id AND ttv."tenantId" = t.id`;
+export const CLINIC_REGISTRATION_COLUMNS = `COALESCE(NULLIF(btrim(ttv.cr_number), ''), NULLIF(btrim(t.commercial_registration_number), '')) AS cr_number, CASE WHEN ttv.vat_registered THEN NULLIF(btrim(ttv.vat_number), '') END AS vat_number`;
 export const MARKETPLACE_PROFILE_COLUMNS = `mpl.status AS listing_status, mpl.description_ar, mpl.description_en, mpl.cover_storage_key`;
 
 /**

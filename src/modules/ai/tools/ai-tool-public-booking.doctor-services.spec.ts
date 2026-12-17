@@ -44,6 +44,8 @@ describe('marketplace assistant — doctor-specific services', () => {
     };
     const bookingContext = {
       getSelection: jest.fn(async () => ({})),
+      signedInPatient: jest.fn(async (): Promise<unknown> => undefined),
+      linkSignedInBooking: jest.fn(),
       patchSelection: jest.fn(async () => ({ language: 'en' })),
       resolveTenantFromBranch: jest.fn(),
       requireContext: jest.fn(),

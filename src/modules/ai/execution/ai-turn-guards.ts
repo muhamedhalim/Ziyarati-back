@@ -18,6 +18,10 @@ import {
   type DisclosureIndex,
 } from '../guardrails/prompt-disclosure';
 import { looksLikeCode, type ScopeCategory } from '../guardrails/scope-guard';
+import {
+  mentionsFileNumber,
+  withoutFileNumberRequest,
+} from '../guardrails/file-number-guard';
 import { type AiExecutionTransport } from './ai-turn-contracts';
 
 /**
@@ -109,7 +113,11 @@ export class AiTurnGuards {
     if (scopeRedirect && looksLikeCode(content)) {
       return { content: scopeRedirect, blocked: false, scopeBlocked: true };
     }
-    return { content, blocked: false };
+    // Patient-facing replies only, like the code check above.
+    return {
+      content: scopeRedirect ? withoutFileNumberRequest(content) : content,
+      blocked: false,
+    };
   }
 
   /**
@@ -169,6 +177,9 @@ export class AiTurnGuards {
     let released = 0;
     let checkedUpTo = 0;
     let tripped: false | 'disclosure' | 'scope' = false;
+    // A file number was mentioned: the rest waits for the whole reply, which
+    // `finalize` corrects or releases as it is.
+    let held = false;
 
     const feed = (delta: string): void => {
       if (tripped) return; // point 4: nothing further is ever released
@@ -184,7 +195,9 @@ export class AiTurnGuards {
           tripped = 'scope';
           return;
         }
+        held ||= !!scopeRedirect && mentionsFileNumber(buffer);
       }
+      if (held) return;
       const releasable = buffer.length - holdBackWindow;
       if (releasable > released) {
         const chunk = buffer.slice(released, releasable);
@@ -218,6 +231,13 @@ export class AiTurnGuards {
       }
       if (scopeRedirect && looksLikeCode(fullContent)) {
         return { content: scopeRedirect, blocked: false, scopeBlocked: true };
+      }
+      const corrected = scopeRedirect
+        ? withoutFileNumberRequest(fullContent)
+        : fullContent;
+      if (corrected !== fullContent) {
+        // Nothing more is streamed: the corrected reply replaces what was shown.
+        return { content: corrected, blocked: false };
       }
       // The full content passed — safe to flush whatever the hold-back
       // window was still sitting on (including a reply SHORTER than the

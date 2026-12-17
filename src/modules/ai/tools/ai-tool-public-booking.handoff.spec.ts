@@ -60,6 +60,8 @@ describe('book_public_appointment — verified-patient handoff (spec 022, T042)'
     };
     const bookingContext = {
       getSelection: jest.fn(async () => ({})),
+      signedInPatient: jest.fn(async (): Promise<unknown> => undefined),
+      linkSignedInBooking: jest.fn(),
       patchSelection: jest.fn(async () => ({ language: 'en' })),
       resolveTenantFromBranch: jest.fn(),
       requireContext: jest.fn(),
