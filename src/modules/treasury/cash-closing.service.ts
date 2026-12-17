@@ -16,6 +16,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { assertFinancialDateOpen } from '../finance-periods/period-lock';
 import { readFinanceSettings } from '../finance-periods/finance-settings';
 import { recordTransition } from '../finance-periods/finance-transitions';
+import { queryCashDayBreakdown } from './cash-close-breakdown';
 import { resolveCashCloseScope } from './cash-close-scope';
 import type {
   CashClosePreviewDto,
@@ -366,7 +367,7 @@ export class CashClosingService {
         dto.businessDate,
       );
     }
-    const [closedThrough, latest] = await Promise.all([
+    const [closedThrough, latest, breakdown] = await Promise.all([
       latestClosedCashDate(this.dataSource.manager, tenantId, account.id),
       closing?.latest_submission_id
         ? this.submissionById(
@@ -375,6 +376,12 @@ export class CashClosingService {
             closing.latest_submission_id,
           )
         : Promise.resolve(null),
+      queryCashDayBreakdown(
+        this.dataSource,
+        tenantId,
+        account,
+        dto.businessDate,
+      ),
     ]);
     const status: ClosingStatus = closing?.status ?? 'OPEN';
     // A day on or before the latest closed day can no longer be closed (FR-039f).
@@ -394,6 +401,10 @@ export class CashClosingService {
       cashIn: fromCents(position.cashInCents),
       cashOut: fromCents(position.cashOutCents),
       expected: fromCents(position.expectedCents),
+      /** Collected per payment method (invoice order); only `cash` is part of the cash position. */
+      collections: breakdown.collections,
+      /** The cash box's OUT rows by category; they add up to `cashOut`. */
+      cashOutItems: breakdown.cashOutItems,
       status,
       closingId: closing?.id ?? null,
       closedThrough,

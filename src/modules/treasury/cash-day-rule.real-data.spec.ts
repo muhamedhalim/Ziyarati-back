@@ -12,6 +12,7 @@ import { TenantApprovalStatus } from '../../entities/enums';
 import { infraUnavailable } from '../../../test/utils/require-infra';
 import { AppError, ErrorCode } from '../../common/errors';
 import { readFinanceSettings } from '../finance-periods/finance-settings';
+import { queryCashDayBreakdown } from './cash-close-breakdown';
 import { queryCashPosition } from './cash-closing.service';
 import {
   ensureCashBox,
@@ -226,6 +227,73 @@ describe('cash-day rule and expected cash — real Postgres', () => {
         expect(next.openingCents).toBe(140_000 + 99_900);
         expect(next.cashInCents).toBe(0);
         expect(next.expectedCents).toBe(239_900);
+      },
+    );
+
+    guard(
+      "cash out by reason adds up to the position's cash out, physical outflows first, corrections last, bank outflows never",
+      async () => {
+        const date = '2026-04-14';
+        const out = (
+          category: TreasuryMovementInput['category'],
+          amountCents: number,
+          account: TreasuryAccountRef = box,
+          paymentMethod = 'cash',
+        ) =>
+          move(
+            {
+              direction: 'OUT',
+              amountCents,
+              category,
+              businessDate: date,
+              paymentMethod,
+              sourceType: category === 'ADJUSTMENT' ? 'adjustment' : 'payment',
+              reason: category === 'ADJUSTMENT' ? 'count correction' : null,
+            },
+            account,
+          );
+        await move({
+          direction: 'IN',
+          amountCents: 100_000,
+          businessDate: date,
+        });
+        await out('ADJUSTMENT', 1_000);
+        await out('TRANSFER', 20_000);
+        await out('EXPENSE_PAYMENT', 7_000);
+        await out('EXPENSE_PAYMENT', 3_000);
+        await out('PATIENT_REFUND', 5_000);
+        await out('COMPENSATION_PAYOUT', 9_000);
+        // electronic money leaving the BANK is not the drawer's
+        await out('PATIENT_REFUND', 4_000, bank, 'card');
+        await out('EXPENSE_PAYMENT', 9_900, bank, 'card');
+
+        const [position, breakdown] = await Promise.all([
+          queryCashPosition(ds.manager, tenantId, box.id, date),
+          queryCashDayBreakdown(ds.manager, tenantId, box, date),
+        ]);
+        expect(breakdown.cashOutItems).toEqual([
+          { category: 'PATIENT_REFUND', amount: 50, count: 1 },
+          { category: 'EXPENSE_PAYMENT', amount: 100, count: 2 },
+          { category: 'COMPENSATION_PAYOUT', amount: 90, count: 1 },
+          { category: 'TRANSFER', amount: 200, count: 1 },
+          { category: 'ADJUSTMENT', amount: 10, count: 1 },
+        ]);
+        const sumCents = breakdown.cashOutItems.reduce(
+          (s, i) => s + Math.round(i.amount * 100),
+          0,
+        );
+        expect(sumCents).toBe(position.cashOutCents);
+        expect(position.cashOutCents).toBe(45_000);
+        expect(position.expectedCents).toBe(
+          position.openingCents + 100_000 - 45_000,
+        );
+        // every invoice method is listed even on a day with no payment rows
+        expect(breakdown.collections.map((c) => [c.method, c.amount])).toEqual([
+          ['cash', 0],
+          ['card', 0],
+          ['bank_transfer', 0],
+          ['online', 0],
+        ]);
       },
     );
 

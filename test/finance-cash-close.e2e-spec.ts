@@ -827,4 +827,197 @@ describe('Daily cash close — HTTP e2e (spec 018 T086–T090)', () => {
       expect(statuses.every((s) => [200, 409].includes(s))).toBe(true);
     });
   });
+
+  // ── payment methods and cash out, from the real money flows ──────────────── //
+
+  describe('the day as recorded: collections per payment method and every cash outflow', () => {
+    let clinic: OwnerFixture;
+    let branch: string;
+    let otherBranch: string;
+    let box: TreasuryAccountRef;
+    let bank: string;
+    let day: string;
+
+    const as = () => clinic.token;
+    /** A finalised invoice of `amount` in branch `at` (two lines, so it can be refunded by service). */
+    const invoice = async (amount: number, at = branch) => {
+      const half = Math.round((amount / 2) * 100) / 100;
+      const res = await post(as(), '/invoices', {
+        items: [
+          { description: 'Service A', quantity: 1, unitPrice: half },
+          { description: 'Service B', quantity: 1, unitPrice: Math.round((amount - half) * 100) / 100 },
+        ],
+      }).expect(201);
+      const id = (res.body.data ?? res.body).id as string;
+      // A visit's invoice carries its branch; a manual one is given it here.
+      await q(`UPDATE invoices SET "branchId" = $2 WHERE id = $1`, [id, at]);
+      await post(as(), `/invoices/${id}/finalize`, {}).expect(200);
+      return id;
+    };
+    const pay = async (body: Record<string, unknown>, at = branch, key = k()) => {
+      const id = await invoice(Number(body.amount), at);
+      const res = await post(as(), `/invoices/${id}/payments`, body, key).expect(200);
+      return { invoiceId: id, paymentId: (res.body.data ?? res.body).payment.id as string };
+    };
+    const look = async () => (await preview(as(), box.id, day).expect(200)).body;
+    const itemIds = async (paymentId: string) => {
+      const res = await get(as(), `/refunds/invoice-context?paymentId=${paymentId}`).expect(200);
+      return (res.body.data ?? res.body).items.map((i: { id: string }) => i.id) as string[];
+    };
+    const sumOut = (p: { cashOutItems: Array<{ amount: number }> }) =>
+      Math.round(p.cashOutItems.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+
+    beforeAll(async () => {
+      clinic = await createOwnerFixture(e2e, 'cc-flows');
+      await trackFromTheStart(clinic.tenantId, clinic.token);
+      // Invoices and treasury accounts must agree on the clinic's currency.
+      await q(`INSERT INTO tenant_settings (tenant_id, currency) VALUES ($1, 'SAR')`, [clinic.tenantId]);
+      branch = await makeBranch(clinic.tenantId, 'Flows branch', 'Asia/Riyadh');
+      otherBranch = await makeBranch(clinic.tenantId, 'Flows other branch', 'Asia/Riyadh');
+      day = localToday('Asia/Riyadh');
+      box = await boxOf(clinic.tenantId, branch);
+      bank = (await e2e.dataSource.transaction((m) => ensureDefaultBank(m, clinic.tenantId, 'SAR'))).id;
+    }, 120_000);
+
+    it('lists every invoice payment method in invoice order with what was collected, and cash out = refunds + expenses + deposits paid from the drawer only', async () => {
+      // Collections: two cash, two card schemes, one split (cash + bank transfer), one cash in ANOTHER branch.
+      const cashSale = await pay({ method: 'cash', amount: '500.00', amountReceived: '600.00' });
+      const cardSale = await pay({ method: 'card', cardType: 'mada', amount: '300.00' });
+      await pay({ method: 'card', cardType: 'visa', amount: '150.00' });
+      const splitInvoice = await invoice(300);
+      await post(
+        as(),
+        `/invoices/${splitInvoice}/payments`,
+        {
+          payments: [
+            { method: 'cash', amount: '100.00', amountReceived: '100.00' },
+            { method: 'bank_transfer', amount: '200.00' },
+          ],
+        },
+        k(),
+      ).expect(200);
+      await pay({ method: 'cash', amount: '999.00', amountReceived: '999.00' }, otherBranch);
+
+      // Outflows: a cash refund from the drawer, a card refund from the bank, a cash and a card
+      // expense, and a deposit of drawer cash into the bank.
+      await post(as(), '/refunds', { paymentId: cashSale.paymentId, amount: 50, treasuryAccountId: box.id, idempotencyKey: k() }).expect(201);
+      await post(as(), '/refunds', { paymentId: cardSale.paymentId, amount: 40, treasuryAccountId: bank, idempotencyKey: k() }).expect(201);
+      const cats = (await get(as(), '/expenses/categories').expect(200)).body;
+      const cat = (cats.data ?? cats)[0].id as string;
+      const expense = (method: string, amount: string, extra: object = {}) =>
+        post(as(), '/expenses', { categoryId: cat, amount, incurredOn: day, payee: 'Supplier', branchId: branch, payNow: { method, paidOn: day, ...extra } }, k()).expect(200);
+      await expense('cash', '70.00');
+      await expense('card', '90.00', { treasuryAccountId: bank });
+      await post(as(), '/treasury/transfers', { fromAccountId: box.id, toAccountId: bank, amount: '100.00', occurredOn: day }, k()).expect(200);
+
+      const p = await look();
+      // Cash position: only drawer money. 500 + 100 in; 50 + 70 + 100 out.
+      expect({ opening: p.opening, cashIn: p.cashIn, cashOut: p.cashOut, expected: p.expected }).toEqual({
+        opening: 0,
+        cashIn: 600,
+        cashOut: 220,
+        expected: 380,
+      });
+      // Collected per method, invoice order; card per scheme; the other branch's 999 is not here.
+      expect(p.collections.map((c: { method: string }) => c.method)).toEqual(['cash', 'card', 'bank_transfer', 'online']);
+      const by = Object.fromEntries(p.collections.map((c: { method: string }) => [c.method, c]));
+      expect(by.cash).toMatchObject({ amount: 600, count: 2 });
+      expect(by.card).toMatchObject({ amount: 450, count: 2 });
+      expect(by.card.cardTypes).toEqual([
+        { cardType: 'mada', amount: 300, count: 1 },
+        { cardType: 'gcc', amount: 0, count: 0 },
+        { cardType: 'visa', amount: 150, count: 1 },
+        { cardType: 'mastercard', amount: 0, count: 0 },
+      ]);
+      expect(by.bank_transfer).toMatchObject({ amount: 200, count: 1 });
+      expect(by.online).toMatchObject({ amount: 0, count: 0 });
+      // The cash line IS the collection part of cash in.
+      expect(by.cash.amount).toBe(p.cashIn);
+      // Every outflow by reason, adding up to cash out; the card refund (40) and card expense (90) are absent.
+      expect(p.cashOutItems).toEqual([
+        { category: 'PATIENT_REFUND', amount: 50, count: 1 },
+        { category: 'EXPENSE_PAYMENT', amount: 70, count: 1 },
+        { category: 'TRANSFER', amount: 100, count: 1 },
+      ]);
+      expect(sumOut(p)).toBe(p.cashOut);
+    });
+
+    it('a by-service refund of a split invoice: the cash leg is cash out of the drawer and the card leg is not, whichever account is named', async () => {
+      for (const named of ['bank', 'box'] as const) {
+        const before = await look();
+        const id = await invoice(200);
+        const res = await post(
+          as(),
+          `/invoices/${id}/payments`,
+          {
+            payments: [
+              { method: 'cash', amount: '120.00', amountReceived: '120.00' },
+              { method: 'card', cardType: 'mada', amount: '80.00' },
+            ],
+          },
+          k(),
+        ).expect(200);
+        const anchor = (res.body.data ?? res.body).payments[0].id as string;
+        await post(
+          as(),
+          '/refunds/invoice',
+          { paymentId: anchor, itemIds: await itemIds(anchor), expectedAmount: 200, treasuryAccountId: named === 'bank' ? bank : box.id },
+          k(),
+        ).expect(201);
+        const after = await look();
+        expect([named, after.cashIn - before.cashIn, after.cashOut - before.cashOut]).toEqual([named, 120, 120]);
+        expect(sumOut(after)).toBe(after.cashOut);
+        const rows = await q(
+          `SELECT p.payment_method AS method, a.kind
+             FROM refunds r JOIN payments p ON p.id = r."paymentId"
+             JOIN treasury_movements mv ON mv.source_key = 'refund:' || r.id || ':paid'
+             JOIN treasury_accounts a ON a.id = mv."accountId"
+            WHERE r."invoiceId" = $1 ORDER BY p.payment_method`,
+          [id],
+        );
+        expect(rows).toEqual([
+          { method: 'card', kind: 'BANK' },
+          { method: 'cash', kind: 'CASH_BOX' },
+        ]);
+      }
+    });
+
+    it('a replayed refund, expense or deposit (same Idempotency-Key) adds nothing to cash out', async () => {
+      const sale = await pay({ method: 'cash', amount: '60.00', amountReceived: '60.00' });
+      const refundKey = randomUUID();
+      const expenseKey = k();
+      const transferKey = k();
+      const cats = (await get(as(), '/expenses/categories').expect(200)).body;
+      const cat = (cats.data ?? cats)[0].id as string;
+      const send = () =>
+        Promise.all([
+          post(as(), '/refunds', { paymentId: sale.paymentId, amount: 10, treasuryAccountId: box.id, idempotencyKey: refundKey }),
+          post(as(), '/expenses', { categoryId: cat, amount: '5.00', incurredOn: day, payee: 'Replay', branchId: branch, payNow: { method: 'cash', paidOn: day } }, expenseKey),
+          post(as(), '/treasury/transfers', { fromAccountId: box.id, toAccountId: bank, amount: '3.00', occurredOn: day }, transferKey),
+        ]);
+      const before = await look();
+      const first = await send();
+      expect(first.map((r) => r.status)).toEqual([201, 200, 200]);
+      const once = await look();
+      expect(Math.round((once.cashOut - before.cashOut) * 100) / 100).toBe(18);
+      await send();
+      await send();
+      const again = await look();
+      expect(again.cashOut).toBe(once.cashOut);
+      expect(again.cashOutItems).toEqual(once.cashOutItems);
+    });
+
+    it('the submitted close stores the same cash out the screen showed, and a zero difference closes the day', async () => {
+      const p = await look();
+      const res = await submit(as(), { accountId: box.id, businessDate: day, countedAmount: p.expected.toFixed(2) }).expect(200);
+      expect(res.body.status).toBe('APPROVED');
+      expect(res.body.latestSubmission).toMatchObject({
+        openingAmount: p.opening,
+        cashIn: p.cashIn,
+        cashOut: p.cashOut,
+        expectedAmount: p.expected,
+        difference: 0,
+      });
+    });
+  });
 });

@@ -871,7 +871,7 @@ describe('Split payments — HTTP e2e', () => {
       return data(res).items.map((i: any) => i.id) as string[];
     };
 
-    it('a full invoice refund records one refund per method, out of the named account, and no more', async () => {
+    it('a full invoice refund records one refund per method: the named bank pays the card and transfer legs, the cash leg leaves the drawer it was paid into', async () => {
       const { invoiceId } = await makeInvoice(1000);
       await split(invoiceId, [
         cash('300.00'),
@@ -906,7 +906,10 @@ describe('Split payments — HTTP e2e', () => {
           paymentId: p.id,
           amount: p.amount,
           status: 'SUCCEEDED',
-          treasury_account_id: bankDefault,
+          // One account field cannot say two things: a bank account named for the
+          // refund pays the electronic legs, the cash leg goes back out of the
+          // drawer (so the daily cash close counts it as cash out).
+          treasury_account_id: p.method === 'cash' ? boxA : bankDefault,
         });
       }
       const after = await balances();
@@ -914,7 +917,7 @@ describe('Split payments — HTTP e2e', () => {
         after.box - before.box,
         after.bank - before.bank,
         after.bank2 - before.bank2,
-      ]).toEqual([0, -1000, 0]);
+      ]).toEqual([-300, -700, 0]);
 
       // Nothing is left to give back, by either route.
       for (const p of rows) {

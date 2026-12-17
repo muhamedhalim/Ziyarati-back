@@ -18,6 +18,7 @@ import {
 } from './invoice-refund-math';
 import { loadInvoiceView, type InvoiceView } from './invoice-view';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
+import { counterLegRefundAccountId } from './refund-payout-account';
 import {
   CLINIC_REVENUE_PURPOSES,
   COUNTER_PAYMENT_GATEWAY,
@@ -396,8 +397,21 @@ export class InvoiceRefundService {
               amount: fromCents(leg.amountCents),
               reason: dto.reason,
               idempotencyKey: `${keyPrefix}${index}`,
+              // Per leg: cash goes back out of the drawer, card / bank-transfer
+              // money out of the bank it went into (split payments).
               treasuryAccountId: isCounter(leg.paymentId)
-                ? dto.treasuryAccountId
+                ? await counterLegRefundAccountId(
+                    m,
+                    tenantId,
+                    {
+                      paymentId: leg.paymentId,
+                      method:
+                        state.payments.find((p) => p.id === leg.paymentId)
+                          ?.method ?? null,
+                    },
+                    dto.treasuryAccountId,
+                    { currency: invoice.currency, scope: args.scope },
+                  )
                 : undefined,
             },
             args.userId,
