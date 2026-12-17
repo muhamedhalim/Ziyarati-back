@@ -1,4 +1,5 @@
 import { AppointmentSource } from '../../../entities/enums';
+import { SESSION_UNSET } from '../../ai-orchestrator/conversation-session.service';
 import { toE164 } from '../../../common/utils/phone.util';
 import { isIsoInstant } from '../prompt/untrusted-text';
 import { safeZone } from '../../scheduling/timezone.util';
@@ -16,8 +17,16 @@ import {
   VERIFY_TO_CONFIRM,
 } from '../../public-booking/verified-booking-handoff';
 import {
+  ASK_FOR_IDENTITY,
+  IDENTITY_NOT_SAVED_NOTE,
+  bookedPatientIdentity,
+  identifiedCustomerId,
+  readPatientIdentity,
+} from '../../public-booking/booking-patient-identity';
+import {
   checkDoctorChoice,
   DRAFT_SLOT_REFUSAL,
+  keepValidChoices,
   verifyDraftSlot,
 } from '../../public-booking/booking-draft-rules';
 import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps, requirePublicContext } from './ai-tool-handler.base';
@@ -45,6 +54,13 @@ export type PublicBookingToolDeps = AiToolHandlerCore &
 /** Shown to the model when a selected clinic is visible but not taking online bookings (SUB-18). */
 export const ONLINE_BOOKING_GUIDANCE =
   'Online booking at this clinic is not available right now. Keep helping with this clinic (its services, doctors, branches, hours, location), but do not start a booking here: offer to contact the clinic directly or to find another clinic for online booking. Never speculate about the reason.';
+
+/** `book_public_appointment` without an ID number. */
+export const IDENTITY_REQUIRED = 'IDENTITY_REQUIRED';
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
 
 export class PublicBookingToolHandler extends AiToolHandlerBase {
   private readonly appointments: AppointmentsService;
@@ -194,13 +210,21 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     );
 
     const only = branches.length === 1 ? branches[0] : undefined;
-    const session = await this.bookingContext.patchSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      // AI-006: a new clinic invalidates every downstream choice (see
-      // `public-booking-selection.ts` for why the reset uses SESSION_UNSET).
-      clinicSelectedPatch(clinicId, only?.id),
-    );
+    // The clinic they are already at (the model re-reading the conversation):
+    // nothing changed, so nothing is cleared and nothing is asked again.
+    const current =
+      prior.selectedClinicId === clinicId
+        ? branches.find((b) => b.id === prior.selectedBranchId)
+        : undefined;
+    const session = current
+      ? prior
+      : await this.bookingContext.patchSelection(
+          ctx.tenantId,
+          ctx.aiConversationId,
+          // AI-006: a new clinic invalidates every downstream choice (see
+          // `public-booking-selection.ts` for why the reset uses SESSION_UNSET).
+          clinicSelectedPatch(clinicId, only?.id),
+        );
 
     // Owner decision 2026-12-09: a clinic that is visible but cannot take an online booking right
     // now is still SELECTED — it is the context the visitor is asking about — and the model is told
@@ -216,12 +240,13 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
       clinic: detail.clinic,
       branches,
       branchAutoSelected: !!only,
-      selectedBranch: only ?? null,
+      selectedBranch: current ?? only ?? null,
+      ...(current ? { unchanged: true } : {}),
       onlineBooking: bookingAvailable ? 'available' : 'unavailable',
       ...(bookingAvailable
         ? {}
         : { onlineBookingGuidance: ONLINE_BOOKING_GUIDANCE }),
-      ...(hadPriorSelection
+      ...(hadPriorSelection && !current
         ? { reselectionGuidance: this.reselectionGuidance(session.language) }
         : {}),
     };
@@ -266,14 +291,68 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
       };
     }
 
+    if (session.selectedBranchId === branchId) {
+      return { success: true, branchId, unchanged: true };
+    }
+
+    // F-21: doctors and services are branch-specific, so a branch change clears
+    // them — except what the new branch offers too (the shared rule).
+    const still = await this.keepValid(owner, branchId, {
+      serviceIds: session.selectedServiceIds ?? [],
+      staffId: session.selectedDoctorId || undefined,
+      startAt: session.selectedStartAt || undefined,
+    });
+    const lost = [
+      ...(session.selectedServiceIds?.length && !still.serviceIds.length
+        ? ['service']
+        : []),
+      ...(session.selectedDoctorId && !still.staffId ? ['doctor'] : []),
+      ...(session.selectedStartAt && !still.startAt ? ['time'] : []),
+    ];
     await this.bookingContext.patchSelection(
       ctx.tenantId,
       ctx.aiConversationId,
-      // F-21: doctors and services are branch-specific — a branch change
-      // invalidates them.
-      branchSelectedPatch(owner, branchId),
+      {
+        ...branchSelectedPatch(owner, branchId),
+        ...(still.serviceIds.length
+          ? { selectedServiceIds: still.serviceIds }
+          : {}),
+        ...(still.staffId ? { selectedDoctorId: still.staffId } : {}),
+        ...(still.startAt ? { selectedStartAt: still.startAt } : {}),
+      },
     );
-    return { success: true, branchId };
+    return {
+      success: true,
+      branchId,
+      ...(lost.length
+        ? {
+            cleared: lost,
+            guidance: `Not available at this branch: ${lost.join(', ')}. Ask again only for that; everything else still stands.`,
+          }
+        : {}),
+    };
+  }
+
+  /** {@link keepValidChoices}; an availability outage keeps nothing rather than failing the choice just made. */
+  private async keepValid(
+    tenantId: string,
+    branchId: string,
+    earlier: Parameters<typeof keepValidChoices>[3],
+  ): ReturnType<typeof keepValidChoices> {
+    if (!earlier.serviceIds.length && !earlier.staffId) {
+      return { serviceIds: [] };
+    }
+    try {
+      return await keepValidChoices(
+        { discovery: this.discovery, availability: this.availability },
+        tenantId,
+        branchId,
+        earlier,
+      );
+    } catch (err) {
+      this.logger.warn(`could not re-check earlier choices: ${this.msg(err)}`);
+      return { serviceIds: [] };
+    }
   }
 
   /**
@@ -384,13 +463,31 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         )
       ).some((d) => d.id === booking.staffId);
 
+    // A time fits the services it was chosen for: a longer service may not fit.
+    const timeLost =
+      keepDoctor &&
+      !!booking.startAt &&
+      !!booking.staffId &&
+      !sameIds(serviceIds, booking.serviceIds ?? []) &&
+      !(
+        await this.keepValid(booking.tenantId, booking.branchId, {
+          serviceIds,
+          staffId: booking.staffId,
+          startAt: booking.startAt,
+        })
+      ).startAt;
+
     await this.bookingContext.patchSelection(
       ctx.tenantId,
       ctx.aiConversationId,
-      servicesSelectedPatch(serviceIds, keepDoctor),
+      {
+        ...servicesSelectedPatch(serviceIds, keepDoctor),
+        ...(timeLost ? { selectedStartAt: SESSION_UNSET } : {}),
+      },
     );
     return {
       success: true,
+      ...(timeLost ? { timeCleared: true } : {}),
       // The model must have the patient choose a doctor again.
       ...(keepDoctor ? {} : { doctorCleared: true }),
       services: offered.filter(
@@ -426,16 +523,38 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     // Same rule as the step-by-step flow: services the doctor was not ASSIGNED are cleared,
     // never kept alongside a doctor who does not perform them.
     const keepServices = choice.performsServices;
+    if (
+      keepServices &&
+      booking.staffId === staffId &&
+      booking.doctorMode !== 'ANY'
+    ) {
+      return { success: true, staffId, unchanged: true };
+    }
 
+    // F-21: another doctor has another calendar, so the chosen time is dropped
+    // unless this doctor is free then too.
+    const startAt =
+      keepServices && booking.startAt
+        ? (
+            await this.keepValid(booking.tenantId, booking.branchId, {
+              serviceIds: booking.serviceIds ?? [],
+              staffId,
+              startAt: booking.startAt,
+            })
+          ).startAt
+        : undefined;
     await this.bookingContext.patchSelection(
       ctx.tenantId,
       ctx.aiConversationId,
-      // F-21: the doctor's calendar differs, so a chosen time is stale.
-      doctorSelectedPatch(staffId, keepServices),
+      {
+        ...doctorSelectedPatch(staffId, keepServices),
+        ...(startAt ? { selectedStartAt: startAt } : {}),
+      },
     );
     return {
       success: true,
       staffId,
+      ...(booking.startAt && !startAt ? { timeCleared: true } : {}),
       ...(keepServices
         ? {}
         : {
@@ -549,27 +668,58 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     }
 
     const fullName = this.str(args.fullName);
-    const rawPhone = this.str(args.phone);
-    if (!fullName || !rawPhone) {
-      return {
-        success: false,
-        error: 'fullName and phone are required to book.',
-      };
+    if (!fullName) {
+      return { success: false, error: 'fullName is required to book.' };
     }
-    // The model supplies this verbatim from the guest: hold it to the same
-    // country-aware rule as every other phone entry point.
-    const phone = toE164(rawPhone);
-    if (!phone) {
-      return {
-        success: false,
-        error:
-          'That phone number is not valid. Ask the guest for their mobile number including the country code (e.g. +966512345678).',
-      };
-    }
+    // A phone is never asked for. One the guest volunteered is held to the same
+    // country-aware rule as every other phone entry point, and ignored when it
+    // does not pass: it must not block a booking that does not need it.
+    const phone = toE164(this.str(args.phone) ?? '') ?? undefined;
+    const email = this.str(args.email)?.trim() || undefined;
 
     const booking = await this.requirePublicContext(ctx, 'book');
     const hasInsurance =
       typeof args.hasInsurance === 'boolean' ? args.hasInsurance : false;
+
+    // The ID number comes from the server-side session, never from the model.
+    const session = await this.bookingContext.getSelection(
+      ctx.tenantId,
+      ctx.aiConversationId,
+      ctx.principal,
+    );
+    const identity = readPatientIdentity(session);
+    const knownCustomerId = identifiedCustomerId(
+      session,
+      booking.tenantId,
+      fullName,
+    );
+    if (!identity && !knownCustomerId) {
+      return {
+        success: false,
+        errorCode: IDENTITY_REQUIRED,
+        error:
+          "The patient's National ID or Iqama number is required to book, and has not been given.",
+        guidance: `${ASK_FOR_IDENTITY} Then call book_public_appointment again.`,
+      };
+    }
+    // The payment gateway refuses a payer with neither an email nor a phone, so
+    // a clinic that takes payment online needs one of them (never asked for
+    // otherwise).
+    if (
+      !phone &&
+      !email &&
+      !hasInsurance &&
+      !knownCustomerId &&
+      (await this.paymentLink.isRequired(booking.tenantId))
+    ) {
+      return {
+        success: false,
+        errorCode: 'EMAIL_REQUIRED_FOR_PAYMENT',
+        error: 'This clinic takes payment online, which needs an email address.',
+        guidance:
+          'Ask the visitor for an email address for the payment and its receipt, then call book_public_appointment again with it.',
+      };
+    }
 
     // Deterministic key on the SESSION-resolved values, so a retried turn books
     // at most once even though the model supplied no ids.
@@ -584,14 +734,18 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         // Act as the SELECTED clinic's bot, in that clinic's tenant context — the
         // guest principal is never elevated and never leaves its own tenant.
         const appt = await runAsBotActor(this.botActor, this.tenantContext, booking.tenantId, async (bot) => {
-          const customer = await this.customers.findOrCreateForBooking(
-            booking.tenantId,
-            {
-              fullName,
-              phone,
-              email: this.str(args.email),
-            },
-          );
+          const { customer, identityOnRecord } = identity
+            ? await this.customers.findOrCreateForBookingByIdentity(
+                booking.tenantId,
+                { fullName, identity, phone, email },
+              )
+            : {
+                customer: await this.customers.findOneOrThrow(
+                  booking.tenantId,
+                  knownCustomerId!,
+                ),
+                identityOnRecord: true,
+              };
 
           // Bind the customer server-side so nothing later in this conversation
           // can retarget the booking at someone else's record.
@@ -603,16 +757,38 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
             },
           );
 
-          return this.appointments.create(booking.tenantId, bot.id, {
+          const created = await this.appointments.create(booking.tenantId, bot.id, {
             branchId: booking.branchId,
             customerId: customer.id,
             staffId: booking.staffId!,
             startAt: booking.startAt!,
             serviceIds: booking.serviceIds,
-            notes: this.str(args.notes),
+            notes: identityOnRecord
+              ? this.str(args.notes)
+              : [this.str(args.notes), IDENTITY_NOT_SAVED_NOTE]
+                  .filter(Boolean)
+                  .join('\n'),
             source: AppointmentSource.PUBLIC_AI,
             hasInsurance,
           });
+          // Booked: the number leaves the chat session. Best effort, because the
+          // appointment exists whatever happens here.
+          if (identity) {
+            await this.bookingContext
+              .patchSelection(ctx.tenantId, ctx.aiConversationId, {
+                patientIdentity: bookedPatientIdentity(identity.type, {
+                  tenantId: booking.tenantId,
+                  customerId: customer.id,
+                  fullName,
+                }),
+              })
+              .catch((err) =>
+                this.logger.warn(
+                  `could not clear the booked ID from the session: ${this.msg(err)}`,
+                ),
+              );
+          }
+          return created;
         });
 
         const paymentLink = hasInsurance

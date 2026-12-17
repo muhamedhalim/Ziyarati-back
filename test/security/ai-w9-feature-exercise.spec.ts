@@ -30,6 +30,7 @@
  *    harness's reach entirely — assessed from `w1-frontend.md`'s existing
  *    test-file inventory only, stated as such, never guessed.
  */
+import { giveIdentity } from '../utils/patient-identity';
 import request from 'supertest';
 import type { Socket } from 'socket.io';
 
@@ -747,6 +748,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       const selDoctor = await dispatch.execute(ctx, scriptedToolCall('select_doctor', { staffId: staffProfileId }));
       const startAt = (await bookableSlot(branchId)).startAt.toISOString();
       const selSlot = await dispatch.execute(ctx, scriptedToolCall('select_slot', { startAt }));
+      await giveIdentity(harness.app, seed.discoveryTenantId, conv.id);
       const booked = await dispatch.execute(
         ctx,
         scriptedToolCall('book_public_appointment', { fullName: `T133 Guest ${guest.id}`, phone: '+966555999999', hasInsurance: false }),

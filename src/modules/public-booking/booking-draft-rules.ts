@@ -20,7 +20,10 @@ import type { PublicDiscoveryService } from '../public-discovery/public-discover
  *   - whether a time may be recorded ({@link verifyDraftSlot}): the services
  *     must still be offered at the branch and performed by the doctor, and
  *     the shared availability engine must offer the time for the services'
- *     whole duration.
+ *     whole duration;
+ *   - which earlier choices survive when the patient changes one of them
+ *     ({@link keepValidChoices}): a service, doctor or time is asked for again
+ *     only when it is no longer valid, never because something else changed.
  *
  * `AppointmentsService.create` re-checks all of it inside the booking
  * transaction; these checks exist so a patient is never walked to the end of
@@ -131,4 +134,71 @@ export async function verifyDraftSlot(
         minutes: selection.minutes,
         reasons: check.reasons,
       };
+}
+
+/** The choices a draft held before the patient changed one of them. */
+export interface EarlierChoices {
+  serviceIds: readonly string[];
+  staffId?: string;
+  startAt?: string;
+}
+
+/**
+ * The part of `earlier` that is still valid at `branchId`, checked in order:
+ * every service is bookable at the branch, then the doctor performs all of them
+ * there, then the time is free for that doctor and the services' length. The
+ * chain stops at the first one that fails, because the rest depended on it.
+ *
+ * The caller passes the NEW choice among `earlier` (a new branch as `branchId`,
+ * a new doctor as `staffId`) and records what comes back.
+ */
+export async function keepValidChoices(
+  facts: {
+    discovery: BookingDraftFacts['discovery'] &
+      Pick<PublicDiscoveryService, 'listBranchServices'>;
+    availability: BookingDraftFacts['availability'];
+  },
+  tenantId: string,
+  branchId: string,
+  earlier: EarlierChoices,
+  now: number = Date.now(),
+): Promise<{ serviceIds: string[]; staffId?: string; startAt?: string }> {
+  const serviceIds = [...earlier.serviceIds];
+  // No service yet is fine: the website lets a doctor be chosen first.
+  if (serviceIds.length > 0) {
+    const bookable = new Set(
+      (
+        await facts.discovery.listBranchServices(tenantId, branchId, {
+          serviceIds,
+        })
+      )
+        .filter((s) => s.bookable !== false)
+        .map((s) => s.id),
+    );
+    if (!serviceIds.every((id) => bookable.has(id))) return { serviceIds: [] };
+  }
+
+  const { staffId, startAt } = earlier;
+  if (!staffId) return { serviceIds };
+  const doctor = await checkDoctorChoice(
+    facts,
+    tenantId,
+    branchId,
+    staffId,
+    serviceIds,
+  );
+  if (!doctor.atBranch || !doctor.performsServices) return { serviceIds };
+
+  if (!startAt || !(new Date(startAt).getTime() > now)) {
+    return { serviceIds, staffId };
+  }
+  const slot = await verifyDraftSlot(facts, tenantId, {
+    branchId,
+    staffId,
+    serviceIds,
+    start: new Date(startAt),
+  });
+  return slot.bookable
+    ? { serviceIds, staffId, startAt }
+    : { serviceIds, staffId };
 }

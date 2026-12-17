@@ -256,6 +256,16 @@ export const ERASURE_STEPS: readonly ErasureStep[] = [
 
   // ── identity: always erased / anonymised ─────────────────────────────────
   {
+    // The ID number a patient gave the assistant for a booking still being made.
+    // Identity data, so it goes even when the clinic retains the chat records.
+    id: 'ai_conversations_identity',
+    table: 'ai_conversations',
+    group: 'identity',
+    action: 'scrub',
+    set: `"session" = "session" - 'patientIdentity'`,
+    where: `"id" IN (SELECT "id" FROM (${CUSTOMER_AI_CONVERSATIONS}) c) AND "session" -> 'patientIdentity' IS NOT NULL`,
+  },
+  {
     id: 'whatsapp_webhooks',
     table: 'whatsapp_webhooks',
     group: 'identity',

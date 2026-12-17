@@ -12,6 +12,8 @@
  * least-privilege `ai-bot` actor, and the clinic tenant is derived server-side
  * from the branch they picked — never from an argument.
  */
+import { CustomerService } from '../src/modules/crm/customer.service';
+import { giveIdentity } from './utils/patient-identity';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
@@ -372,10 +374,19 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       (await call(AI_PUBLIC_TOOL.SELECT_SLOT, { startAt: SLOT_START })) as any,
     ).toMatchObject({ success: true });
 
-    // 8. Patient details + insurance → booking
+    // 8. Patient details + insurance → booking. The ID number is required; a phone is not.
+    const noId = (await call(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
+      fullName: 'Anonymous Patient',
+    })) as any;
+    expect(noId).toMatchObject({ success: false, errorCode: 'IDENTITY_REQUIRED' });
+    expect(noId.guidance).toContain('Never ask for a phone number');
+    const idNumber = await giveIdentity(
+      e2e.app,
+      ctx.tenantId,
+      ctx.aiConversationId,
+    );
     const booked = (await call(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
       fullName: 'Anonymous Patient',
-      phone: `+96650${SUITE_PHONE_TAIL}`,
       hasInsurance: false,
       notes: 'Booked by the public AI assistant',
     })) as any;
@@ -389,7 +400,7 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
 
     // The appointment is real, and it belongs to the SELECTED clinic + branch.
     const row = await e2e.dataSource.query(
-      `SELECT "tenantId", "branchId", "staffId", source, status, payment_status, total_amount
+      `SELECT "tenantId", "branchId", "staffId", "customerId", source, status, payment_status, total_amount
          FROM appointments WHERE id = $1`,
       [booked.appointmentId],
     );
@@ -404,6 +415,24 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
     });
     // Priced from service_prices (250), not the clinic-wide base_price (100).
     expect(Number(row[0].total_amount)).toBe(250);
+
+    // The ID is on the clinic's patient record, and nowhere in the AI records.
+    const patient = await e2e.app
+      .get(CustomerService)
+      .findOneOrThrow(clinic.tenantId, row[0].customerId);
+    expect(patient).toMatchObject({
+      full_name: 'Anonymous Patient',
+      national_id: idNumber,
+      national_id_type: 'NATIONAL_ID',
+      phone: '',
+    });
+    const traces = await e2e.dataSource.query(
+      `SELECT (SELECT session::text FROM ai_conversations WHERE id = $1)
+              || (SELECT coalesce(string_agg(arguments::text || coalesce(result::text, ''), ''), '')
+                    FROM ai_tool_calls WHERE ai_conversation_id = $1::text) AS t`,
+      [ctx.aiConversationId],
+    );
+    expect(traces[0].t).not.toContain(idNumber);
 
     // …and never in the conversation's own (guest discovery) tenant.
     expect(row[0].tenantId).not.toBe(discoveryTenantId);
@@ -443,7 +472,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
 
     const retry = (await call(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
       fullName: 'Anonymous Patient',
-      phone: `+96650${SUITE_PHONE_TAIL}`,
       hasInsurance: false,
     })) as any;
     // Replayed from the ai_tool_calls ledger rather than executed again.
@@ -454,6 +482,25 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       [clinic.tenantId],
     );
     expect(after[0].c).toBe(before[0].c);
+  });
+
+  it('re-sending the current clinic, branch or doctor clears nothing (no repeated questions)', async () => {
+    await call(AI_PUBLIC_TOOL.SELECT_SERVICE, { serviceIds: [clinic.serviceId] });
+    await call(AI_PUBLIC_TOOL.SELECT_DOCTOR, { staffId: clinic.staffId });
+    const slot = publicBookingIso(8, 12);
+    expect((await call(AI_PUBLIC_TOOL.SELECT_SLOT, { startAt: slot })) as any).toMatchObject({ success: true });
+    for (const [tool, args] of [
+      [AI_PUBLIC_TOOL.SELECT_CLINIC, { clinicId: clinic.tenantId }],
+      [AI_PUBLIC_TOOL.SELECT_BRANCH, { branchId: clinic.branchId }],
+      [AI_PUBLIC_TOOL.SELECT_DOCTOR, { staffId: clinic.staffId }],
+    ] as const) {
+      expect((await call(tool, args)) as any).toMatchObject({ success: true, unchanged: true });
+    }
+    expect(await sessions.get(ctx.tenantId, ctx.aiConversationId)).toMatchObject({
+      selectedServiceIds: [clinic.serviceId],
+      selectedDoctorId: clinic.staffId,
+      selectedStartAt: slot,
+    });
   });
 
   it('refuses a doctor who does not work at the selected branch (cross-clinic)', async () => {
@@ -814,7 +861,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
     });
 
     const row = await e2e.dataSource.query(
-      `SELECT "tenantId", "branchId", "staffId", source, status, payment_status, total_amount
+      `SELECT "tenantId", "branchId", "staffId", "customerId", source, status, payment_status, total_amount
          FROM appointments WHERE id = $1`,
       [confirmRes.body.appointmentId],
     );

@@ -21,6 +21,7 @@ import {
 
 import { AiOrchestratorService } from './ai-orchestrator.service';
 import { ConversationSessionService } from './conversation-session.service';
+import { sessionForClient } from './ai-channel.constants';
 import {
   OrchestrateMessageDto,
   PatchSessionDto,
@@ -113,8 +114,10 @@ export class AiOrchestratorController {
   @ApiOkResponse({ description: 'Session state.' })
   @Get(':id/session')
   @RequirePermissions(PERMISSION.AI_CONVERSATIONS_READ)
-  getSession(@Param('id', ParseUUIDPipe) id: string) {
-    return this.sessions.get(this.ctx.requireTenantId(), id);
+  async getSession(@Param('id', ParseUUIDPipe) id: string) {
+    return sessionForClient(
+      await this.sessions.get(this.ctx.requireTenantId(), id),
+    );
   }
 
   @ApiOperation({
@@ -126,14 +129,16 @@ export class AiOrchestratorController {
   @ApiOkResponse({ description: 'Merged session state.' })
   @Patch(':id/session')
   @RequirePermissions(PERMISSION.AI_CONVERSATIONS_MANAGE)
-  patchSession(
+  async patchSession(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PatchSessionDto,
   ) {
-    return this.sessions.patchFromClient(
-      this.ctx.requireTenantId(),
-      id,
-      dto.session,
+    return sessionForClient(
+      await this.sessions.patchFromClient(
+        this.ctx.requireTenantId(),
+        id,
+        dto.session,
+      ),
     );
   }
 }

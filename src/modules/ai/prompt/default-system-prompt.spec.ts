@@ -154,14 +154,29 @@ describe('default system prompts', () => {
         'You represent ONLY this clinic',
       );
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain('Never invent an id');
-      // The ten steps, in order, and the tool that starts them.
+      // The eleven steps, in order, and the tool that starts them.
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
         '3 branch > 4 main category',
       );
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
-        '> 5 service > 6 doctor > 7 time > 8 insurance > 9 review > 10 confirm',
+        '> 5 service > 6 doctor > 7 time > 8 insurance > 9 ID > 10 review > 11 confirm',
       );
       expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain('booking_get_options');
+    });
+
+    it('never re-asks, and takes the ID number without asking for a phone', () => {
+      expect(DEFAULT_WHATSAPP_SYSTEM_PROMPT).toContain(
+        'Never ask for what the patient already said in this chat',
+      );
+      for (const prompt of [
+        DEFAULT_WHATSAPP_SYSTEM_PROMPT,
+        DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
+      ]) {
+        const flat = prompt.replace(/\s+/g, ' ');
+        expect(flat).toContain('National ID or Iqama number');
+        expect(flat).toMatch(/[Nn]ever (ask for )?a phone number/);
+        expect(flat).toContain('[ID number provided]');
+      }
     });
 
     it('never names a tool the WhatsApp channel no longer has for booking', () => {

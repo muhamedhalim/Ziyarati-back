@@ -30,10 +30,14 @@ const FULL: BookingDraft = {
   startAt: '2026-12-20T09:00:00.000Z',
   hasInsurance: false,
 };
-const NO_LOCATION = { locationRequired: false, reviewed: false };
+const NO_LOCATION = {
+  locationRequired: false,
+  identityOnFile: true,
+  reviewed: false,
+};
 
 describe('step order', () => {
-  it('is exactly the ten mandatory steps, in order', () => {
+  it('is exactly the eleven mandatory steps, in order', () => {
     expect(BOOKING_STEP_ORDER).toEqual([
       'CLINIC',
       'LOCATION',
@@ -43,6 +47,7 @@ describe('step order', () => {
       'DOCTOR',
       'SLOT',
       'INSURANCE',
+      'IDENTITY',
       'REVIEW',
       'CONFIRM',
     ]);
@@ -69,14 +74,28 @@ describe('step order', () => {
     );
   });
 
+  it('asks for the ID number after insurance, unless the patient gave it or it is on their record', () => {
+    const missing = { ...NO_LOCATION, identityOnFile: false };
+    expect(currentStep(FULL, missing)).toBe(BOOKING_STEP.IDENTITY);
+    expect(missingPrerequisite(BOOKING_STEP.REVIEW, FULL, missing)).toBe(
+      BOOKING_STEP.IDENTITY,
+    );
+    const given = { ...FULL, identityAt: '2026-12-17T09:00:00.000Z' };
+    expect(currentStep(given, missing)).toBe(BOOKING_STEP.REVIEW);
+    // A different number after the review needs a new review.
+    expect(reviewKey(given)).not.toBe(
+      reviewKey({ ...given, identityAt: '2026-12-17T09:05:00.000Z' }),
+    );
+  });
+
   it('asks for the city only when the clinic spans several cities', () => {
     const draft = { clinicId: 'clinic-a' };
     expect(currentStep(draft, NO_LOCATION)).toBe(BOOKING_STEP.BRANCH);
-    expect(currentStep(draft, { locationRequired: true, reviewed: false })).toBe(
+    expect(currentStep(draft, { ...NO_LOCATION, locationRequired: true })).toBe(
       BOOKING_STEP.LOCATION,
     );
     expect(
-      currentStep({ ...draft, cityId: 'city-1' }, { locationRequired: true, reviewed: false }),
+      currentStep({ ...draft, cityId: 'city-1' }, { ...NO_LOCATION, locationRequired: true }),
     ).toBe(BOOKING_STEP.BRANCH);
   });
 });

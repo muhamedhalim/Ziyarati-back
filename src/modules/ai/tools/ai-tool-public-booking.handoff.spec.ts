@@ -154,15 +154,17 @@ describe('book_public_appointment — verified-patient handoff (spec 022, T042)'
     expect(bookingContext.selectionSummary).not.toHaveBeenCalled();
   });
 
-  it('flag off: unchanged — a guest still needs name and phone', async () => {
+  it('flag off: no handoff — a guest needs a name, then an ID number', async () => {
     delete process.env[FLAG];
     const { call, bookingContext } = build();
+    bookingContext.requireContext.mockResolvedValue(BOOKING);
+    expect(await call('book_public_appointment', {}, GUEST)).toEqual({
+      success: false,
+      error: 'fullName is required to book.',
+    });
     expect(
       await call('book_public_appointment', { fullName: 'A' }, GUEST),
-    ).toEqual({
-      success: false,
-      error: 'fullName and phone are required to book.',
-    });
+    ).toMatchObject({ success: false, errorCode: 'IDENTITY_REQUIRED' });
     expect(bookingContext.selectionSummary).not.toHaveBeenCalled();
   });
 

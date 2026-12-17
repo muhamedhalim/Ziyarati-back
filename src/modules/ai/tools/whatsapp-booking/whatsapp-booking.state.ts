@@ -3,6 +3,7 @@ import {
   SESSION_UNSET,
   type SessionPatch,
 } from '../../../ai-orchestrator/conversation-session.service';
+import { readPatientIdentity } from '../../../public-booking/booking-patient-identity';
 
 /**
  * The WhatsApp booking state machine — pure, no I/O.
@@ -34,6 +35,7 @@ export const BOOKING_STEP = {
   DOCTOR: 'DOCTOR',
   SLOT: 'SLOT',
   INSURANCE: 'INSURANCE',
+  IDENTITY: 'IDENTITY',
   REVIEW: 'REVIEW',
   CONFIRM: 'CONFIRM',
 } as const;
@@ -50,6 +52,7 @@ export const BOOKING_STEP_ORDER: readonly BookingStep[] = [
   BOOKING_STEP.DOCTOR,
   BOOKING_STEP.SLOT,
   BOOKING_STEP.INSURANCE,
+  BOOKING_STEP.IDENTITY,
   BOOKING_STEP.REVIEW,
   BOOKING_STEP.CONFIRM,
 ];
@@ -84,12 +87,19 @@ export interface BookingDraft {
   staffId?: string;
   startAt?: string;
   hasInsurance?: boolean;
+  /**
+   * When the patient's ID number was captured in this chat (a version, never the
+   * number): a different number after the review needs a new review.
+   */
+  identityAt?: string;
 }
 
 /** Facts the session alone cannot answer; the handler reads them from the database. */
 export interface BookingFacts {
   /** The clinic's active branches span more than one city. */
   locationRequired: boolean;
+  /** The patient's own record already holds an ID document: it is not asked for. */
+  identityOnFile: boolean;
   /** A review of exactly this draft is waiting for the patient's answer. */
   reviewed: boolean;
 }
@@ -112,6 +122,9 @@ export function draftFromSession(session: AiSession): BookingDraft {
       typeof session.bookingHasInsurance === 'boolean'
         ? session.bookingHasInsurance
         : undefined,
+    identityAt: readPatientIdentity(session)
+      ? session.patientIdentity?.at
+      : undefined,
   };
 }
 
@@ -137,6 +150,8 @@ export function isStepComplete(
       return !!draft.startAt;
     case BOOKING_STEP.INSURANCE:
       return typeof draft.hasInsurance === 'boolean';
+    case BOOKING_STEP.IDENTITY:
+      return facts.identityOnFile || !!draft.identityAt;
     case BOOKING_STEP.REVIEW:
       return facts.reviewed;
     case BOOKING_STEP.CONFIRM:
@@ -183,7 +198,12 @@ export function missingPrerequisite(
  * The insurance answer is not here on purpose: it is a fact about the patient,
  * not a selection, and asking it again after the patient changed the time would
  * be asking for information they already gave. It is cleared only when the whole
- * booking starts over ({@link startOverPatch}).
+ * booking starts over ({@link startOverPatch}). The ID number survives even
+ * that: it is dropped once the booking is made.
+ *
+ * Clearing is only the first half of a change: the handler then puts back every
+ * cleared choice that is still valid (`keepValidChoices`), so the patient is
+ * asked again only about what the change really invalidated.
  */
 function clearedAfter(step: BookingStep): SessionPatch {
   const patch: SessionPatch = {};
@@ -294,6 +314,7 @@ export function startOverPatch(
     selectedDoctorMode: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
     bookingHasInsurance: SESSION_UNSET,
+    wantedServiceId: SESSION_UNSET,
   };
 }
 
@@ -312,6 +333,7 @@ export function reviewKey(draft: BookingDraft): string {
     draft.staffId ?? '-',
     draft.startAt ?? '-',
     draft.hasInsurance === undefined ? '-' : String(draft.hasInsurance),
+    ...(draft.identityAt ? [draft.identityAt] : []),
   ].join(':');
 }
 

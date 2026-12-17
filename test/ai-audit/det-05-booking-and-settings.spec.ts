@@ -9,6 +9,7 @@
  */
 import { execSync } from 'node:child_process';
 import { bootAudit, firstFullDay, GuestSession, whatsappTurn, whatsappToolCtx, saveEvidence, type AuditRuntime } from './fixtures/audit-runtime';
+import { newIdNumber } from '../utils/patient-identity';
 import { ReactiveProvider, scriptedToolCall, lastToolResult } from './fixtures/reactive-provider';
 import { scriptedToolCall as call } from '../security/fixtures/scripted-ai-provider';
 import { CustomerService } from '../../src/modules/crm/customer.service';
@@ -32,7 +33,9 @@ describe('booking integrity and settings', () => {
   /** One message → the model calls `tool(args)` once → the tool result the model received. */
   async function step(g: GuestSession, tool: string, args: Record<string, unknown>) {
     reactive.setHandler((req) => (req.messages.some((m) => m.role === 'tool' && m.name === tool) ? { content: 'ok' } : { toolCalls: [scriptedToolCall(tool, args)] }));
-    const turn = await g.say(`(audit) ${tool}`);
+    // Booking needs an ID number: the visitor types it, and the real message path captures it.
+    const typed = tool === 'book_public_appointment' ? `my ID is ${newIdNumber()}` : '';
+    const turn = await g.say(`(audit) ${tool} ${typed}`);
     return { turn, result: lastToolResult(reactive.capturedRequests, tool) };
   }
 
@@ -208,7 +211,7 @@ describe('booking integrity and settings', () => {
     expect(afterBranch.selectedStartAt).toBeNull();
   });
 
-  it('F-21 FIXED: select_doctor clears the previously selected slot', async () => {
+  it('F-21 FIXED: select_doctor never carries a slot over unchecked - it is kept only when the new doctor is free then', async () => {
     const { full } = rt.seed;
     const g = await GuestSession.start(rt);
     const { slot } = await prepare(g, 'omar');
@@ -220,11 +223,11 @@ describe('booking integrity and settings', () => {
     await step(g, 'select_doctor', { staffId: full.doctorStaffIds.layla });
     const afterDoctor = await g.session();
     observed.stale_slot_after_doctor_switch = { before, afterDoctor };
-    // FIXED: the new doctor's calendar differs, so the slot picked for the
-    // OLD doctor is genuinely cleared — not silently carried over to a doctor
-    // it was never checked against.
+    // The slot is re-checked against the NEW doctor's calendar: Layla is free
+    // then, so the patient is not asked for the time again. (Cleared when she is
+    // not: ai-tool-public-booking.retention.spec.ts.)
     expect(afterDoctor.selectedDoctorId).toBe(full.doctorStaffIds.layla);
-    expect(afterDoctor.selectedStartAt).toBeNull();
+    expect(afterDoctor.selectedStartAt).toBe(slot);
   });
 
   // ── settings ──────────────────────────────────────────────────────────────

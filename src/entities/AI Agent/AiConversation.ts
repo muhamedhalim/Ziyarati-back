@@ -10,6 +10,10 @@ import {
 import { Tenant } from '../SaaS-Core/Tenant';
 import { Conversation } from '../Conversations/Conversation';
 import { AiAgent } from './AiAgent';
+import {
+  sessionForClient,
+  type AiSession,
+} from '../../modules/ai-orchestrator/ai-channel.constants';
 
 @Entity('ai_conversations')
 @Index('IDX_ai_conversations_tenant_created', ['tenant', 'created_at'])
@@ -52,4 +56,16 @@ export class AiConversation {
 
   @CreateDateColumn()
   created_at!: Date;
-}
+
+  /**
+   * Serialisation (every API response and socket event): the session without the
+   * patient's ID number, which only the booking write may read.
+   */
+  toJSON(): Record<string, unknown> {
+    const { ...plain } = this as Record<string, unknown>;
+    if (this.session) {
+      plain.session = sessionForClient(this.session as AiSession);
+    }
+    return plain;
+  }
+}

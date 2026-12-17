@@ -1,7 +1,10 @@
 import { AppointmentSource } from '../../../entities/enums';
 import { PERMISSION } from '../../../rbac/rbac.constants';
 import type { AiSession } from '../../ai-orchestrator/ai-channel.constants';
-import type { SessionPatch } from '../../ai-orchestrator/conversation-session.service';
+import {
+  SESSION_UNSET,
+  type SessionPatch,
+} from '../../ai-orchestrator/conversation-session.service';
 import type { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
 import { describeInstant, safeZone } from '../../scheduling/timezone.util';
 import type { BranchWithCity } from '../../tenant/branch.service';
@@ -9,7 +12,17 @@ import { describeToday } from '../prompt/turn-clock';
 import { isIsoInstant } from '../prompt/untrusted-text';
 import { toolLocalAppointmentTimes, type ToolResult } from './ai-tool-args';
 import type { AvailabilityToolHandler } from './ai-tool-availability.handler';
-import { verifyDraftSlot } from '../../public-booking/booking-draft-rules';
+import {
+  keepValidChoices,
+  verifyDraftSlot,
+} from '../../public-booking/booking-draft-rules';
+import {
+  ASK_FOR_IDENTITY,
+  IDENTITY_NOT_SAVED_NOTE,
+  describePatientIdentity,
+  readPatientIdentity,
+} from '../../public-booking/booking-patient-identity';
+import { matchServicesByName } from './whatsapp-booking/service-name-match';
 import type { ToolContext } from './ai-tool-dispatch.service';
 import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHandlerCore, type AiToolHandlerDeps } from './ai-tool-handler.base';
 import type { AppointmentsService } from '../../appointment/appointment.service';
@@ -62,10 +75,14 @@ const CONTEXT_MAX_OPTIONS = 8;
  */
 const CONTEXT_MAX_BRANCHES = 8;
 
+/** Service names listed back when the patient's words match none of them. */
+const MAX_SERVICE_NAMES = 40;
+
 /** Machine-readable outcomes the prompt and the tests rely on. */
 export const WHATSAPP_BOOKING_ERROR = {
   STEP_OUT_OF_ORDER: 'STEP_OUT_OF_ORDER',
   INVALID_CHOICE: 'INVALID_CHOICE',
+  SEVERAL_SERVICES_MATCH: 'SEVERAL_SERVICES_MATCH',
   SLOT_NOT_AVAILABLE: 'SLOT_NOT_AVAILABLE',
   SELECTION_NO_LONGER_VALID: 'SELECTION_NO_LONGER_VALID',
   REVIEW_REQUIRED: 'REVIEW_REQUIRED',
@@ -93,6 +110,17 @@ interface Loaded {
   facts: BookingFacts;
   /** This clinic's ACTIVE branches. */
   branches: BranchWithCity[];
+  /** What the server filled in or kept by itself — told to the model, never asked. */
+  notes: SettleNotes;
+}
+
+interface SettleNotes {
+  /** Earlier choices that are still valid after the change. */
+  kept?: string[];
+  /** Steps with exactly one possible answer. */
+  autoSelected?: Record<string, string>;
+  /** The service the patient asked for is not bookable at the chosen branch. */
+  serviceNotOfferedHere?: boolean;
 }
 
 const QUESTION: Record<BookingStep, string> = {
@@ -104,6 +132,7 @@ const QUESTION: Record<BookingStep, string> = {
   DOCTOR: 'Ask which doctor they prefer.',
   SLOT: 'Ask which time suits them.',
   INSURANCE: 'Ask whether they will use health insurance for this visit (yes/no).',
+  IDENTITY: 'Ask for their National ID or Iqama number (10 digits).',
   REVIEW: 'Show the booking summary and ask them to confirm.',
   CONFIRM: 'Wait for the patient to confirm the summary.',
 };
@@ -117,6 +146,8 @@ const NEXT_ACTION: Record<BookingStep, string> = {
   DOCTOR: 'ask which doctor, then booking_select_doctor.',
   SLOT: 'get times with booking_get_options, then booking_select_slot.',
   INSURANCE: 'ask whether they will use health insurance, then booking_set_insurance.',
+  IDENTITY:
+    'ask for the National ID or Iqama number (10 digits; never a phone number). The server records it when they send it.',
   REVIEW: 'call booking_review and show the summary.',
   CONFIRM:
     'the summary was shown. If the patient now says yes, call booking_confirm; for a change, call the matching booking_select_* tool.',
@@ -133,8 +164,10 @@ export type WhatsappBookingToolDeps = AiToolHandlerCore &
  * choice on the conversation's server-side session after validating it against
  * live data, and whose booking tool takes no ids. On top of that, the ORDER is
  * enforced here (`whatsapp-booking.state.ts`): a step is accepted only once
- * every earlier step is complete, a choice clears everything after it, and the
- * options for each step come only from the database:
+ * every earlier step is complete, and the options for each step come only from
+ * the database. The patient is never asked twice: a change keeps every other
+ * choice that is still valid, a service named early is remembered, and a step
+ * with one possible answer is filled in (`settle`).
  *
  *   1 clinic    — locked to the WhatsApp number's own clinic (`ctx.tenantId`)
  *   2 location  — only when the clinic's active branches span several cities
@@ -144,8 +177,10 @@ export type WhatsappBookingToolDeps = AiToolHandlerCore &
  *   6 doctor    — doctors at that branch CONFIGURED for that service
  *   7 slot      — the shared availability engine, re-verified on selection
  *   8 insurance — the patient's answer, persisted to their record at booking
- *   9 review    — every choice re-validated live, then a confirmation issued
- *  10 confirm   — books through `AppointmentsService.create` (the one booking
+ *   9 identity  — National ID / Iqama, captured by the server; skipped when the
+ *                 patient's record already holds one
+ *  10 review    — every choice re-validated live, then a confirmation issued
+ *  11 confirm   — books through `AppointmentsService.create` (the one booking
  *                 path every channel uses) only after a LATER "yes"
  *
  * Every id the model passes is checked against the options this class would
@@ -211,7 +246,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const current = currentStep(loaded.draft, loaded.facts);
 
     let step = current;
@@ -235,7 +270,10 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       step = args.step;
     }
     if (step === BOOKING_STEP.REVIEW) return this.reviewLoaded(ctx, loaded);
-    return this.optionsFor(ctx, loaded, step, args);
+    return {
+      ...(await this.optionsFor(ctx, loaded, step, args)),
+      ...loaded.notes,
+    };
   }
 
   /** `booking_set_location` — the patient's city, by id or from a shared pin. */
@@ -245,7 +283,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const outOfOrder = await this.outOfOrder(ctx, loaded, BOOKING_STEP.LOCATION);
     if (outOfOrder) return outOfOrder;
 
@@ -281,7 +319,10 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     const patch: SessionPatch =
       loaded.draft.cityId === city.id
         ? {}
-        : selectionPatch(BOOKING_STEP.LOCATION, city.id);
+        : {
+            ...selectionPatch(BOOKING_STEP.LOCATION, city.id),
+            ...rememberService(loaded.draft),
+          };
     // A city with exactly one branch has no branch choice to make.
     const inCity = loaded.branches.filter((b) => b.city_id === city.id);
     const noCity = loaded.branches.filter((b) => !b.city_id);
@@ -302,7 +343,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const outOfOrder = await this.outOfOrder(ctx, loaded, BOOKING_STEP.BRANCH);
     if (outOfOrder) return outOfOrder;
 
@@ -323,7 +364,10 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     if (loaded.draft.branchId === branch.id) {
       return this.unchanged(ctx, loaded, { branch: branch.name });
     }
-    const patch = selectionPatch(BOOKING_STEP.BRANCH, branch.id);
+    const patch: SessionPatch = {
+      ...selectionPatch(BOOKING_STEP.BRANCH, branch.id),
+      ...rememberService(loaded.draft),
+    };
     // Keep the city consistent with the branch actually chosen.
     if (branch.city_id && branch.city_id !== loaded.draft.cityId) {
       patch.selectedCityId = branch.city_id;
@@ -338,7 +382,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const outOfOrder = await this.outOfOrder(ctx, loaded, BOOKING_STEP.CATEGORY);
     if (outOfOrder) return outOfOrder;
 
@@ -368,23 +412,46 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     );
   }
 
-  /** `booking_select_service` — a service of the chosen category, at the chosen branch. */
+  /**
+   * `booking_select_service` — a service bookable at the chosen branch, by id
+   * (from the options) or by the name the patient used.
+   *
+   * Accepted whenever the patient says it, not only at its step: refusing a
+   * service named before the branch or category was chosen is what made the
+   * assistant ask for it again later. Before a branch it is remembered; after
+   * one it is recorded and its category comes with it. An id from outside the
+   * chosen category is still refused — ids come from the options, so that one
+   * is the model's mistake, while a name is the patient's own choice.
+   */
   async selectService(
     ctx: ToolContext,
     args: Record<string, unknown>,
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
-    const outOfOrder = await this.outOfOrder(ctx, loaded, BOOKING_STEP.SERVICE);
-    if (outOfOrder) return outOfOrder;
-
+    const loaded = await this.loadFor(ctx);
     const serviceId = this.uuid(args.serviceId);
-    const service = serviceId
-      ? servicesIn(await this.catalog(loaded), loaded.draft.categoryId).find(
-          (s) => s.id === serviceId,
-        )
-      : undefined;
+    const serviceName = this.str(args.serviceName)?.trim();
+    const { categoryId } = loaded.draft;
+    if (!loaded.draft.branchId) {
+      return this.serviceBeforeBranch(ctx, loaded, serviceId, serviceName);
+    }
+
+    const catalog = await this.catalog(loaded);
+    let service: CatalogRow | undefined;
+    if (serviceId) {
+      service = (categoryId ? servicesIn(catalog, categoryId) : catalog).find(
+        (s) => s.id === serviceId,
+      );
+    } else if (serviceName) {
+      const hits = matchServicesByName(serviceName, catalog);
+      const inCategory = servicesIn(hits, categoryId);
+      const matches = inCategory.length === 1 ? inCategory : hits;
+      if (matches.length !== 1) {
+        return this.serviceNameUnclear(ctx, loaded, matches, catalog);
+      }
+      service = matches[0];
+    }
     if (!service) {
       return this.invalidChoice(
         ctx,
@@ -399,9 +466,76 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     return this.afterSelect(
       ctx,
       loaded,
-      selectionPatch(BOOKING_STEP.SERVICE, service.id),
+      {
+        ...selectionPatch(BOOKING_STEP.SERVICE, service.id),
+        selectedCategoryId: categoryIdOf(service),
+        wantedServiceId: SESSION_UNSET,
+      },
       { service: service.name },
     );
+  }
+
+  /** No branch yet: keep the service the patient named and go on with the current step. */
+  private async serviceBeforeBranch(
+    ctx: ToolContext,
+    loaded: Loaded,
+    serviceId: string | undefined,
+    serviceName: string | undefined,
+  ): Promise<ToolResult> {
+    const services = await this.discovery.listTenantServices(loaded.tenantId);
+    const matches = serviceId
+      ? services.filter((s) => s.id === serviceId)
+      : matchServicesByName(serviceName, services);
+    if (matches.length !== 1) {
+      return this.serviceNameUnclear(ctx, loaded, matches, services);
+    }
+    const [service] = matches;
+    await this.sessions.patch(ctx.tenantId, ctx.aiConversationId, {
+      wantedServiceId: service.id,
+    });
+    return {
+      success: true,
+      remembered: {
+        service: service.name,
+        ...(service.onlyAtBranches
+          ? { offeredOnlyAtBranches: service.onlyAtBranches }
+          : {}),
+      },
+      guidance:
+        'The service is recorded and is applied as soon as a branch that offers it is chosen. Do NOT ask for the service or its category again; ask only the question in `next`.',
+      next: await this.nextFor(ctx, loaded),
+    };
+  }
+
+  /** The patient's words fit several services, or none: let them (or the model) pick by name. */
+  private async serviceNameUnclear(
+    ctx: ToolContext,
+    loaded: Loaded,
+    matches: { id: string; name: string }[],
+    all: { name: string }[],
+  ): Promise<ToolResult> {
+    if (matches.length > 1) {
+      return {
+        success: false,
+        errorCode: WHATSAPP_BOOKING_ERROR.SEVERAL_SERVICES_MATCH,
+        error: 'More than one service fits what the patient asked for.',
+        guidance:
+          'Ask which of these they mean, by name, then call booking_select_service with that exact serviceName.',
+        current: {
+          step: BOOKING_STEP.SERVICE,
+          options: matches.map((s) => ({ id: s.id, name: s.name })),
+        },
+      };
+    }
+    return {
+      success: false,
+      errorCode: WHATSAPP_BOOKING_ERROR.INVALID_CHOICE,
+      error: 'No service has that name.',
+      serviceNames: all.slice(0, MAX_SERVICE_NAMES).map((s) => s.name),
+      guidance:
+        'If one of serviceNames is what the patient asked for in another language or wording, call booking_select_service again with that exact serviceName, without asking them. Otherwise say it is not offered and continue with `current`.',
+      current: await this.nextFor(ctx, loaded),
+    };
   }
 
   /** `booking_select_doctor` — a doctor at the branch configured for the chosen service. */
@@ -411,7 +545,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const outOfOrder = await this.outOfOrder(ctx, loaded, BOOKING_STEP.DOCTOR);
     if (outOfOrder) return outOfOrder;
 
@@ -445,7 +579,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   ): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const outOfOrder = await this.outOfOrder(ctx, loaded, BOOKING_STEP.SLOT);
     if (outOfOrder) return outOfOrder;
 
@@ -483,7 +617,10 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     );
   }
 
-  /** `booking_set_insurance` — the patient's yes/no for this visit. */
+  /**
+   * `booking_set_insurance` — the patient's yes/no for this visit. A fact about
+   * the patient, so it is accepted whenever they mention it and not asked later.
+   */
   async setInsurance(
     ctx: ToolContext,
     args: Record<string, unknown>,
@@ -497,13 +634,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         error: 'hasInsurance must be true or false — the patient\'s own answer.',
       };
     }
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
-    const outOfOrder = await this.outOfOrder(
-      ctx,
-      loaded,
-      BOOKING_STEP.INSURANCE,
-    );
-    if (outOfOrder) return outOfOrder;
+    const loaded = await this.loadFor(ctx);
     const patch: SessionPatch =
       loaded.draft.hasInsurance === args.hasInsurance
         ? {}
@@ -517,7 +648,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   async review(ctx: ToolContext): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     return this.reviewLoaded(ctx, loaded);
   }
 
@@ -557,7 +688,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       return { success: false, error: reason };
     }
 
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const { draft, session } = loaded;
 
     // A repeated "yes" after the booking went through: the selection was
@@ -641,6 +772,11 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       args,
       async () => {
         await this.persistInsurance(ctx.tenantId, customerId, hasInsurance);
+        const identitySaved = await this.persistIdentity(
+          ctx.tenantId,
+          customerId,
+          session,
+        );
         // The ONE booking path every channel uses: tenant, branch ⊂ clinic,
         // service at branch and in the main category, doctor at branch and
         // configured for the service, slot free (transactional) — all
@@ -657,6 +793,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
             ...(mainCategoryId ? { mainCategoryId } : {}),
             source: AppointmentSource.WHATSAPP_BOT,
             hasInsurance,
+            ...(identitySaved ? {} : { notes: IDENTITY_NOT_SAVED_NOTE }),
           },
         );
         const paymentLink = hasInsurance
@@ -693,6 +830,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
           ctx.tenantId,
           loaded.branches.length === 1 ? loaded.branches[0].id : undefined,
         ),
+        patientIdentity: SESSION_UNSET,
         lastBooking: {
           appointmentId: String(result.appointmentId ?? ''),
           startAt: new Date(String(result.startAt ?? startAt)).toISOString(),
@@ -730,7 +868,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       ctx.aiConversationId,
       clearFromPatch(BOOKING_STEP.SLOT),
     );
-    const view = this.view(ctx.tenantId, cleared, loaded.branches);
+    const view = this.view(loaded, cleared);
     return {
       ...result,
       success: false,
@@ -764,7 +902,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   async startOver(ctx: ToolContext): Promise<ToolResult> {
     const refused = this.refuseGuest(ctx);
     if (refused) return refused;
-    const loaded = await this.load(ctx.tenantId, ctx.aiConversationId, true);
+    const loaded = await this.loadFor(ctx);
     const patch = startOverPatch(
       ctx.tenantId,
       loaded.branches.length === 1 ? loaded.branches[0].id : undefined,
@@ -774,7 +912,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       ctx.aiConversationId,
       patch,
     );
-    const view = this.view(ctx.tenantId, session, loaded.branches);
+    const view = this.view(loaded, session);
     return {
       success: true,
       cleared: true,
@@ -800,7 +938,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
    * the block is truncated from the END.
    */
   async describeState(tenantId: string, aiConversationId: string): Promise<string> {
-    const loaded = await this.load(tenantId, aiConversationId, false);
+    const loaded = await this.load(tenantId, aiConversationId, undefined, false);
     const { draft, facts, branches, session } = loaded;
     const zone = this.zone(loaded);
     const step = currentStep(draft, facts);
@@ -843,7 +981,22 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     if (typeof draft.hasInsurance === 'boolean') {
       chosen.push(`insurance ${draft.hasInsurance ? 'yes' : 'no'}`);
     }
+    const identity = readPatientIdentity(session);
+    if (identity) chosen.push(`${describePatientIdentity(identity)} received`);
     lines.push(`- chosen: ${chosen.length ? chosen.join(' | ') : 'nothing yet'}`);
+
+    if (session.wantedServiceId && !draft.serviceId) {
+      const wanted = (await this.discovery.listTenantServices(tenantId)).find(
+        (s) => s.id === session.wantedServiceId,
+      );
+      if (wanted) {
+        lines.push(
+          branch
+            ? `- the patient asked for "${this.oneLine(wanted.name)}", which this branch does not offer: say so, offer another branch or service.`
+            : `- already asked for: service "${this.oneLine(wanted.name)}" — applied with the branch; never ask for the service again.`,
+        );
+      }
+    }
 
     const last = session.lastBooking;
     if (
@@ -949,44 +1102,177 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
    *  - the clinic is THIS number's clinic — a session naming another clinic (or
    *    none) starts over, so nothing from another clinic's context survives;
    *  - a branch that is no longer active is dropped with everything after it;
-   *  - a clinic with one active branch has that branch chosen.
+   *  - a clinic with one active branch has that branch chosen;
+   *  - a step with one possible answer is filled in ({@link settle}).
    * `persist` writes the reconciliation; the prompt builder reads without it.
    */
   private async load(
     tenantId: string,
     aiConversationId: string,
+    boundCustomerId: string | undefined,
     persist: boolean,
   ): Promise<Loaded> {
     const raw = await this.sessions.get(tenantId, aiConversationId);
     const branches = (await this.branches.findAll(tenantId)).filter(
       (b) => b.is_active,
     );
-    const patch = reconcilePatch(tenantId, raw, branches);
+    const reconciled = reconcilePatch(tenantId, raw, branches);
+    const base = {
+      tenantId,
+      branches,
+      identityOnFile: await this.identityOnFile(tenantId, raw, boundCustomerId),
+    };
+    const settled = await this.settle(
+      this.view(base, applySessionPatch(raw, reconciled)),
+    );
+    const patch = { ...reconciled, ...settled.patch };
     let session = raw;
     if (Object.keys(patch).length > 0) {
       session = persist
         ? await this.sessions.patch(tenantId, aiConversationId, patch)
         : applySessionPatch(raw, patch);
     }
-    return this.view(tenantId, session, branches);
+    return this.view(base, session, settled.notes);
   }
 
+  private loadFor(ctx: ToolContext): Promise<Loaded> {
+    return this.load(ctx.tenantId, ctx.aiConversationId, ctx.customerId, true);
+  }
+
+  /** `session` seen against the facts `base` already read. */
   private view(
-    tenantId: string,
+    base: Pick<Loaded, 'tenantId' | 'branches'> &
+      ({ identityOnFile: boolean } | Pick<Loaded, 'facts'>),
     session: AiSession,
-    branches: BranchWithCity[],
+    notes: SettleNotes = {},
   ): Loaded {
     const draft = draftFromSession(session);
+    const { tenantId, branches } = base;
     return {
       tenantId,
       session,
       draft,
       branches,
+      notes,
       facts: {
         locationRequired: distinctCityIds(branches).length > 1,
+        identityOnFile:
+          'facts' in base ? base.facts.identityOnFile : base.identityOnFile,
         reviewed: hasLiveReview(session, draft),
       },
     };
+  }
+
+  /**
+   * Fills in everything the patient does not have to be asked, after a change or
+   * on a fresh read:
+   *  - the service they named earlier (or had before moving branch), with its
+   *    category, when the chosen branch offers it;
+   *  - the doctor and time they had (`earlier`), when both are still valid —
+   *    the rule both assistants share (`keepValidChoices`);
+   *  - a category or doctor that is the only one there is.
+   * Everything stays changeable, and the review shows all of it before booking.
+   */
+  private async settle(
+    view: Loaded,
+    earlier: Pick<BookingDraft, 'staffId' | 'startAt'> = {},
+  ): Promise<{ patch: SessionPatch; notes: SettleNotes }> {
+    const { draft, session, tenantId } = view;
+    const patch: SessionPatch = {};
+    const notes: SettleNotes = {};
+    const { branchId } = draft;
+    if (!branchId) return { patch, notes };
+
+    let { categoryId, serviceId } = draft;
+    const kept: string[] = [];
+    const auto: Record<string, string> = {};
+    if (!serviceId && (!categoryId || session.wantedServiceId)) {
+      const catalog = await this.catalog(view);
+      const wanted = session.wantedServiceId
+        ? catalog.find((s) => s.id === session.wantedServiceId)
+        : undefined;
+      if (wanted && (!categoryId || categoryId === categoryIdOf(wanted))) {
+        categoryId = categoryIdOf(wanted);
+        serviceId = wanted.id;
+        Object.assign(patch, {
+          selectedCategoryId: categoryId,
+          selectedServiceIds: [serviceId],
+          wantedServiceId: SESSION_UNSET,
+        });
+        kept.push(`service ${wanted.name}`);
+      } else if (wanted) {
+        // They went on to choose another category: that is the newer answer.
+        patch.wantedServiceId = SESSION_UNSET;
+      } else if (session.wantedServiceId) {
+        notes.serviceNotOfferedHere = true;
+      }
+      const categories = categoriesOf(catalog);
+      if (!categoryId && categories.length === 1) {
+        categoryId = categories[0].id;
+        patch.selectedCategoryId = categoryId;
+        auto.category = categories[0].name;
+      }
+    }
+
+    if (serviceId) {
+      let staffId = draft.staffId;
+      const candidate = staffId ?? earlier.staffId;
+      if (candidate && !draft.startAt && (!staffId || earlier.startAt)) {
+        const still = await keepValidChoices(
+          { discovery: this.discovery, availability: this.availability },
+          tenantId,
+          branchId,
+          {
+            serviceIds: [serviceId],
+            staffId: candidate,
+            startAt: earlier.startAt,
+          },
+        );
+        if (!staffId && still.staffId) {
+          staffId = still.staffId;
+          patch.selectedDoctorId = staffId;
+          kept.push('doctor');
+        }
+        if (still.startAt) {
+          patch.selectedStartAt = still.startAt;
+          kept.push('time');
+        }
+      }
+      if (!staffId) {
+        const doctors = await this.doctors({
+          ...view,
+          draft: { ...draft, serviceId },
+        });
+        if (doctors.length === 1) {
+          patch.selectedDoctorId = doctors[0].id;
+          auto.doctor = doctors[0].name;
+        }
+      }
+    }
+    if (kept.length) notes.kept = kept;
+    if (Object.keys(auto).length) notes.autoSelected = auto;
+    return { patch, notes };
+  }
+
+  /**
+   * Does the patient bound to this conversation already have an ID document on
+   * their record? Not looked up when they gave one in this chat. Unreadable
+   * means "no": they are asked, and the booking write still never overwrites.
+   */
+  private async identityOnFile(
+    tenantId: string,
+    session: AiSession,
+    boundCustomerId: string | undefined,
+  ): Promise<boolean> {
+    const bound = boundCustomerId ?? session.context?.customerId;
+    if (typeof bound !== 'string' || !bound) return false;
+    if (readPatientIdentity(session)) return false;
+    try {
+      return !!(await this.customers.findOneOrThrow(tenantId, bound))
+        ?.national_id;
+    } catch {
+      return false;
+    }
   }
 
   /** Writes the patch, then answers with the next step (running the review when it is next). */
@@ -996,12 +1282,22 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     patch: SessionPatch,
     recorded: Record<string, unknown>,
   ): Promise<ToolResult> {
+    const settled = await this.settle(
+      this.view(loaded, applySessionPatch(loaded.session, patch)),
+      loaded.draft,
+    );
+    const full = { ...patch, ...settled.patch };
     const session =
-      Object.keys(patch).length > 0
-        ? await this.sessions.patch(ctx.tenantId, ctx.aiConversationId, patch)
+      Object.keys(full).length > 0
+        ? await this.sessions.patch(ctx.tenantId, ctx.aiConversationId, full)
         : loaded.session;
-    const view = this.view(ctx.tenantId, session, loaded.branches);
-    return { success: true, recorded, next: await this.nextFor(ctx, view) };
+    const view = this.view(loaded, session);
+    return {
+      success: true,
+      recorded,
+      ...settled.notes,
+      next: await this.nextFor(ctx, view),
+    };
   }
 
   /** The same choice again: nothing changes, nothing later is cleared. */
@@ -1114,6 +1410,8 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         return { ...head, ...(await this.slotOptions(loaded, args)) };
       case BOOKING_STEP.INSURANCE:
         return { ...head, ...(await this.insuranceOptions(ctx, loaded)) };
+      case BOOKING_STEP.IDENTITY:
+        return { ...head, guidance: ASK_FOR_IDENTITY };
       case BOOKING_STEP.REVIEW:
         return this.reviewLoaded(ctx, loaded);
       case BOOKING_STEP.CONFIRM:
@@ -1300,7 +1598,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         ctx.aiConversationId,
         clearFromPatch(checked.step),
       );
-      const view = this.view(ctx.tenantId, cleared, loaded.branches);
+      const view = this.view(loaded, cleared);
       return {
         success: false,
         errorCode: WHATSAPP_BOOKING_ERROR.SELECTION_NO_LONGER_VALID,
@@ -1385,6 +1683,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     ]);
     const zone = safeZone(branch.timezone);
     const local = describeInstant(draft.startAt!, zone);
+    const identity = readPatientIdentity(loaded.session);
     return {
       ok: true,
       summary: {
@@ -1402,6 +1701,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         timezone: zone,
         insurance: draft.hasInsurance ? 'yes' : 'no',
         patient: customer?.full_name ?? null,
+        patientId: identity ? describePatientIdentity(identity) : 'on file',
       },
     };
   }
@@ -1492,6 +1792,31 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
       );
     }
   }
+
+  /**
+   * Puts the ID given in this chat on the patient's record. `false` when one was
+   * given and the record does not hold it afterwards (staff get a note). Never
+   * fails the booking.
+   */
+  private async persistIdentity(
+    tenantId: string,
+    customerId: string,
+    session: AiSession,
+  ): Promise<boolean> {
+    const identity = readPatientIdentity(session);
+    if (!identity) return true;
+    try {
+      return await this.customers.saveBookingIdentity(
+        tenantId,
+        customerId,
+        identity,
+      );
+    } catch {
+      // No error detail: a database message can quote the value it refused.
+      this.logger.warn(`could not save the ID of customer ${customerId}`);
+      return false;
+    }
+  }
 }
 
 // ──────────────────────────────── Helpers ────────────────────────────────── //
@@ -1511,6 +1836,7 @@ const EMPTY_GUIDANCE: Record<BookingStep, string> = {
     'No doctor provides this service here right now. Offer another service (booking_get_options step SERVICE) or the clinic team.',
   SLOT: '',
   INSURANCE: '',
+  IDENTITY: '',
   REVIEW: '',
   CONFIRM: '',
 };
@@ -1535,6 +1861,15 @@ export function reconcilePatch(
   return {};
 }
 
+/** Leaving a branch or city: the service they had is applied again where it is offered. */
+function rememberService(draft: BookingDraft): SessionPatch {
+  return draft.serviceId ? { wantedServiceId: draft.serviceId } : {};
+}
+
+function categoryIdOf(row: Pick<CatalogRow, 'mainCategoryId'>): string {
+  return row.mainCategoryId ?? UNCATEGORIZED_CATEGORY_ID;
+}
+
 function distinctCityIds(branches: { city_id?: string | null }[]): string[] {
   return [
     ...new Set(
@@ -1549,7 +1884,7 @@ export function categoriesOf(
 ): { id: string; name: string; serviceCount: number }[] {
   const byId = new Map<string, { id: string; name: string; serviceCount: number }>();
   for (const row of catalog) {
-    const id = row.mainCategoryId ?? UNCATEGORIZED_CATEGORY_ID;
+    const id = categoryIdOf(row);
     const entry = byId.get(id) ?? {
       id,
       name: row.mainCategoryName ?? 'Other services',
@@ -1567,9 +1902,7 @@ export function servicesIn(
   categoryId: string | undefined,
 ): CatalogRow[] {
   if (!categoryId) return [];
-  return catalog.filter(
-    (row) => (row.mainCategoryId ?? UNCATEGORIZED_CATEGORY_ID) === categoryId,
-  );
+  return catalog.filter((row) => categoryIdOf(row) === categoryId);
 }
 
 function priceText(price: number | null): string {

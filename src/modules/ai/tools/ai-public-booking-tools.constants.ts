@@ -160,10 +160,11 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
   {
     name: AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT,
     description:
-      "Create the appointment. Call this ONLY after city, clinic, branch, service, doctor and slot have all been recorded via the select_* tools, and after you have the patient's name and phone. " +
+      "Create the appointment. Call this ONLY after city, clinic, branch, service, doctor and slot have all been recorded via the select_* tools, and after the patient gave their full name and their National ID or Iqama number. " +
       'You must also know their health-insurance status: ask a plain yes/no question, IN THE LANGUAGE THE PATIENT HAS BEEN USING (never a fixed script and never switch language for this one question) — and pass the answer as hasInsurance. ' +
       'Insured patients are never charged online and no payment link is created for them, regardless of what you say. ' +
       "Uninsured patients may receive a payment link in this tool's result when the clinic requires online payment; if `paymentLink` is present, share its `payUrl` and amount. That decision is the backend's, not yours. " +
+      'The ID number is recorded by the server when the visitor types it: there is no argument for it, and you never repeat it. NEVER ask for a phone number. ' +
       'Takes no clinic, branch, service, doctor or time arguments — those come from what you already recorded, so they cannot drift. ' +
       'Do not tell the visitor the booking succeeded until this tool returns success.',
     parameters: {
@@ -171,8 +172,16 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
       additionalProperties: false,
       properties: {
         fullName: { type: 'string', description: "The patient's full name." },
-        phone: { type: 'string', description: "The patient's phone number." },
-        email: { type: 'string', description: 'Optional email address.' },
+        phone: {
+          type: 'string',
+          description:
+            'Only when the visitor gave a phone number without being asked. Never ask for it.',
+        },
+        email: {
+          type: 'string',
+          description:
+            'Optional. Ask for it only when this tool answers EMAIL_REQUIRED_FOR_PAYMENT.',
+        },
         hasInsurance: {
           type: 'boolean',
           description:
@@ -183,7 +192,7 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
           description: 'Optional notes for the clinic.',
         },
       },
-      required: ['fullName', 'phone'],
+      required: ['fullName'],
     },
   },
 ];

@@ -6,6 +6,8 @@
  * existing `ai_conversations` row — no parallel per-channel store.
  */
 
+import type { IdentityDocumentType } from '../../common/validators/identity-document';
+
 export const AI_CHANNEL = {
   WEBSITE: 'WEBSITE', // public / internal website chat widget
   DASHBOARD: 'DASHBOARD', // clinic dashboard chat
@@ -26,6 +28,20 @@ export const AUTH_STATE = {
   AUTHENTICATED: 'authenticated',
 } as const;
 export type AuthState = (typeof AUTH_STATE)[keyof typeof AUTH_STATE];
+
+/**
+ * The patient's National ID / Iqama for the booking being assembled. Written and
+ * read only through `public-booking/booking-patient-identity.ts`.
+ */
+export interface StoredPatientIdentity {
+  type: IdentityDocumentType;
+  /** Encrypted like `customers.national_id`. Absent once the booking is made. */
+  number?: string;
+  /** When it was given (ISO). */
+  at: string;
+  /** The clinic record this person was booked on earlier in the conversation. */
+  bookedFor?: { tenantId: string; customerId: string; name: string };
+}
 
 /**
  * Active conversation state. Deliberately loose (`Record<string, unknown>` on the
@@ -89,6 +105,18 @@ export interface AiSession {
    * server-side so the dispatcher can prefer it over any model-supplied id.
    */
   bookingCustomerId?: string;
+  /**
+   * The patient's ID number, taken out of their message by the server (never
+   * supplied by the model or a client) and never returned to a client — see
+   * `sessionForClient`.
+   */
+  patientIdentity?: StoredPatientIdentity;
+  /**
+   * WhatsApp booking state machine — a service the patient named before its step
+   * was reached, or one the branch they moved to does not offer. Applied as soon
+   * as a branch that offers it is chosen, so it is not asked for again.
+   */
+  wantedServiceId?: string;
   /** Detected/declared intent for the current turn (e.g. `book_appointment`). */
   currentIntent?: string;
   /** Preferred language for this session (mirrors the column for tool access). */
@@ -187,6 +215,13 @@ export const SESSION_CLIENT_PATCHABLE_KEYS = [
   'device',
   'timezone',
 ] as const satisfies readonly (keyof AiSession)[];
+
+/** The session as any API or socket may return it: without the patient's ID number. */
+export function sessionForClient(session: AiSession): AiSession {
+  if (!session.patientIdentity) return session;
+  const { patientIdentity: _omitted, ...rest } = session;
+  return rest;
+}
 
 /**
  * Keys stripped from a CLIENT-supplied `session.context` blob.

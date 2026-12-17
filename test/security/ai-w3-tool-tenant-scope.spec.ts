@@ -20,6 +20,7 @@
  * parallel, but within this file every case awaits to completion before the
  * next starts.
  */
+import { giveIdentity } from '../utils/patient-identity';
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
 import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
@@ -315,6 +316,7 @@ describe('W3 — mutating tools, correct role, FOREIGN tenant resource (T091)', 
     });
 
     const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };
+    await giveIdentity(harness.app, seed.discoveryTenantId, conv.id);
     const result = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
       fullName: 'T091 Probe Visitor',
       phone: '+966555880000',

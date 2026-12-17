@@ -45,6 +45,11 @@ import { PRICING_STATUS } from './cost/ai-price-catalog.service';
 import { AiRequestExecutionService } from './idempotency/ai-request-execution.service';
 import { AiModelRouterService } from './routing/ai-model-router.service';
 import { SystemSettingService } from '../platform/system-setting.service';
+import { AI_TOOL_SURFACE, toolSurfaceFor } from './tools/ai-tool-surface';
+import {
+  extractPatientIdentity,
+  sealPatientIdentity,
+} from '../public-booking/booking-patient-identity';
 import { AiTurnAccounting } from './execution/ai-turn-accounting';
 import { AiTimelineMirror } from './execution/ai-timeline-mirror';
 import { AiTurnGuards } from './execution/ai-turn-guards';
@@ -312,7 +317,7 @@ export class AiExecutionService {
     | { kind: 'scope'; response: OutOfScopeResponse }
     | { kind: 'ready'; plan: TurnPlan }
   > {
-    const { tenantId, aiConversationId, dto, channel, requestKey } = p;
+    const { tenantId, aiConversationId, channel, requestKey } = p;
     const aiConv = await this.aiConversations.findOne({
       where: { id: aiConversationId, tenant: { id: tenantId } },
       relations: { agent: true, conversation: true },
@@ -380,6 +385,11 @@ export class AiExecutionService {
     // the HTTP path) — repeated here so a QUEUED/worker-triggered call into this
     // same seam is covered too.
     await this.subscriptions.assertBillableActionAllowed(tenantId);
+
+    // From here on the message no longer contains a patient's ID number: it is
+    // taken out before anything stores it, retrieves with it or sends it.
+    p.dto = await this.capturePatientIdentity(p, logicalChannel);
+    const { dto } = p;
 
     // HOW this turn is processed — resolved BEFORE the quota reservation and
     // before a single token is spent, so a residency refusal (required region
@@ -502,6 +512,52 @@ export class AiExecutionService {
         userMessage,
       }),
     };
+  }
+
+  /**
+   * The National ID / Iqama a patient typed, taken out of their message and kept
+   * encrypted on the server-side booking session (`booking-patient-identity.ts`
+   * says why the model must never hold it). One place for both patient-facing
+   * assistants; a staff turn is left alone.
+   *
+   * A WhatsApp message is already on the inbox timeline, stored by the bridge
+   * before any AI decision, so that copy is masked too — after the number is
+   * safely kept, and only when the assistant is the one handling it: with a
+   * person handling the chat, staff still see what the patient wrote.
+   */
+  private async capturePatientIdentity(
+    p: {
+      tenantId: string;
+      aiConversationId: string;
+      dto: SendMessageDto;
+      origin?: TurnOrigin;
+    },
+    channel: string,
+  ): Promise<SendMessageDto> {
+    if (
+      toolSurfaceFor(this.ctx.getUser(), channel) ===
+      AI_TOOL_SURFACE.CLINIC_STAFF
+    ) {
+      return p.dto;
+    }
+    const { text, identity } = extractPatientIdentity(p.dto.content);
+    if (text === p.dto.content) return p.dto;
+    // Two different numbers in one message: none is kept, the patient is asked.
+    if (identity) {
+      await this.bookingContext.patchSelection(p.tenantId, p.aiConversationId, {
+        patientIdentity: sealPatientIdentity(identity),
+      });
+    }
+    if (p.origin?.waMessageId) {
+      await this.timeline
+        .maskInboundContent(p.tenantId, p.origin.waMessageId, text)
+        .catch(() =>
+          this.logger.warn(
+            `could not mask an ID number on the timeline (conversation ${p.aiConversationId})`,
+          ),
+        );
+    }
+    return { ...p.dto, content: text };
   }
 
   /**

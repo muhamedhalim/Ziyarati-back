@@ -13,6 +13,12 @@ import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import {
+  ASK_FOR_IDENTITY,
+  describePatientIdentity,
+  readPatientIdentity,
+} from './booking-patient-identity';
+import { aiBookingRequiresVerifiedPatient } from './verified-booking-handoff';
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
 import {
@@ -296,6 +302,7 @@ export class PublicBookingContextService {
       | 'selectedCategoryId'
       | 'bookingHasInsurance'
       | 'lastBooking'
+      | 'patientIdentity'
     >,
   ): Promise<AiSession> {
     return this.sessions.patch(conversationTenantId, aiConversationId, patch);
@@ -481,6 +488,24 @@ export class PublicBookingContextService {
       );
     }
 
+    // A guest who must verify by phone in the booking panel is not asked here.
+    const asksIdentity = !aiBookingRequiresVerifiedPatient();
+    const identity = readPatientIdentity(session);
+    const booked = session.patientIdentity?.bookedFor;
+    if (asksIdentity && identity) {
+      lines.push(
+        `patient ID: ${describePatientIdentity(identity)} received — never ask for it again.`,
+      );
+    } else if (asksIdentity && booked && booked.tenantId === clinicId) {
+      lines.push(
+        'patient ID: already on record from the booking made in this chat; ask for an ID only to book for a different person.',
+      );
+    }
+    const finish =
+      !asksIdentity || identity
+        ? 'Confirm these details with the visitor and continue to book_public_appointment.'
+        : `Confirm these details with the visitor, get their full name, then book_public_appointment. ${booked ? '' : ASK_FOR_IDENTITY}`.trim();
+
     // Stage-aware: continue from where the visitor already is (the booking page or an earlier
     // turn), never restart the journey or re-ask for anything listed above.
     const hasServices =
@@ -490,7 +515,7 @@ export class PublicBookingContextService {
       ? 'Online booking at this clinic is not available right now. Keep helping the visitor with this clinic: answer questions about its services, doctors, branches, hours and location (get_clinic_details, get_branch_info and the clinic Knowledge). Do NOT call select_branch, search_public_availability, select_slot or book_public_appointment for this clinic. If the visitor wants to book, say kindly that online booking is unavailable for this clinic at the moment and offer two options: contacting the clinic directly, or finding another clinic to book online (search_clinics). Never speculate about the reason.'
       : branch
         ? hasServices && hasDoctor && session.selectedStartAt
-          ? 'Clinic, branch, service(s), doctor and time are ALL selected — do not ask for any of them again. Confirm these details with the visitor and continue to book_public_appointment.'
+          ? `Clinic, branch, service(s), doctor and time are ALL selected — do not ask for any of them again. ${finish}`
           : hasServices && hasDoctor
             ? 'Service(s) and doctor are already selected — go straight to search_public_availability and offer real free times. Do NOT ask for the clinic, branch, service or doctor again.'
             : hasDoctor

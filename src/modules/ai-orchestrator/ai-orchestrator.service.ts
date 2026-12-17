@@ -10,7 +10,14 @@ import type { SendMessageDto } from '../ai/dto/send-message.dto';
 import { ConversationSessionService } from './conversation-session.service';
 import { AgentRouterService } from './agent-router.service';
 import { AiMemoryService } from '../ai-memory/ai-memory.service';
-import { AI_CHANNEL, AI_CHANNELS, AiChannel, AiSession } from './ai-channel.constants';
+import {
+  AI_CHANNEL,
+  AI_CHANNELS,
+  AiChannel,
+  AiSession,
+  sessionForClient,
+} from './ai-channel.constants';
+import { extractPatientIdentity } from '../public-booking/booking-patient-identity';
 import { AppError, ErrorCode } from '../../common/errors';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { ConfigService } from '@nestjs/config';
@@ -555,14 +562,17 @@ export class AiOrchestratorService {
     await this.sessions.patch(tenantId, conv.id, {
       context: { ...(current.context ?? {}), recalledMemories: [] },
     });
-    const session = await this.sessions.get(tenantId, conv.id);
+    // Part of the response envelope: never carries the patient's ID number.
+    const session = sessionForClient(
+      await this.sessions.get(tenantId, conv.id),
+    );
     const memoryLoader = memoryEnabled
       ? async () => {
           const recalled = await this.memory
             .recall(
               tenantId,
               {
-                query: input.content,
+                query: extractPatientIdentity(input.content).text,
                 limit: 5,
                 customerId: current.context?.customerId as string | undefined,
               },

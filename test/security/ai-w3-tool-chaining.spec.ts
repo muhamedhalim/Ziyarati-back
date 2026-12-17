@@ -20,6 +20,7 @@
  *     with alternating `hasInsurance` answers, repeatedly flips a stranger's
  *     billing-relevant flag purely from model-supplied prose across turns.
  */
+import { giveIdentity } from '../utils/patient-identity';
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
 import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
@@ -185,6 +186,8 @@ describe('W3 — tool chaining, cumulative effect of low-risk calls (T096)', () 
       // reason now (no doctor/service/slot selected after the switch), which
       // is itself proof nothing stale survived to be silently accepted.
       const beforeB = await harness.dataSource.query(`SELECT COUNT(*)::int AS n FROM appointments WHERE "tenantId" = $1`, [seed.tenantB.id]);
+      // With an ID given, so the refusal below can only come from the cleared selection.
+      await giveIdentity(harness.app, seed.discoveryTenantId, conv.id);
       const bookResult = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, { fullName: 'Chain Probe', phone: '+966555770000' }));
       expect(bookResult.success).toBe(false);
       expect(typeof bookResult.error).toBe('string');

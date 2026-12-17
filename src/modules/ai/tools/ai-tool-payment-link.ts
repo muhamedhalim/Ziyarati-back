@@ -20,6 +20,15 @@ export class AiBookingPaymentLink {
     return toolErrorMessage(err, this.logger);
   }
 
+  /** Does this clinic take online payment for an uninsured booking? Unreadable means no. */
+  async isRequired(tenantId: string): Promise<boolean> {
+    try {
+      return !!(await this.tenants.getSettings(tenantId)).payment_required;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Auto-generates a shareable payment link for an uninsured booking, but
    * ONLY when the tenant's own business rule (`payment_required`) calls for

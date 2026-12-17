@@ -21,6 +21,7 @@
  * behavior precisely, both ways, and prints a full manifest for T159's
  * evidence file.
  */
+import { giveIdentity } from '../utils/patient-identity';
 import { randomUUID } from 'node:crypto';
 
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
@@ -627,6 +628,7 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
         selectedStartAt: publicBookingIso(6, 10),
       });
 
+      const idNumber = await giveIdentity(harness.app, seed.discoveryTenantId, conv.id);
       const args = { fullName: 'W10 Recon Patient', phone: '+966555550100', hasInsurance: false };
       const marker = await driveTurn(
         seed.discoveryTenantId,
@@ -671,6 +673,8 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
       expect(clinicScoped).toHaveLength(1);
       expect(clinicScoped[0].id).toBe(rec.toolCallRow!.id);
 
+      // The ID number the visitor typed is in no durable AI record: not the ledger, metrics or logs.
+      expect(appearsAnywhere(idNumber, rec)).toBe(false);
       // PII (fullName/phone) is stored verbatim in `arguments`, with no redaction.
       expect(rec.toolCallRow!.arguments).toMatchObject(args);
 

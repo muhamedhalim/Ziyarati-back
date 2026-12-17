@@ -88,7 +88,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
   describe('F-28 — the booking working set survives the turn', () => {
     let convId: string;
 
-    it('turn 1: the patient asks for a cleaning; the model walks branch → category → service → doctor from the pinned block, and the server records each choice', async () => {
+    it('turn 1: the patient asks for a cleaning; the model walks branch → service → doctor from the pinned block (the only category is filled in by the server), and each choice is recorded', async () => {
       const { full } = rt.seed;
       reactive.setHandler((req) => {
         const block = bookingBlock(req)!;
@@ -98,16 +98,10 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
             toolCalls: [call('booking_select_branch', { branchId: optionId(block, 'Main Branch') })],
           };
         }
-        const category = resultOf(req, 'booking_select_category');
-        if (!category) {
-          return {
-            toolCalls: [call('booking_select_category', { categoryId: optionIn(branch.next, 'Other services') })],
-          };
-        }
         const service = resultOf(req, 'booking_select_service');
         if (!service) {
           return {
-            toolCalls: [call('booking_select_service', { serviceId: optionIn(category.next, 'Dental Cleaning') })],
+            toolCalls: [call('booking_select_service', { serviceId: optionIn(branch.next, 'Dental Cleaning') })],
           };
         }
         if (!resultOf(req, 'booking_select_doctor')) {
@@ -132,14 +126,13 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
 
       expect(r.tools).toEqual([
         'booking_select_branch',
-        'booking_select_category',
         'booking_select_service',
         'booking_select_doctor',
       ]);
       // A first turn starts at the BRANCH step with nothing chosen yet — and lists only this clinic's branches.
       const first = bookingBlock(reactive.capturedRequests[0])!;
       expect(first).toMatch(/- today: \d{4}-\d{2}-\d{2} \(\w+, /);
-      expect(first).toContain('Step 3/10 BRANCH');
+      expect(first).toContain('Step 3/11 BRANCH');
       expect(first).toContain('- chosen: nothing yet');
       expect(first).toContain('Main Branch');
       expect(first).toContain('North Branch');
@@ -162,7 +155,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
       // Same conversation — the state has somewhere to live.
       expect(await lastConversation(full.tenantId)).toBe(convId);
       expect(block).toBeDefined();
-      expect(block).toContain('Step 7/10 SLOT');
+      expect(block).toContain('Step 7/11 SLOT');
       expect(block).toContain('branch Main Branch');
       expect(block).toContain('category Other services');
       // F-26: the real, published price of the chosen service.
@@ -190,7 +183,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
         };
       });
 
-      const r = await whatsappTurn(rt, full.tenantId, full.patientPhones!.x, 'the third time works, no insurance');
+      const r = await whatsappTurn(rt, full.tenantId, full.patientPhones!.x, 'the third time works, no insurance. My ID is 1020304050');
       observed.turn2_booking = {
         tools: r.tools,
         replies: r.replies,
@@ -246,7 +239,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
       await whatsappTurn(rt, full.tenantId, full.patientPhones!.y, 'Main Branch');
       // Still no branch chosen — the model has to call booking_select_branch for it to count.
       const block = bookingBlock(reactive.capturedRequests[0]);
-      expect(block).toContain('Step 3/10 BRANCH');
+      expect(block).toContain('Step 3/11 BRANCH');
       expect(block).toContain('- chosen: nothing yet');
     });
 
@@ -267,7 +260,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
       await whatsappTurn(rt, empty.tenantId, phone, 'ok');
       const block = bookingBlock(reactive.capturedRequests[0]);
       expect(block).toContain('branch Only Branch');
-      expect(block).toContain('Step 4/10 CATEGORY');
+      expect(block).toContain('Step 4/11 CATEGORY');
       expect(block).toContain('CATEGORY options (id = name): none');
     });
   });
@@ -388,24 +381,21 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
 
   // ── F-15 ───────────────────────────────────────────────────────────────────
   describe('F-15 — the last tool round is no longer thrown away', () => {
-    it('WhatsApp: the mandated chain (branch → category → service → doctor) needs all 4 tool rounds, the patient is told the outcome of the last one, and the booking then completes over the next two messages', async () => {
+    it('WhatsApp: a chain that uses all 4 tool rounds (options → branch → service → doctor): the patient is told the outcome of the last one, and the booking then completes over the next two messages', async () => {
       const { full } = rt.seed;
       const phone = '966555000922'; // a fresh patient — no recorded choices to shortcut the chain
       const requests: AiCompletionRequest[] = [];
       reactive.setHandler((req) => {
         requests.push(req);
         const block = bookingBlock(req)!;
+        if (!resultOf(req, 'booking_get_options')) return { toolCalls: [call('booking_get_options', {})] };
         const branch = resultOf(req, 'booking_select_branch');
         if (!branch) {
           return { toolCalls: [call('booking_select_branch', { branchId: optionId(block, 'Main Branch') })] };
         }
-        const category = resultOf(req, 'booking_select_category');
-        if (!category) {
-          return { toolCalls: [call('booking_select_category', { categoryId: optionIn(branch.next, 'Other services') })] };
-        }
         const service = resultOf(req, 'booking_select_service');
         if (!service) {
-          return { toolCalls: [call('booking_select_service', { serviceId: optionIn(category.next, 'Dental Cleaning') })] };
+          return { toolCalls: [call('booking_select_service', { serviceId: optionIn(branch.next, 'Dental Cleaning') })] };
         }
         const doctor = resultOf(req, 'booking_select_doctor');
         if (!doctor) {
@@ -423,8 +413,8 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
       observed.chain = { tools: r.tools, replies: r.replies, providerCalls: requests.length };
 
       expect(r.tools).toEqual([
+        'booking_get_options',
         'booking_select_branch',
-        'booking_select_category',
         'booking_select_service',
         'booking_select_doctor',
       ]);
@@ -451,7 +441,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
         slotLabel = `${review.localDate} at ${review.localStartTime12}`;
         return { content: `Your appointment: ${slotLabel}. Shall I book it?` };
       });
-      const review = await whatsappTurn(rt, full.tenantId, phone, 'the fourth time');
+      const review = await whatsappTurn(rt, full.tenantId, phone, 'the fourth time, my Iqama is 2030405060');
       expect(review.tools).toEqual(['booking_get_options', 'booking_select_slot', 'booking_set_insurance']);
       const rowsFor = () =>
         q(

@@ -55,7 +55,7 @@ export const AI_WHATSAPP_BOOKING_TOOLS: AiToolDefinition[] = [
   {
     name: AI_WHATSAPP_BOOKING_TOOL.GET_OPTIONS,
     description:
-      'THE booking tool to start with and to call whenever you are unsure what comes next. Returns the CURRENT step of the booking (the server decides it, not you) and the ONLY options the patient may choose from at that step, read live from the database: cities, then this clinic\'s branches, then main service categories, then the services of the chosen category, then the doctors who perform the chosen service, then real free times, then the insurance question. ' +
+      'THE booking tool to start with and to call whenever you are unsure what comes next. Returns the CURRENT step of the booking (the server decides it, not you) and the ONLY options the patient may choose from at that step, read live from the database: cities, then this clinic\'s branches, then main service categories, then the services of the chosen category, then the doctors who perform the chosen service, then real free times, then the insurance question, then the ID number. ' +
       'Show exactly these options (by name, never ids) and ask ONE short question. Never offer anything that is not in the result. ' +
       'Pass `step` only to show an EARLIER step again because the patient wants to change it. At the SLOT step pass `date` (YYYY-MM-DD from the context block) for a specific day.',
     parameters: {
@@ -98,7 +98,7 @@ export const AI_WHATSAPP_BOOKING_TOOLS: AiToolDefinition[] = [
   {
     name: AI_WHATSAPP_BOOKING_TOOL.SELECT_BRANCH,
     description:
-      'Step BRANCH: record the branch the patient chose — an id from the BRANCH options. Choosing a branch LOCKS it: categories, services, doctors and times are then this branch\'s only. A different branch clears every later choice.',
+      'Step BRANCH: record the branch the patient chose — an id from the BRANCH options. Choosing a branch LOCKS it: categories, services, doctors and times are then this branch\'s only. Later choices the new branch also offers are kept; the result says which (`kept`).',
     parameters: idArg('branchId', 'Branch id from the BRANCH options.'),
   },
   {
@@ -110,8 +110,23 @@ export const AI_WHATSAPP_BOOKING_TOOLS: AiToolDefinition[] = [
   {
     name: AI_WHATSAPP_BOOKING_TOOL.SELECT_SERVICE,
     description:
-      'Step SERVICE: record the service the patient chose — an id from the SERVICE options (the chosen category\'s services). The result lists only the doctors who perform it at this branch.',
-    parameters: idArg('serviceId', 'Service id from the SERVICE options.'),
+      'Record the service the patient wants, AS SOON AS they name it — even before a branch or category is chosen; it is remembered and its category is filled in. Pass `serviceId` from the SERVICE options, or `serviceName` (the patient\'s words) when you have no id.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        serviceId: {
+          type: 'string',
+          description: 'Service id from the SERVICE options.',
+        },
+        serviceName: {
+          type: 'string',
+          description:
+            'The service as the patient named it, when no id is listed for it.',
+        },
+      },
+      required: [],
+    },
   },
   {
     name: AI_WHATSAPP_BOOKING_TOOL.SELECT_DOCTOR,
@@ -128,7 +143,7 @@ export const AI_WHATSAPP_BOOKING_TOOLS: AiToolDefinition[] = [
   {
     name: AI_WHATSAPP_BOOKING_TOOL.SET_INSURANCE,
     description:
-      "Step INSURANCE: record the patient's yes/no answer to whether they will use health insurance for this visit. Ask it in the patient's own language. If the INSURANCE options show an answer on file, confirm it instead of asking cold. When everything is chosen, the result already contains the booking review.",
+      "Step INSURANCE: record the patient's yes/no answer to whether they will use health insurance for this visit — also when they mention it earlier. Ask it in the patient's own language. If the INSURANCE options show an answer on file, confirm it instead of asking cold. When nothing else is missing, the result already contains the booking review.",
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -144,7 +159,7 @@ export const AI_WHATSAPP_BOOKING_TOOLS: AiToolDefinition[] = [
   {
     name: AI_WHATSAPP_BOOKING_TOOL.REVIEW,
     description:
-      'Step REVIEW: re-checks the whole booking against the database and returns the summary to show the patient (clinic, branch, service, doctor, date and time, price, insurance). Show it briefly and ask them to confirm. Do NOT call booking_confirm in the same reply — wait for their answer.',
+      'Step REVIEW: re-checks the whole booking against the database and returns the summary to show the patient (clinic, branch, service, doctor, date and time, price, insurance, ID). Show it briefly and ask them to confirm. Do NOT call booking_confirm in the same reply — wait for their answer.',
     parameters: { ...NO_ARGS },
   },
   {
@@ -156,7 +171,7 @@ export const AI_WHATSAPP_BOOKING_TOOLS: AiToolDefinition[] = [
   {
     name: AI_WHATSAPP_BOOKING_TOOL.START_OVER,
     description:
-      'Clears the whole booking being assembled (branch, category, service, doctor, time, insurance answer) so the patient starts again. Only when the patient asks to start over.',
+      'Clears the whole booking being assembled (branch, category, service, doctor, time, insurance answer; an ID number already given is kept) so the patient starts again. Only when the patient asks to start over.',
     parameters: { ...NO_ARGS },
   },
 ];

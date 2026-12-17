@@ -172,6 +172,25 @@ export class ConversationExecutionService {
   }
 
   /**
+   * Replaces the stored text of an inbound channel message (found by its
+   * provider id) with one that no longer contains the patient's ID number.
+   */
+  async maskInboundContent(
+    tenantId: string,
+    waMessageId: string,
+    content: string,
+  ): Promise<void> {
+    await this.messages.update(
+      {
+        tenant: { id: tenantId },
+        wa_message_id: waMessageId,
+        sender_type: SENDER_TYPE.CUSTOMER,
+      },
+      { content },
+    );
+  }
+
+  /**
    * Persist a non-interactive-send channel message (CUSTOMER inbound, BOT/AI
    * reply, SYSTEM note, or an AGENT message that arrived from OUTSIDE
    * ZiyaraTech's own send path — see `senderType` note below) into the

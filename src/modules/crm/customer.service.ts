@@ -66,6 +66,8 @@ export const CUSTOMER_CONSENT_AUDIT_ACTION = 'customer.consent.changed';
  */
 const canonicalPhone = (phone: string): string => toE164(phone) ?? phone;
 
+const PG_UNIQUE_VIOLATION = '23505';
+
 /** How many same-phone rows are compared by name when a public booking arrives. */
 const SAME_PHONE_LOOKUP_LIMIT = 20;
 
@@ -348,7 +350,7 @@ export class CustomerService {
     if (existing) return existing;
 
     try {
-      const created = await this.create(
+      return await this.createWithDocument(
         tenantId,
         {
           full_name: dependent.fullName,
@@ -358,17 +360,8 @@ export class CustomerService {
           national_id: nationalId ?? undefined,
           source: 'public_ai',
         } as CreateCustomerDto,
-        {},
+        dependent.nationalIdType,
       );
-      if (nationalId && dependent.nationalIdType) {
-        // The document type travels with the number (ZATCA treats a citizen's invoice differently).
-        await this.customers.update(
-          { id: created.id },
-          { national_id_type: dependent.nationalIdType },
-        );
-        created.national_id_type = dependent.nationalIdType;
-      }
-      return created;
     } catch (err) {
       if (
         err instanceof AppError &&
@@ -378,6 +371,154 @@ export class CustomerService {
       }
       const raced = await findExisting();
       if (raced) return raced;
+      throw err;
+    }
+  }
+
+  /** {@link create}, plus the document type that travels with the number (ZATCA treats a citizen's invoice differently). */
+  private async createWithDocument(
+    tenantId: string,
+    dto: CreateCustomerDto,
+    type?: IdentityDocumentType | null,
+  ): Promise<Customer> {
+    const created = await this.create(tenantId, dto, {});
+    if (dto.national_id && type) {
+      await this.customers.update(
+        { id: created.id },
+        { national_id_type: type },
+      );
+      created.national_id_type = type;
+    }
+    return created;
+  }
+
+  /**
+   * The clinic record for a website-assistant booking, where the visitor gives a
+   * name and a National ID / Iqama instead of a mobile number.
+   *
+   * The visitor is anonymous and nothing proves the number is theirs, so F-19's
+   * rule stands ({@link findOrCreateForBooking}): an existing record is used
+   * only when a second detail agrees with it, and is never changed here.
+   *   1. the document AND the name match a live patient → that record;
+   *   2. else, when a phone was volunteered, phone AND name match → that record;
+   *   3. else a new record, holding the document unless another patient already
+   *      does (it is unique per clinic).
+   * `identityOnRecord: false` means the number could not be put on the returned
+   * record; the caller leaves staff a note to check it. The visitor is never
+   * told, because that would reveal that the number belongs to a patient here.
+   *
+   * With no phone the column is stored empty (it is NOT NULL): the clinic then
+   * has no number to message or call, exactly as the sweeps already expect.
+   */
+  async findOrCreateForBookingByIdentity(
+    tenantId: string,
+    input: {
+      fullName: string;
+      identity: { type: IdentityDocumentType; number: string };
+      phone?: string;
+      email?: string;
+    },
+  ): Promise<{ customer: Customer; identityOnRecord: boolean }> {
+    const { number, type } = input.identity;
+    const phone = input.phone?.trim() ? canonicalPhone(input.phone.trim()) : '';
+
+    const look = async (): Promise<{
+      match?: { customer: Customer; identityOnRecord: boolean };
+      heldByAnother: boolean;
+    }> => {
+      const [id] = await this.liveIdsByNationalId(tenantId, number);
+      const holder = id
+        ? await this.customers.findOne({
+            where: { id, tenant: { id: tenantId } },
+          })
+        : null;
+      const wanted = normalizePersonName(input.fullName);
+      if (holder && wanted && normalizePersonName(holder.full_name) === wanted) {
+        return {
+          match: { customer: holder, identityOnRecord: true },
+          heldByAnother: false,
+        };
+      }
+      const same = await this.findSamePatient(
+        this.customers,
+        tenantId,
+        phone,
+        input.fullName,
+      );
+      return {
+        ...(same ? { match: { customer: same, identityOnRecord: false } } : {}),
+        heldByAnother: !!holder,
+      };
+    };
+
+    const create = async (heldByAnother: boolean, email?: string) => ({
+      customer: await this.createWithDocument(
+        tenantId,
+        {
+          full_name: input.fullName,
+          phone,
+          email,
+          national_id: heldByAnother ? undefined : number,
+          source: 'public_ai',
+        } as CreateCustomerDto,
+        type,
+      ),
+      identityOnRecord: !heldByAnother,
+    });
+
+    const first = await look();
+    if (first.match) return first.match;
+    const email = input.email?.trim() || undefined;
+    try {
+      return await create(first.heldByAnother, email);
+    } catch (err) {
+      // A plan cap is a real refusal, not a race: never retried or swallowed.
+      if (
+        err instanceof AppError &&
+        err.code === ErrorCode.USAGE_LIMIT_EXCEEDED
+      ) {
+        throw err;
+      }
+      // A concurrent booking inserted this person or took the number meanwhile…
+      const raced = await look();
+      if (raced.match) return raced.match;
+      // …or the email belongs to somebody else: book without it, as by phone.
+      if (email || raced.heldByAnother !== first.heldByAnother) {
+        return create(raced.heldByAnother);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Saves the ID a WhatsApp patient gave on the record bound to their own
+   * number. Fills an empty field only: a document already on file, or one that
+   * another patient of the clinic holds, is left as it is. Returns whether the
+   * record holds exactly this number afterwards.
+   */
+  async saveBookingIdentity(
+    tenantId: string,
+    customerId: string,
+    identity: { type: IdentityDocumentType; number: string },
+  ): Promise<boolean> {
+    const customer = await this.findOneOrThrow(tenantId, customerId);
+    if (customer.national_id) return customer.national_id === identity.number;
+    if (
+      (await this.liveIdsByNationalId(tenantId, identity.number)).some(
+        (id) => id !== customerId,
+      )
+    ) {
+      return false;
+    }
+    try {
+      await this.applyUpdate(tenantId, customerId, customer, {
+        national_id: identity.number,
+        national_id_type: identity.type,
+      } as UpdateCustomerDto);
+      return true;
+    } catch (err) {
+      // The unique index decides a race for the same number.
+      if ((err as { code?: string })?.code === PG_UNIQUE_VIOLATION) return false;
       throw err;
     }
   }

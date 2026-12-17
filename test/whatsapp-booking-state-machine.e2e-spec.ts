@@ -18,6 +18,7 @@
  * Like `whatsapp-ai-booking.e2e-spec.ts`, the model's own tool-calling loop is
  * out of scope: the dispatcher is driven directly with the calls a model makes.
  */
+import { giveIdentity } from './utils/patient-identity';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, cleanupTenant, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -345,7 +346,7 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     await e2e.app.close();
   }, 180_000);
 
-  it('walks the ten steps in order and books ONE appointment that the Appointments list AND the queue both show', async () => {
+  it('walks the eleven steps in order and books ONE appointment that the Appointments list AND the queue both show', async () => {
     const c = await conversation();
 
     const start = await c.call(T.GET_OPTIONS);
@@ -368,20 +369,24 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     ]);
 
     const service = await c.call(T.SELECT_SERVICE, { serviceId: A.cleaning });
-    expect(service.next.step).toBe('DOCTOR');
-    expect(service.next.options.map((o: Result) => o.id)).toEqual([A.omar]);
-
-    const doctor = await c.call(T.SELECT_DOCTOR, { staffId: A.omar });
-    expect(doctor.next.step).toBe('SLOT');
-    const slot = firstSlot(doctor.next);
+    // Omar is the only one who performs it here: filled in and said, not asked.
+    expect(service.autoSelected).toEqual({ doctor: 'Dr Omar' });
+    expect(service.next.step).toBe('SLOT');
+    const slot = firstSlot(service.next);
     expect(slot).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
     const chosen = await c.call(T.SELECT_SLOT, { startAt: slot });
     expect(chosen.next.step).toBe('INSURANCE');
 
     const insured = await c.call(T.SET_INSURANCE, { hasInsurance: false });
-    expect(insured.next).toMatchObject({ success: true, step: 'REVIEW' });
-    expect(insured.next.review).toMatchObject({
+    expect(insured.next).toMatchObject({ success: true, step: 'IDENTITY' });
+    expect((await c.call(T.CONFIRM)).success).toBe(false);
+
+    const idNumber = await giveIdentity(e2e.app, A.tenantId, c.id);
+    const reviewed = await c.call(T.REVIEW);
+    expect(JSON.stringify(reviewed)).not.toContain(idNumber);
+    expect(reviewed.review).toMatchObject({
+      patientId: `National ID ending ${idNumber.slice(-4)}`,
       branch: 'alpha Main',
       category: 'Dental',
       service: 'alpha Cleaning',
@@ -396,6 +401,13 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     c.nextTurn(); // the patient answers "yes"
     const booked = await c.call(T.CONFIRM);
     expect(booked).toMatchObject({ success: true, appointmentId: expect.any(String) });
+
+    // Saved on the patient's own record, and gone from the chat session.
+    expect(await customers.findOneOrThrow(A.tenantId, patientId)).toMatchObject({
+      national_id: idNumber,
+      national_id_type: 'NATIONAL_ID',
+    });
+    expect((await c.session()).patientIdentity).toBeNull();
 
     const rows = await e2e.dataSource.query(
       `SELECT id, "tenantId", "branchId", "staffId", "customerId", source, status
@@ -456,14 +468,14 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     await c.call(T.SELECT_CATEGORY, { categoryId: 'uncategorized' });
     await c.call(T.SELECT_SERVICE, { serviceId: A.checkup });
     // Checkup is ticked for Omar only.
-    expect(
-      (await c.call(T.GET_OPTIONS)).options.map((o: Result) => o.id),
-    ).toEqual([A.omar]);
+    expect((await c.session()).selectedDoctorId).toBe(A.omar);
     const doctor = await c.call(T.SELECT_DOCTOR, { staffId: A.omar });
     // A time after the first test's booking, so the two never collide.
     const slot = allSlots(doctor.next).slice(-1)[0];
     await c.call(T.SELECT_SLOT, { startAt: slot });
-    await c.call(T.SET_INSURANCE, { hasInsurance: true });
+    // The first test's booking put the ID on this patient's record: not asked again.
+    const review = await c.call(T.SET_INSURANCE, { hasInsurance: true });
+    expect(review.next).toMatchObject({ step: 'REVIEW', review: { patientId: 'on file' } });
     c.nextTurn();
     const first = await c.call(T.CONFIRM);
     const again = await c.call(T.CONFIRM);
@@ -487,18 +499,15 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     const c = await conversation();
     await c.call(T.SELECT_BRANCH, { branchId: A.main });
     await c.call(T.SELECT_CATEGORY, { categoryId: A.derma });
-    const service = await c.call(T.SELECT_SERVICE, { serviceId: A.laser });
-    expect(service.next.options.map((o: Result) => o.id)).toEqual([A.sara]);
+    await c.call(T.SELECT_SERVICE, { serviceId: A.laser });
+    expect((await c.session()).selectedDoctorId).toBe(A.sara);
     const wrong = await c.call(T.SELECT_DOCTOR, { staffId: A.omar });
     expect(wrong).toMatchObject({ success: false, errorCode: 'INVALID_CHOICE' });
   });
 
-  it('a service from another category, or before a category, is refused', async () => {
+  it('a service id from another category is refused', async () => {
     const c = await conversation();
     await c.call(T.SELECT_BRANCH, { branchId: A.main });
-    expect((await c.call(T.SELECT_SERVICE, { serviceId: A.cleaning })).errorCode).toBe(
-      'STEP_OUT_OF_ORDER',
-    );
     await c.call(T.SELECT_CATEGORY, { categoryId: A.derma });
     const wrong = await c.call(T.SELECT_SERVICE, { serviceId: A.cleaning });
     expect(wrong).toMatchObject({ success: false, errorCode: 'INVALID_CHOICE' });
@@ -524,10 +533,32 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     const c = await conversation();
     const res = await c.call(T.SELECT_BRANCH, { branchId: A.north });
     // Omar does not work at North, so Dental and the uncategorised Checkup vanish.
-    expect(res.next.options.map((o: Result) => o.id)).toEqual([A.derma]);
+    expect((await c.session()).selectedCategoryId).toBe(A.derma);
+    expect(res.next.options.map((o: Result) => o.id)).toEqual([A.laser]);
   });
 
-  it('changing the branch resets category, service, doctor and time', async () => {
+  it('a service named first is asked for once: branch, category and doctor follow from it', async () => {
+    const c = await conversation();
+    const named = await c.call(T.SELECT_SERVICE, { serviceName: 'alpha cleaning' });
+    expect(named).toMatchObject({ success: true, remembered: { service: 'alpha Cleaning' } });
+    expect(named.next.step).toBe('BRANCH');
+    c.nextTurn(); // a later message: only what the server stored can help here
+    const branch = await c.call(T.SELECT_BRANCH, { branchId: A.main });
+    expect(branch.kept).toEqual(['service alpha Cleaning']);
+    expect(branch.next.step).toBe('SLOT');
+    expect(await c.session()).toMatchObject({
+      selectedCategoryId: A.dental,
+      selectedServiceIds: [A.cleaning],
+      selectedDoctorId: A.omar,
+    });
+    // Another clinic's service name finds nothing here.
+    const other = await conversation();
+    const foreign = await other.call(T.SELECT_SERVICE, { serviceName: 'beta Cleaning' });
+    expect(foreign.success).toBe(false);
+    expect(JSON.stringify(foreign)).not.toContain(B.cleaning);
+  });
+
+  it('changing the branch keeps the service, doctor and time that are valid there too', async () => {
     const c = await conversation();
     await c.call(T.SELECT_BRANCH, { branchId: A.main });
     await c.call(T.SELECT_CATEGORY, { categoryId: A.derma });
@@ -536,13 +567,25 @@ describe('WhatsApp booking state machine — real Postgres', () => {
     await c.call(T.SELECT_SLOT, { startAt: firstSlot(doctor.next) });
 
     const moved = await c.call(T.SELECT_BRANCH, { branchId: A.north });
-    expect(moved.next.step).toBe('CATEGORY');
+    expect(moved.kept).toEqual(['service alpha Laser', 'doctor', 'time']);
+    expect(moved.next.step).toBe('INSURANCE');
     expect(await c.session()).toMatchObject({
       selectedBranchId: A.north,
-      selectedCategoryId: null,
+      selectedCategoryId: A.derma,
+      selectedServiceIds: [A.laser],
+      selectedDoctorId: A.sara,
+      selectedStartAt: firstSlot(doctor.next),
+    });
+
+    // ...and one that is NOT offered there is dropped, and said.
+    const d = await conversation();
+    await d.call(T.SELECT_BRANCH, { branchId: A.main });
+    await d.call(T.SELECT_SERVICE, { serviceName: 'alpha Cleaning' });
+    const gone = await d.call(T.SELECT_BRANCH, { branchId: A.north });
+    expect(gone.serviceNotOfferedHere).toBe(true);
+    expect(await d.session()).toMatchObject({
       selectedServiceIds: null,
       selectedDoctorId: null,
-      selectedStartAt: null,
     });
   });
 

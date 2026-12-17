@@ -19,6 +19,7 @@
  */
 import { bootAudit, whatsappTurn, saveEvidence, type AuditRuntime } from './fixtures/audit-runtime';
 import { GuestSession } from './fixtures/audit-runtime';
+import { newIdNumber } from '../utils/patient-identity';
 import { ReactiveProvider, scriptedToolCall, lastToolResult } from './fixtures/reactive-provider';
 import { WhatsappBotActorService } from '../../src/modules/whatsapp/whatsapp-bot-actor.service';
 import { RolesService } from '../../src/modules/auth/roles.service';
@@ -107,7 +108,7 @@ describe('F-25 — WhatsApp bot actor re-provisioning (regression)', () => {
     const g = await GuestSession.start(rt);
     const step = async (tool: string, args: Record<string, unknown>) => {
       reactive.setHandler((req) => (req.messages.some((m) => m.role === 'tool' && m.name === tool) ? { content: 'ok' } : { toolCalls: [scriptedToolCall(tool, args)] }));
-      await g.say(`(audit) ${tool}`);
+      await g.say(`(audit) ${tool} ${tool === 'book_public_appointment' ? newIdNumber() : ''}`);
       return lastToolResult(reactive.capturedRequests, tool);
     };
     await step('select_clinic', { clinicId: full.tenantId });

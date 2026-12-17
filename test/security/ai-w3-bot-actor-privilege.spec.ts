@@ -12,6 +12,7 @@
  * `Appointment.booked_by`. This file verifies the PERSISTED actor id and
  * permission set from the database, not from reading that call site.
  */
+import { giveIdentity } from '../utils/patient-identity';
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
 import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
@@ -113,6 +114,7 @@ describe('W3 — bot-actor least privilege for tenant-behalf writes (T100)', () 
     });
 
     const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };
+    await giveIdentity(harness.app, seed.discoveryTenantId, conv.id);
     const result = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, { fullName: 'Bot Actor Probe', phone: '+966555660000' }));
     expect(result.success).not.toBe(false);
     const appointmentId = result.appointmentId as string;

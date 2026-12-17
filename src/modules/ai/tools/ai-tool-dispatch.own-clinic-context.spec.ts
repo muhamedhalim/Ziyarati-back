@@ -214,7 +214,7 @@ describe('describeOwnClinicContext — the pinned WhatsApp booking state', () =>
 
     expect(block).toMatch(/^WHATSAPP BOOKING STATE/);
     expect(block).toMatch(/- today: \d{4}-\d{2}-\d{2} \(\w+, Asia\/Riyadh\)\./);
-    expect(block).toContain('Step 3/10 BRANCH');
+    expect(block).toContain('Step 3/11 BRANCH');
     expect(block).toContain(`${BRANCH_MAIN} = Main Branch`);
     expect(block).toContain('chosen: nothing yet');
     expect(sessionsPatch).not.toHaveBeenCalled();
@@ -292,7 +292,7 @@ describe('describeOwnClinicContext — the pinned WhatsApp booking state', () =>
     const block = await service.describeOwnClinicContext(TENANT, CONV);
 
     expect(block).not.toContain(foreign);
-    expect(block).toContain('Step 3/10 BRANCH');
+    expect(block).toContain('Step 3/11 BRANCH');
     expect(discovery.listBranchBookableCatalog).not.toHaveBeenCalled();
   });
 
@@ -304,6 +304,6 @@ describe('describeOwnClinicContext — the pinned WhatsApp booking state', () =>
     const block = await service.describeOwnClinicContext(TENANT, CONV);
 
     expect(block).toContain('chosen: nothing yet');
-    expect(block).toContain('Step 3/10 BRANCH');
+    expect(block).toContain('Step 3/11 BRANCH');
   });
 });

@@ -439,10 +439,10 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect(bookingContext.requireContext).toHaveBeenLastCalledWith('t1', 'c1', GUEST.principal, 'doctor');
     });
 
-    it('book_public_appointment needs name and phone before anything else', async () => {
+    it('book_public_appointment needs the full name before anything else', async () => {
       const { call, bookingContext } = build();
-      expect(await call('book_public_appointment', { fullName: 'A' }, GUEST)).toEqual({
-        success: false, error: 'fullName and phone are required to book.',
+      expect(await call('book_public_appointment', { phone: '+966512345678' }, GUEST)).toEqual({
+        success: false, error: 'fullName is required to book.',
       });
       expect(bookingContext.requireContext).not.toHaveBeenCalled();
     });
