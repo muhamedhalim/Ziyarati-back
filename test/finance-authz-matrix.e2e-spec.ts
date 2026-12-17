@@ -39,7 +39,7 @@ import { FinancePeriodsController } from '../src/modules/finance-periods/finance
 import { FinanceSettingsController } from '../src/modules/finance-periods/finance-settings.controller';
 import { FinancialAnalyticsController } from '../src/modules/analytics/financial-analytics.controller';
 import { InvoiceController } from '../src/modules/payments/invoice.controller';
-import { StaffController } from '../src/modules/staff/staff.controller';
+import { StaffSelfController } from '../src/modules/staff/staff-self.controller';
 
 const API = '/api/v1';
 const P = PERMISSION;
@@ -162,7 +162,7 @@ const ROUTES: RouteUnderTest[] = [
     InvoiceController,
     (p) => /\/void$/.test(p) || /uninvoiced-visits$/.test(p),
   ),
-  ...routesOf(StaffController, (p) => /\/me\/compensation\//.test(p)),
+  ...routesOf(StaffSelfController, (p) => /\/me\/compensation\//.test(p)),
 ];
 
 describe('Finance — role × route authorization matrix (spec 018 T124)', () => {
@@ -288,7 +288,11 @@ describe('Finance — role × route authorization matrix (spec 018 T124)', () =>
 
   it('a doctor reaches only their own statement, never another doctor’s', async () => {
     const own = ROUTES.filter((r) => /\/me\/compensation\//.test(r.path));
-    expect(own.length).toBe(2);
+    // Pinned by name: if these move to another controller, point `ROUTES` at it.
+    expect(own.map((r) => r.label).sort()).toEqual([
+      'GET /staff/me/compensation/payouts',
+      'GET /staff/me/compensation/statement',
+    ]);
     for (const r of own)
       expect((await call(r, tokens.doctor)).status).not.toBe(403);
     const others = ROUTES.filter((r) => r.path.startsWith('/compensation/'));

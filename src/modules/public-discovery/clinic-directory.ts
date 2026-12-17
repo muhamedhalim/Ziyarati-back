@@ -400,7 +400,8 @@ export class ClinicDirectoryService {
    *    unreviewed text must not be);
    *  - `specialties` from `tenant_specialties` (active specialties only);
    *  - `branches[].location` (both coordinates or null) and `branches[].hours`
-   *    (the branch's `working_hours` rows; a day with no row is unpublished).
+   *    (the branch's `working_hours` rows; once a branch has any, a weekday with
+   *    no row is returned as closed, and a branch with none has no entries).
    * `ratingSummary` joins with verified reviews (T062). Extend, never replace.
    * Still open: `doctors[].avatarUrl` is absent.
    */

@@ -807,8 +807,15 @@ describe('Public clinic detail v2 (T036) on real rows', () => {
       expect(draft.specialties[0].slug).toMatch(/^dent-/);
       const [branch] = draft.branches.items;
       expect(branch.location).toEqual({ lat: 24.7, lng: 46.7 });
+      // D1: the fixture lists Sunday only, so the other six weekdays are closed.
       expect(branch.hours).toEqual([
         { dayOfWeek: 0, open: '09:00', close: '17:00', closed: false },
+        ...[1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+          dayOfWeek,
+          open: null,
+          close: null,
+          closed: true,
+        })),
       ]);
       expect(await discovery().resolveClinicCoverSource(slug)).toBeNull();
 
