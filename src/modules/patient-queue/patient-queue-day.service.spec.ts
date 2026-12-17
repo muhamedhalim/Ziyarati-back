@@ -161,6 +161,34 @@ describe('PatientQueueService — daily board + attendance', () => {
       expect(where.branch).toEqual({ id: BRANCH });
     });
 
+    it.each([
+      ['recorded', '0123456789', '0123456789'],
+      ['not recorded', null, null],
+    ])(
+      "carries the patient's ID number (%s) from the already-loaded customer relation",
+      async (_case, stored, expected) => {
+        branches.findOne.mockResolvedValueOnce({ id: BRANCH, timezone: TZ });
+        appointments.find.mockResolvedValueOnce([
+          appt('a1', new Date('2026-11-11T07:00:00Z'), {
+            customer: { id: 'c-a1', full_name: 'Patient a1', national_id: stored },
+          }),
+        ]);
+        entries.find.mockResolvedValueOnce([]);
+
+        const res = await service.day(TENANT, OWNER, {
+          branchId: BRANCH,
+          date: '2026-11-11',
+        } as any);
+
+        expect(res.data[0].customer).toEqual({
+          id: 'c-a1',
+          fullName: 'Patient a1',
+          nationalId: expected,
+        });
+        expect(appointments.find).toHaveBeenCalledTimes(1);
+      },
+    );
+
     it('a future day is not "today" (actions are read-only there)', async () => {
       branches.findOne.mockResolvedValueOnce({ id: BRANCH, timezone: TZ });
       appointments.find.mockResolvedValueOnce([]);
@@ -207,6 +235,51 @@ describe('PatientQueueService — daily board + attendance', () => {
       expect(appointments.find.mock.calls[0][0].where.staff).toEqual({
         id: 'staff-9',
       });
+    });
+  });
+
+  describe('day() callerIsProvider', () => {
+    const staff = (userId: string, medical: boolean) => ({
+      id: 's1',
+      is_medical_provider: medical,
+      user: { id: userId, full_name: 'Dr A' },
+    });
+    const flag = async (
+      caller: { id: string; permissions: string[] },
+      assigned: unknown,
+    ) => {
+      branches.findOne.mockResolvedValueOnce({ id: BRANCH, timezone: TZ });
+      staffScope.resolveOwnStaffId.mockResolvedValue('s1');
+      appointments.find.mockResolvedValueOnce([
+        appt('a1', new Date('2026-11-11T07:00:00Z'), { staff: assigned }),
+      ]);
+      entries.find.mockResolvedValueOnce([]);
+      const res = await service.day(TENANT, caller, {
+        branchId: BRANCH,
+        date: '2026-11-11',
+      } as any);
+      return res.data[0].callerIsProvider;
+    };
+
+    it.each([
+      ['owner who gives care, own visit', OWNER, staff(USER, true), true],
+      [
+        'owner who gives care, a doctor visit',
+        OWNER,
+        staff('other', true),
+        false,
+      ],
+      ['owner with the care profile off', OWNER, staff(USER, false), false],
+      ['doctor, own visit', DOCTOR, staff(DOCTOR.id, true), true],
+      ['visit with no staff', OWNER, null, false],
+      [
+        'staff row with no user',
+        OWNER,
+        { id: 's1', is_medical_provider: true },
+        false,
+      ],
+    ])('%s → %s', async (_name, caller, assigned, expected) => {
+      await expect(flag(caller, assigned)).resolves.toBe(expected);
     });
   });
 

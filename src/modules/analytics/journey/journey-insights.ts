@@ -256,10 +256,11 @@ function dataQualityRules(
       invalid: o.arrival_invalid,
     },
     {
+      // The stage shows check-in → consultation start (see shapeStages).
       key: 'WAIT_FOR_CALL',
-      metric: 'journey.wait_for_call',
-      n: o.wait_call_n,
-      invalid: o.wait_call_invalid,
+      metric: 'journey.wait_to_start',
+      n: o.wait_start_n,
+      invalid: o.wait_start_invalid,
     },
     {
       key: 'CALL_TO_START',
@@ -1088,14 +1089,15 @@ function bottleneckStageRecommendation(
   o: JourneyOverallRow,
   kpis: JourneyKpis,
 ): JourneyInsight | null {
-  const waitCallP50 = kpis.waitForCall.suppressed ? null : kpis.waitForCall.p50;
+  // WAIT_FOR_CALL is the "Waiting for doctor" stage: check-in → start.
+  const waitP50 = kpis.waitToStart.suppressed ? null : kpis.waitToStart.p50;
   const callStartP50 = kpis.callToStart.suppressed
     ? null
     : kpis.callToStart.p50;
-  if (waitCallP50 == null && callStartP50 == null) return null;
+  if (waitP50 == null && callStartP50 == null) return null;
   const [stage, p50] =
-    (waitCallP50 ?? -Infinity) >= (callStartP50 ?? -Infinity)
-      ? (['WAIT_FOR_CALL', waitCallP50] as const)
+    (waitP50 ?? -Infinity) >= (callStartP50 ?? -Infinity)
+      ? (['WAIT_FOR_CALL', waitP50] as const)
       : (['CALL_TO_START', callStartP50] as const);
   if (p50 == null || p50 < T.BOTTLENECK_MIN_MINUTES) return null;
   if (
@@ -1111,7 +1113,7 @@ function bottleneckStageRecommendation(
     severity: JOURNEY_SEVERITY.INFO,
     metric:
       stage === 'WAIT_FOR_CALL'
-        ? 'journey.wait_for_call'
+        ? 'journey.wait_to_start'
         : 'journey.call_to_start',
     scope: { dimension: 'clinic', key: null, label: stage },
     observed: round1(p50),

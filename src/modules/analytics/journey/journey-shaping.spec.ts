@@ -293,6 +293,84 @@ describe('shapeStages', () => {
   });
 });
 
+describe('shapeStages — "Waiting for doctor" is check-in → consultation start', () => {
+  // The queue board has no Call button and Start works straight from WAITING,
+  // so in real clinics `called_at` is never written (called = 0).
+  const o = row({
+    completed: 40,
+    completed_with_queue: 40,
+    arrived: 40,
+    called: 0,
+    start_from_queue: 38,
+    wait_start_n: 38,
+    wait_start_p50: 14.26,
+    wait_start_p90: 31,
+  });
+  const stages = () => {
+    const cov = shapeJourneyCoverages(o);
+    const kpis = shapeKpis(o, JOURNEY_THRESHOLDS.MIN_SAMPLE_SUMMARY, cov);
+    return {
+      kpis,
+      byKey: Object.fromEntries(shapeStages(o, kpis).map((s) => [s.key, s])),
+    };
+  };
+
+  it('shows the visits whose wait ended in a consultation start, with the Waiting time distribution', () => {
+    const { kpis, byKey } = stages();
+    expect(byKey.WAIT_FOR_CALL).toMatchObject({
+      tracked: true,
+      metricKey: 'journey.wait_to_start',
+      source: 'QUEUE',
+      unit: 'minutes',
+      count: 38,
+    });
+    expect(byKey.WAIT_FOR_CALL.duration).toMatchObject({
+      n: 38,
+      p50: 14.3,
+      p90: 31,
+      suppressed: null,
+    });
+    // One calculation, two displays: the stage IS the headline KPI.
+    expect(byKey.WAIT_FOR_CALL.duration).toEqual(kpis.waitToStart);
+  });
+
+  it('marks "Called to start" as not tracked while no call was ever recorded, instead of 0', () => {
+    expect(stages().byKey.CALL_TO_START.tracked).toBe(false);
+    const withCalls = row({ called: 3, call_started: 3 });
+    const kpis = shapeKpis(
+      withCalls,
+      JOURNEY_THRESHOLDS.MIN_SAMPLE_SUMMARY,
+      shapeJourneyCoverages(withCalls),
+    );
+    const s = shapeStages(withCalls, kpis).find(
+      (x) => x.key === 'CALL_TO_START',
+    );
+    expect(s).toMatchObject({ tracked: true, count: 3 });
+  });
+
+  it('withholds the wait (never a 0) below the minimum sample', () => {
+    const small = row({
+      completed: 5,
+      completed_with_queue: 5,
+      start_from_queue: 5,
+      wait_start_n: 5,
+      wait_start_p50: 3,
+    });
+    const kpis = shapeKpis(
+      small,
+      JOURNEY_THRESHOLDS.MIN_SAMPLE_SUMMARY,
+      shapeJourneyCoverages(small),
+    );
+    const s = shapeStages(small, kpis).find((x) => x.key === 'WAIT_FOR_CALL');
+    expect(s?.count).toBe(5);
+    expect(s?.duration).toMatchObject({
+      n: 5,
+      p50: null,
+      suppressed: 'INSUFFICIENT_SAMPLE',
+    });
+  });
+});
+
 describe('shapeDataQuality', () => {
   it('lists CHECKOUT and FEEDBACK as untracked stages', () => {
     const dq = shapeDataQuality(row());

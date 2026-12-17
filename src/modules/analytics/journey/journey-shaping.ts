@@ -314,18 +314,26 @@ export function shapeStages(
         suppressed: kpis.arrivalOffset.suppressed,
       },
     },
+    // "Waiting for doctor": check-in → "Start consultation" — the same
+    // interval and the same distribution as the headline Waiting time KPI,
+    // never a second calculation. It used to be check-in → *call*, but the
+    // queue's Start works straight from WAITING and the board has no Call
+    // button, so `called_at` is never written and the stage read 0 / "—"
+    // for every clinic. Counted: visits whose wait ended in a queue start.
     WAIT_FOR_CALL: {
       key: 'WAIT_FOR_CALL',
       tracked: true,
-      metricKey: 'journey.wait_for_call',
+      metricKey: 'journey.wait_to_start',
       source: 'QUEUE',
       unit: 'minutes',
-      count: o.called,
-      duration: kpis.waitForCall,
+      count: o.start_from_queue,
+      duration: kpis.waitToStart,
     },
+    // The separate call step is optional (and absent from the board): until
+    // a call has actually been recorded the stage is "not tracked", not 0.
     CALL_TO_START: {
       key: 'CALL_TO_START',
-      tracked: true,
+      tracked: o.called > 0,
       metricKey: 'journey.call_to_start',
       source: 'QUEUE',
       unit: 'minutes',

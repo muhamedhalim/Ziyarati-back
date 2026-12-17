@@ -11,7 +11,8 @@ import { AppointmentStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
-import { isScopedToOwnStaff } from '../../rbac/rbac.constants';
+import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
+import { PERMISSION, isScopedToOwnStaff } from '../../rbac/rbac.constants';
 import {
   AppointmentsService,
   type AppointmentCaller,
@@ -51,7 +52,8 @@ export interface PendingQueueRow {
   timezone: string;
   arrivedAt: Date | null;
   startedAt: Date | null;
-  customer: { id: string; fullName: string };
+  /** `nationalId` is present only for callers holding `crm.customers.read`. */
+  customer: { id: string; fullName: string; nationalId?: string | null };
   staff: { id: string; name: string } | null;
   branch: { id: string; name: string };
   appointment: {
@@ -171,6 +173,7 @@ export class QueuePendingService {
     const rows = (await m.query(
       `SELECT a."id", a."status", a."start_at", a."end_at", a."branchId" AS branch_id,
               c."id" AS customer_id, c."full_name" AS customer_name,
+              c."national_id" AS customer_national_id,
               s."id" AS staff_id, u."full_name" AS staff_name,
               qe."arrived_at", qe."started_at"
          ${where.from}
@@ -197,6 +200,7 @@ export class QueuePendingService {
       branch_id: string;
       customer_id: string;
       customer_name: string | null;
+      customer_national_id: string | null;
       staff_id: string | null;
       staff_name: string | null;
       arrived_at: Date | null;
@@ -204,6 +208,10 @@ export class QueuePendingService {
     }>;
 
     const branchById = new Map(scope.branches.map((b) => [b.id, b]));
+    // The ID number is CRM data: queue access alone does not grant it.
+    const canReadCustomers = caller.permissions?.includes(
+      PERMISSION.CRM_CUSTOMERS_READ,
+    );
     const data: PendingQueueRow[] = rows.map((r) => {
       const b = branchById.get(r.branch_id)!;
       return {
@@ -216,7 +224,18 @@ export class QueuePendingService {
         timezone: b.tz,
         arrivedAt: r.arrived_at,
         startedAt: r.started_at,
-        customer: { id: r.customer_id, fullName: r.customer_name ?? '' },
+        customer: {
+          id: r.customer_id,
+          fullName: r.customer_name ?? '',
+          // Raw SQL bypasses the entity's column transformer, so decrypt here.
+          ...(canReadCustomers
+            ? {
+                nationalId: (encryptedFieldTransformer.from(
+                  r.customer_national_id,
+                ) ?? null) as string | null,
+              }
+            : {}),
+        },
         staff: r.staff_id ? { id: r.staff_id, name: r.staff_name ?? '' } : null,
         branch: { id: b.id, name: b.name },
         appointment: {

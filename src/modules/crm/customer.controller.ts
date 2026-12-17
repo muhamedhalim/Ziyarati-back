@@ -29,7 +29,7 @@ import { CustomerService } from './customer.service';
 import { CustomerAiRepliesService } from './customer-ai-replies.service';
 import { UpdateCustomerAiRepliesDto } from './dto/update-customer-ai-replies.dto';
 import { ClinicalAccessLogService } from '../medical-records/clinical-access-log.service';
-import { CreateCustomerDto } from './dto/create-customer.dto';
+import { CreateClinicCustomerDto } from './dto/create-clinic-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { QueryCustomersDto } from './dto/query-customers.dto';
 import { SearchCustomersDto } from './dto/search-customers.dto';
@@ -80,7 +80,7 @@ export class CustomerController {
   @ApiOperation({
     summary: 'Create a customer',
     description:
-      '**Protected — `crm.customers.manage`. Clinic active.** Email and ID number (when provided) are each unique per tenant among live customers (409 on conflict); phone may be shared across customers.',
+      '**Protected — `crm.customers.manage`. Clinic active.** ID number is required. ID number and email (when provided) are each unique per tenant among live customers (409 on conflict); phone may be shared across customers.',
   })
   @ApiCreatedResponse({ description: 'Customer created.' })
   @ApiUnauthorizedResponse({
@@ -97,7 +97,7 @@ export class CustomerController {
   })
   @Post()
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_MANAGE)
-  create(@Body() dto: CreateCustomerDto, @CurrentUser('id') userId: string) {
+  create(@Body() dto: CreateClinicCustomerDto, @CurrentUser('id') userId: string) {
     return this.customers.create(this.ctx.requireTenantId(), dto, {
       actorUserId: userId,
     });

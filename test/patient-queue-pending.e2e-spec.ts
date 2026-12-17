@@ -30,6 +30,8 @@ import { User } from '../src/entities/Auth&RBAC/User';
 import { AppointmentSource, AppointmentStatus } from '../src/entities/enums';
 import { ROLE } from '../src/rbac/rbac.constants';
 import { PatientQueueService } from '../src/modules/patient-queue/patient-queue.service';
+import { QueuePendingService } from '../src/modules/patient-queue/queue-pending.service';
+import { FieldCipherRegistry } from '../src/common/crypto/field-cipher.registry';
 
 const API = '/api/v1';
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -330,6 +332,44 @@ describe('Patient queue — pending visits (HTTP e2e)', () => {
         list = await pendingList(owner.token).expect(200);
         expect(inPending(list.body, id)).toBeDefined();
       }
+    });
+
+    it("carries the patient's ID number, decrypted, and only for callers holding crm.customers.read", async () => {
+      const id = await pendingNotStarted();
+      let list = await pendingList(owner.token).expect(200);
+      expect(inPending(list.body, id).customer.nationalId).toBeNull();
+
+      await e2e.dataSource.query(
+        `UPDATE customers SET national_id = $2
+          WHERE id = (SELECT "customerId" FROM appointments WHERE id = $1)`,
+        [id, 'sealed:0123456789'],
+      );
+      // The list is raw SQL, which bypasses the entity: prove it still decrypts.
+      const previous = FieldCipherRegistry.current();
+      FieldCipherRegistry.set({
+        encrypt: (v) => v,
+        decrypt: (v) => v?.replace(/^sealed:/, ''),
+      });
+      try {
+        list = await pendingList(owner.token).expect(200);
+        expect(inPending(list.body, id).customer.nationalId).toBe('0123456789');
+
+        const withoutCrm = await e2e.app
+          .get(QueuePendingService)
+          .list(
+            owner.tenantId,
+            { id: owner.userId, permissions: ['appointments.read'] },
+            { limit: 100 },
+          );
+        expect(inPending(withoutCrm, id).customer).not.toHaveProperty(
+          'nationalId',
+        );
+      } finally {
+        if (previous) FieldCipherRegistry.set(previous);
+        else FieldCipherRegistry.clear();
+      }
+      // Leave nothing pending behind for the count-based tests.
+      await resolve(owner.token, 'dismiss', id).expect(200);
     });
 
     it('S3: started but never completed → pending (NOT_COMPLETED)', async () => {

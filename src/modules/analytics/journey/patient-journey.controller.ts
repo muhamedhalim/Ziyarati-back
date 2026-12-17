@@ -18,9 +18,7 @@ import { ActiveTenantGuard } from '../../../core/tenant-context/active-tenant.gu
 import { RequireActiveSubscription } from '../../entitlements/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../../entitlements/decorators/require-feature.decorator';
 import { FeatureKey } from '../../entitlements/feature-registry';
-import { PrivateCache } from '../../../common/http/private-cache.decorator';
 
-import { ANALYTICS_MAX_AGE_SECONDS } from '../advanced-analytics.controller';
 import { PatientJourneyService } from './patient-journey.service';
 import { QueryPatientJourneyDto } from './dto/query-patient-journey.dto';
 import { QueryPatientJourneyBreakdownDto } from './dto/query-patient-journey-breakdown.dto';
@@ -78,7 +76,11 @@ export class PatientJourneyController {
   @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)
   @ApiForbiddenResponse(AUTH_RESPONSES.forbidden)
   @Get('summary')
-  @PrivateCache(ANALYTICS_MAX_AGE_SECONDS)
+  // Deliberately NO `@PrivateCache`: the journey reflects the live queue
+  // (check-in, "Start consultation"), and a browser `max-age` cannot be
+  // invalidated — the page kept the pre-action figures for 30 s however the
+  // client refetched. Freshness is the server cache's job: the aggregate is
+  // dropped on every queue/appointment change (JourneyCacheListener).
   @RequireAnyPermission(
     PERMISSION.ANALYTICS_DASHBOARD_READ,
     PERMISSION.ANALYTICS_REPORTS_READ,
@@ -99,7 +101,7 @@ export class PatientJourneyController {
   @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)
   @ApiForbiddenResponse(AUTH_RESPONSES.forbidden)
   @Get('breakdown')
-  @PrivateCache(ANALYTICS_MAX_AGE_SECONDS)
+  // No `@PrivateCache` — same reason as `summary`.
   @RequireAnyPermission(
     PERMISSION.ANALYTICS_DASHBOARD_READ,
     PERMISSION.ANALYTICS_REPORTS_READ,

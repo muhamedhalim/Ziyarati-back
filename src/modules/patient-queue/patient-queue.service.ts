@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { And, In, LessThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
@@ -15,6 +16,7 @@ import {
 } from '../../entities/enums';
 import { fromCents, toCents } from '../../common/utils/money.util';
 import { AppError, ErrorCode } from '../../common/errors';
+import { QueueEntryChangedEvent } from '../../events/queue.events';
 import {
   AppointmentsService,
   type AppointmentCaller,
@@ -129,10 +131,17 @@ export interface QueueDayRow {
   arrivedAt: Date | null;
   /** Skipped: sits behind everyone not skipped (before AND after arrival). */
   movedToBack: boolean;
+  /**
+   * The visit is assigned to the caller's OWN enabled medical profile: they are
+   * its treating provider (a doctor, or an owner who gives care). Holding
+   * tenant-wide appointment permissions never makes this true by itself.
+   */
+  callerIsProvider: boolean;
   /** The visit's live invoice, or null when none was issued yet. */
   invoice: QueueDayInvoice | null;
   waitingMinutes: number;
-  customer: { id: string; fullName: string };
+  /** `nationalId` is withheld at the response boundary from callers without `crm.customers.read`. */
+  customer: { id: string; fullName: string; nationalId?: string | null };
   staff: { id: string; name: string } | null;
   appointment: {
     id: string;
@@ -194,7 +203,21 @@ export class PatientQueueService {
     private readonly branchScope: BranchScopeService,
     /** The one authority on "which StaffProfile, if any, IS this caller". */
     private readonly staffScope: StaffScopeService,
+    /** Optional so hand-built test instances need not supply it; the app always does. */
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
+
+  /** Post-commit notice for a transition that changes no appointment status. */
+  private emitEntryChanged(
+    tenantId: string,
+    appointmentId: string,
+    action: QueueEntryChangedEvent['action'],
+  ): void {
+    this.events?.emit(
+      QueueEntryChangedEvent.eventName,
+      new QueueEntryChangedEvent(tenantId, appointmentId, action),
+    );
+  }
 
   // ───────────────────────────── Check-in ────────────────────────────────── //
 
@@ -315,6 +338,7 @@ export class PatientQueueService {
       entityLabel: appointment.staff?.user?.full_name ?? null,
       after: { appointmentId: appointment.id, businessDate },
     });
+    this.emitEntryChanged(tenantId, appointment.id, 'CHECKED_IN');
 
     return this.reload(tenantId, entryId);
   }
@@ -416,6 +440,7 @@ export class PatientQueueService {
         arrivedAt: row.arrived_at,
         movedToBackAt: row.moved_to_back_at ?? null,
         endedAt: row.ended_at ?? null,
+        startedAt: row.started_at ?? null,
         row,
       }),
     );
@@ -557,6 +582,7 @@ export class PatientQueueService {
                 arrivedAt: e.arrived_at,
                 movedToBackAt: e.moved_to_back_at ?? null,
                 endedAt: e.ended_at ?? null,
+                startedAt: e.started_at ?? null,
               }
             : null,
           a,
@@ -574,13 +600,21 @@ export class PatientQueueService {
           position,
           arrivedAt: row.entry?.arrivedAt ?? null,
           invoice: invoices.get(a.id) ?? null,
+          callerIsProvider:
+            a.staff?.is_medical_provider === true &&
+            a.staff.user?.id === caller.id,
           movedToBack:
             row.entry !== null &&
             !TERMINAL_QUEUE_STATES.includes(row.entry.state) &&
             row.entry.state !== QueueState.IN_CONSULTATION &&
             !!row.entry.movedToBackAt,
           waitingMinutes,
-          customer: { id: a.customer.id, fullName: a.customer.full_name ?? '' },
+          customer: {
+            id: a.customer.id,
+            fullName: a.customer.full_name ?? '',
+            // Already loaded (and decrypted) with the `customer` relation above.
+            nationalId: a.customer.national_id ?? null,
+          },
           staff: a.staff
             ? {
                 id: a.staff.id,
@@ -853,7 +887,11 @@ export class PatientQueueService {
     actorUserId: string,
     entryId: string,
   ): Promise<QueueEntryView> {
-    await this.assertEntryBranchAccess(tenantId, actorUserId, entryId);
+    const entry = await this.assertEntryBranchAccess(
+      tenantId,
+      actorUserId,
+      entryId,
+    );
     await this.claim(
       tenantId,
       entryId,
@@ -864,6 +902,7 @@ export class PatientQueueService {
         called_by: { id: actorUserId },
       },
     );
+    this.emitEntryChanged(tenantId, entry.appointment.id, 'CALLED');
     return this.reload(tenantId, entryId);
   }
 

@@ -329,6 +329,52 @@ describe('generateInsights — wait alerts', () => {
   });
 });
 
+describe('generateInsights — "Waiting for doctor" stage uses check-in → start', () => {
+  const queued = {
+    completed: 40,
+    completed_with_queue: 40,
+    start_from_queue: 40,
+    called: 0,
+  };
+
+  it('BOTTLENECK_STAGE reads the waiting time even when no call was ever recorded', () => {
+    const r = generateInsights(
+      baseInput({
+        overall: row({
+          ...queued,
+          wait_start_n: 40,
+          wait_start_p50: 18,
+          visit_n: 40,
+          visit_p50: 36,
+        }),
+      }),
+    );
+    const b = r.insights.find((i) => i.code === 'BOTTLENECK_STAGE');
+    expect(b).toBeDefined();
+    expect(b?.metric).toBe('journey.wait_to_start');
+    expect(b?.params).toMatchObject({
+      stage: 'WAIT_FOR_CALL',
+      p50: 18,
+      shareOfVisit: 50,
+    });
+  });
+
+  it('IMPLAUSIBLE_TIMESTAMPS for the stage counts the check-in → start intervals', () => {
+    const r = generateInsights(
+      baseInput({
+        overall: row({ ...queued, wait_start_n: 30, wait_start_invalid: 10 }),
+      }),
+    );
+    const dq = r.insights.find(
+      (i) =>
+        i.code === 'IMPLAUSIBLE_TIMESTAMPS' &&
+        i.scope.label === 'WAIT_FOR_CALL',
+    );
+    expect(dq?.metric).toBe('journey.wait_to_start');
+    expect(dq?.sample.n).toBe(40);
+  });
+});
+
 describe('generateInsights — ready delay / doctor punctuality', () => {
   const labels = new Map<string, JourneyLabel>([
     ['staff-1', { name: 'Dr. A' }],

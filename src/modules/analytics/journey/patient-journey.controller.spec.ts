@@ -1,5 +1,5 @@
 /**
- * `@PrivateCache` + `@RequireAnyPermission` WIRING — read directly off the
+ * Cache-header + `@RequireAnyPermission` WIRING — read directly off the
  * controller class (mirrors `advanced-analytics.private-cache.spec.ts`).
  * No DB, no HTTP.
  */
@@ -8,7 +8,6 @@ import { PRIVATE_CACHE_KEY } from '../../../common/http/private-cache.decorator'
 import { ANY_PERMISSIONS_KEY } from '../../auth/decorators/require-any-permission.decorator';
 import { PERMISSION } from '../../../rbac/rbac.constants';
 import { PatientJourneyController } from './patient-journey.controller';
-import { ANALYTICS_MAX_AGE_SECONDS } from '../advanced-analytics.controller';
 
 function maxAgeOf(methodName: keyof PatientJourneyController) {
   return Reflect.getMetadata(
@@ -26,9 +25,11 @@ function permissionsOf(methodName: keyof PatientJourneyController) {
 
 describe('PatientJourneyController — decorator wiring', () => {
   it.each(['summary', 'breakdown'] as const)(
-    '%s carries the shared analytics @PrivateCache budget',
+    '%s is NOT browser-cached: a check-in or consultation start must show on the next read',
     (method) => {
-      expect(maxAgeOf(method)).toBe(ANALYTICS_MAX_AGE_SECONDS);
+      // A browser max-age cannot be invalidated by the client; freshness is
+      // the event-invalidated server cache's job (JourneyCacheListener).
+      expect(maxAgeOf(method)).toBeUndefined();
     },
   );
 

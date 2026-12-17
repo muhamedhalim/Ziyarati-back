@@ -2,7 +2,10 @@ import {
   CapabilityCaller,
   appointmentCapabilities,
 } from '../appointment/appointment-capabilities';
-import { canViewAppointmentFinancials } from '../../rbac/rbac.constants';
+import {
+  PERMISSION,
+  canViewAppointmentFinancials,
+} from '../../rbac/rbac.constants';
 import {
   QueueDayResult,
   QueueEntryView,
@@ -89,7 +92,12 @@ export function presentQueueDay(
   result: QueueDayResult,
   caller: CapabilityCaller,
 ): QueueDayResult {
+  // The ID number is CRM data: queue access alone does not grant it.
+  const canReadCustomers = caller.permissions?.includes(
+    PERMISSION.CRM_CUSTOMERS_READ,
+  );
   for (const row of result.data) {
+    if (!canReadCustomers) delete row.customer?.nationalId;
     row.capabilities = appointmentCapabilities(
       {
         status: row.appointment.status,

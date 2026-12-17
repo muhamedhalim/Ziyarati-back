@@ -36,6 +36,7 @@ import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AnalyticsCacheService } from './analytics-cache.service';
 import { FinanceCacheBustSubscriber } from './finance-cache-bust.subscriber';
 import { SalesCacheListener } from './sales-cache.listener';
+import { JourneyCacheListener } from './journey/journey-cache.listener';
 import { AnalyticsRetentionService } from './analytics-retention.service';
 import { AnalyticsSchemaBootstrap } from './analytics-schema.bootstrap';
 import { AdvancedAnalyticsService } from './advanced-analytics.service';
@@ -132,6 +133,7 @@ import { PeopleAnalyticsController } from './people/people-analytics.controller'
     AnalyticsCacheService,
     FinanceCacheBustSubscriber,
     SalesCacheListener,
+    JourneyCacheListener,
     AnalyticsRetentionService,
     AnalyticsSchemaBootstrap,
     AdvancedAnalyticsService,

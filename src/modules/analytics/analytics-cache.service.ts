@@ -24,6 +24,8 @@ export const CACHE_NS = {
   STAFF: 'staff',
   /** Financial Management analytics (spec 018) — busted after every committed financial write. */
   FINANCE: 'finance',
+  /** Patient Journey aggregate — busted on every queue/appointment lifecycle change (JourneyCacheListener). */
+  JOURNEY: 'journey',
   PLATFORM: 'platform',
 } as const;
 

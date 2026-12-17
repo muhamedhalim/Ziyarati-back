@@ -142,14 +142,16 @@ function build(options: { cached?: JourneyAggregate } = {}) {
   };
 
   const cacheKeys: string[] = [];
+  const cacheNamespaces: string[] = [];
   const cache = {
     wrap: <T>(
       _tenantId: string,
-      _ns: string,
+      ns: string,
       suffix: string,
       producer: () => Promise<T>,
     ) => {
       cacheKeys.push(suffix);
+      cacheNamespaces.push(ns);
       return 'cached' in options
         ? Promise.resolve(options.cached as T)
         : producer();
@@ -194,6 +196,7 @@ function build(options: { cached?: JourneyAggregate } = {}) {
     journeyAgg,
     cache,
     cacheKeys,
+    cacheNamespaces,
     branchScope,
     tenantSettings,
     advancedAggregation,
@@ -602,5 +605,64 @@ describe('PatientJourneyService — duration suggestion explanation in the summa
       configuredMinutes: 30,
       consultation: { n: 12, p50: null, p75: null },
     });
+  });
+});
+
+describe('PatientJourneyService — freshness and figure accuracy', () => {
+  it('caches the aggregate in its own `journey` namespace (event-invalidated), not the money dashboard one', async () => {
+    const { service, cacheNamespaces } = build();
+    await service.summary(TENANT, TENANT_WIDE, RANGE as never);
+    expect(cacheNamespaces).toEqual(['journey']);
+  });
+
+  it('reports reminder coverage as a 3-dp share like every other coverage (73.3%, not 70%)', async () => {
+    const { service } = build({
+      cached: emptyAggregate({
+        overall: zeroRow({
+          booked: 30,
+          rem_eligible: 30,
+          rem_with_row: 30,
+          rem_reminded: 22,
+        }),
+        reminderRows: [
+          {
+            outcome: 'SENT',
+            channel: 'WHATSAPP',
+            skip_reason: null,
+            lead_minutes: 1440,
+            n: 22,
+            stuck: 0,
+          },
+        ],
+      }),
+    });
+    const out = await service.summary(TENANT, TENANT_WIDE, RANGE as never);
+    expect(out.coverage.reminders).toEqual({
+      numerator: 22,
+      denominator: 30,
+      rate: 0.733,
+    });
+  });
+
+  it('"Waiting for doctor" and the Waiting time KPI are the same figure', async () => {
+    const { service } = build({
+      cached: emptyAggregate({
+        overall: zeroRow({
+          booked: 30,
+          completed: 30,
+          completed_with_queue: 30,
+          arrived: 30,
+          start_from_queue: 30,
+          wait_start_n: 30,
+          wait_start_p50: 12,
+          wait_start_p90: 25,
+        }),
+      }),
+    });
+    const out = await service.summary(TENANT, TENANT_WIDE, RANGE as never);
+    const stage = out.stages.find((s) => s.key === 'WAIT_FOR_CALL');
+    expect(out.kpis.waitToStart.p50).toBe(12);
+    expect(stage?.duration).toEqual(out.kpis.waitToStart);
+    expect(stage?.count).toBe(30);
   });
 });

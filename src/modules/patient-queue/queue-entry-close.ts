@@ -37,3 +37,38 @@ export async function closeLiveQueueEntry(
   const list = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : rows;
   return Array.isArray(list) ? list.length : 0;
 }
+
+/**
+ * Marks the visit's LIVE, checked-in queue entry as in consultation when the
+ * appointment becomes IN_PROGRESS through any door other than the queue's own
+ * Start (the appointment page, the visit popup), inside the caller's
+ * transaction. "Start consultation" is what ends the patient's wait, wherever
+ * it is clicked: without this the entry stayed WAITING, the board's waiting
+ * counter kept running while the patient was with the doctor, and the Patient
+ * Journey had no check-in-to-start interval for the visit.
+ *
+ * Idempotent and never a second stamp: the queue's own Start claims the entry
+ * (WAITING/CALLED → IN_CONSULTATION, `started_at` set) BEFORE it changes the
+ * appointment, so this matches nothing then; an entry already started keeps
+ * its original `started_at`. A patient who never checked in (`NOT_ARRIVED`,
+ * no arrival) has no wait to end and is left alone.
+ */
+export async function startLiveQueueEntry(
+  manager: EntityManager,
+  tenantId: string,
+  appointmentId: string,
+): Promise<number> {
+  const rows: unknown = await manager.query(
+    `UPDATE "queue_entries"
+        SET "state" = '${QueueState.IN_CONSULTATION}',
+            "started_at" = COALESCE("started_at", now()),
+            "updated_at" = now()
+      WHERE "tenantId" = $1 AND "appointmentId" = $2
+        AND "arrived_at" IS NOT NULL
+        AND "state" IN ('${QueueState.WAITING}', '${QueueState.CALLED}', '${QueueState.SKIPPED}')
+      RETURNING "id"`,
+    [tenantId, appointmentId],
+  );
+  const list = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : rows;
+  return Array.isArray(list) ? list.length : 0;
+}

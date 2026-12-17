@@ -36,6 +36,7 @@ import { Permission } from '../src/entities/Auth&RBAC/Permission';
 import { ClinicalEncounter } from '../src/entities/Clinical/ClinicalEncounter';
 import { ClinicalEntry } from '../src/entities/Clinical/ClinicalEntry';
 import { AppointmentSource, AppointmentStatus } from '../src/entities/enums';
+import { ProfessionalTitle } from '../src/entities/Staff/professional-title.enum';
 import { PERMISSION, ROLE } from '../src/rbac/rbac.constants';
 
 const API = '/api/v1';
@@ -440,6 +441,99 @@ describe('Clinical visit from the queue (HTTP e2e)', () => {
       expect(res.body.patient.fullName).toMatch(/^Patient /);
       expect(res.body.allergies[0]).toMatchObject({ substance: 'Penicillin' });
       expect(res.body.encounterId).toBeNull();
+    });
+  });
+
+  describe('owner as service provider', () => {
+    let ownStaffId: string;
+    let mine: string;
+    let theirs: string;
+
+    const flags = async (tok: string) => {
+      const res = await http()
+        .get(`${API}/queue/day`)
+        .query({ branchId })
+        .set(...authHeader(tok))
+        .expect(200);
+      const rows: {
+        appointmentId: string;
+        entryId: string | null;
+        callerIsProvider: boolean;
+      }[] = res.body.data;
+      return {
+        mine: rows.find((r) => r.appointmentId === mine),
+        theirs: rows.find((r) => r.appointmentId === theirs),
+      };
+    };
+    const post = (tok: string, path: string) =>
+      http()
+        .post(`${API}/queue/${path}`)
+        .set(...authHeader(tok))
+        .send();
+
+    beforeAll(async () => {
+      const repo = e2e.dataSource.getRepository(StaffProfile);
+      ownStaffId = (
+        await repo.save(
+          repo.create({
+            public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
+            tenant: { id: owner.tenantId } as Tenant,
+            user: { id: owner.userId } as User,
+            is_available_for_booking: true,
+            is_medical_provider: true,
+            professional_title: ProfessionalTitle.PHYSICIAN,
+          }),
+        )
+      ).id;
+      const status = AppointmentStatus.CONFIRMED;
+      mine = (await makeAppointment(ownStaffId, { status })).appointmentId;
+      theirs = (await makeAppointment(doctorA.staffId, { status }))
+        .appointmentId;
+    });
+
+    it('marks only the visits assigned to the owner as theirs to treat', async () => {
+      const rows = await flags(owner.token);
+      expect(rows.mine?.callerIsProvider).toBe(true);
+      expect(rows.theirs?.callerIsProvider).toBe(false);
+    });
+
+    it('a doctor keeps their own visit and still does not see the owner visit', async () => {
+      const rows = await flags(doctorA.token);
+      // A doctor's access comes from their own scope, not from this flag.
+      expect(rows.theirs).toBeDefined();
+      expect(rows.mine).toBeUndefined();
+      await context(doctorA.token, theirs).expect(200);
+      await context(doctorA.token, mine).expect(404);
+    });
+
+    it('nurse and receptionist are the treating provider of neither', async () => {
+      for (const tok of [nurseToken, receptionistToken]) {
+        const rows = await flags(tok);
+        expect(rows.mine?.callerIsProvider).toBe(false);
+        expect(rows.theirs?.callerIsProvider).toBe(false);
+      }
+    });
+
+    it('the owner runs the whole consultation: arrive, start, record, complete', async () => {
+      await post(owner.token, `appointments/${mine}/arrived`).expect(200);
+      const entryId = (await flags(owner.token)).mine!.entryId!;
+      await post(owner.token, `${entryId}/start`).expect(200);
+      await context(owner.token, mine).expect(200);
+      await save(owner.token, mine, [
+        { kind: 'DIAGNOSIS', data: { label: 'Migraine', status: 'ACTIVE' } },
+      ]).expect(201);
+      await post(owner.token, `${entryId}/complete`).expect(200);
+      const done = await e2e.dataSource
+        .getRepository(Appointment)
+        .findOneOrFail({ where: { id: mine } });
+      expect(done.status).toBe(AppointmentStatus.COMPLETED);
+    });
+
+    it('switching the care profile off ends provider status on the same visit', async () => {
+      await e2e.dataSource
+        .getRepository(StaffProfile)
+        .update({ id: ownStaffId }, { is_medical_provider: false });
+      expect((await flags(owner.token)).mine?.callerIsProvider).toBe(false);
     });
   });
 

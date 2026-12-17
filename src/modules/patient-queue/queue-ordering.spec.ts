@@ -1,5 +1,9 @@
 import { QueueState } from '../../entities/enums';
-import { orderQueueEntries, type OrderableQueueEntry } from './queue-ordering';
+import {
+  orderQueueEntries,
+  waitingMinutesFor,
+  type OrderableQueueEntry,
+} from './queue-ordering';
 
 const entry = (
   id: string,
@@ -86,7 +90,7 @@ describe('orderQueueEntries (T171, FR-Q008)', () => {
     expect(byId.get('second')).toBe(1);
   });
 
-  it('computes waitingMinutes relative to the supplied `now`, for every entry regardless of state', () => {
+  it('computes a still-waiting patient waitingMinutes relative to the supplied `now`', () => {
     const now = new Date('2032-04-14T09:30:00.000Z');
     const waiting = entry('waiting', QueueState.WAITING, '09:00', '09:00');
     const result = orderQueueEntries([waiting], now);
@@ -139,5 +143,99 @@ describe('orderQueueEntries — turn tiers', () => {
     const r = orderQueueEntries([c, a, d, b]);
     expect(r.map((x) => x.entry.id)).toEqual(['b-live', 'a-wait', 'c-done', 'd-done']);
     expect(r.map((x) => x.position)).toEqual([1, 2, null, null]);
+  });
+});
+
+describe('waitingMinutesFor — check-in → "Start consultation"', () => {
+  const at = (hhmm: string) => new Date(`2032-04-14T${hhmm}:00.000Z`);
+  const now = at('10:00');
+
+  it.each([QueueState.WAITING, QueueState.CALLED, QueueState.SKIPPED])(
+    'a %s patient keeps counting until now',
+    (state) => {
+      expect(waitingMinutesFor({ state, arrivedAt: at('09:20') }, now)).toBe(
+        40,
+      );
+    },
+  );
+
+  it('stops at the consultation start: an in-consultation patient no longer accrues wait', () => {
+    const e = {
+      state: QueueState.IN_CONSULTATION,
+      arrivedAt: at('09:00'),
+      startedAt: at('09:25'),
+    };
+    expect(waitingMinutesFor(e, now)).toBe(25);
+    // The same entry read an hour later shows the same wait — it is frozen.
+    expect(waitingMinutesFor(e, at('11:00'))).toBe(25);
+  });
+
+  it('a completed visit keeps the check-in → start wait, not check-in → end', () => {
+    expect(
+      waitingMinutesFor(
+        {
+          state: QueueState.COMPLETED,
+          arrivedAt: at('09:00'),
+          startedAt: at('09:10'),
+          endedAt: at('09:40'),
+        },
+        now,
+      ),
+    ).toBe(10);
+  });
+
+  it('a turn that ended without a start (no-show / swept) stops at its end', () => {
+    expect(
+      waitingMinutesFor(
+        {
+          state: QueueState.NO_SHOW,
+          arrivedAt: at('09:00'),
+          endedAt: at('09:45'),
+        },
+        now,
+      ),
+    ).toBe(45);
+  });
+
+  it('a legacy in-consultation row with no start time reports 0, never a growing figure', () => {
+    expect(
+      waitingMinutesFor(
+        { state: QueueState.IN_CONSULTATION, arrivedAt: at('09:00') },
+        now,
+      ),
+    ).toBe(0);
+  });
+
+  it('no arrival → 0; clock skew (start before check-in) → clamped to 0', () => {
+    expect(
+      waitingMinutesFor({ state: QueueState.WAITING, arrivedAt: null }, now),
+    ).toBe(0);
+    expect(
+      waitingMinutesFor(
+        {
+          state: QueueState.IN_CONSULTATION,
+          arrivedAt: at('09:00'),
+          startedAt: at('08:59'),
+        },
+        now,
+      ),
+    ).toBe(0);
+  });
+
+  it('orderQueueEntries uses it: the in-consultation row shows its frozen wait', () => {
+    const r = orderQueueEntries(
+      [
+        {
+          ...entry('seen', QueueState.IN_CONSULTATION, '09:00', '09:00'),
+          startedAt: at('09:15'),
+        },
+        entry('waiting', QueueState.WAITING, '09:30', '09:30'),
+      ],
+      now,
+    );
+    const byId = Object.fromEntries(
+      r.map((x) => [x.entry.id, x.waitingMinutes]),
+    );
+    expect(byId).toEqual({ seen: 15, waiting: 30 });
   });
 });

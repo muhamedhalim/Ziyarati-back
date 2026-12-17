@@ -27,8 +27,10 @@ export interface DayEntryInput {
   state: QueueState;
   arrivedAt: Date | null;
   movedToBackAt?: Date | null;
-  /** When the turn concluded; only used to order concluded rows. */
+  /** When the turn concluded; orders concluded rows and ends a wait that never reached a start. */
   endedAt?: Date | null;
+  /** When the consultation started: the waiting time stops here. */
+  startedAt?: Date | null;
 }
 
 /**
@@ -105,6 +107,7 @@ export function orderDayRows<T extends DayRowDraft>(
       arrivedAt: (r.row.entry as DayEntryInput).arrivedAt,
       movedToBackAt: (r.row.entry as DayEntryInput).movedToBackAt ?? null,
       endedAt: (r.row.entry as DayEntryInput).endedAt ?? null,
+      startedAt: (r.row.entry as DayEntryInput).startedAt ?? null,
     })),
     now,
   );

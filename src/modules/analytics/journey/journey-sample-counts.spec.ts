@@ -13,7 +13,10 @@ import { AdvancedAnalyticsService } from '../advanced-analytics.service';
 import { JourneyAggregationService } from './journey-aggregation.service';
 import { PatientJourneyService } from './patient-journey.service';
 import { PERMISSION } from '../../../rbac/rbac.constants';
-import { closeLiveQueueEntry } from '../../patient-queue/queue-entry-close';
+import {
+  closeLiveQueueEntry,
+  startLiveQueueEntry,
+} from '../../patient-queue/queue-entry-close';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
@@ -62,6 +65,8 @@ describe('Patient Journey — the counted sample matches the data (real Postgres
   const JUNE = { from: '2031-06-01', to: '2031-06-30' };
   const JULY = { from: '2031-07-01', to: '2031-07-31' };
   const SEPTEMBER = { from: '2031-09-01', to: '2031-09-30' };
+  const OCTOBER = { from: '2031-10-01', to: '2031-10-31' };
+  let startedFromAppointmentPage: Appointment;
 
   const user = (tenantId: string) =>
     ({
@@ -242,6 +247,23 @@ describe('Patient Journey — the counted sample matches the data (real Postgres
        VALUES (gen_random_uuid(), $1, $2, 'IN_PROGRESS', $3::timestamptz)`,
       [outsideQueue.id, main.tenantId, outsideQueue.start_at],
     );
+
+    // October: checked in, then "Start consultation" clicked on the APPOINTMENT
+    // page (not the queue) — the product's own sync stamps the queue start.
+    // `started_at` is the database clock, so the arrival is taken from it too.
+    startedFromAppointmentPage = await appointment(main, slot(10, 0), 'open');
+    await queueRow(main, startedFromAppointmentPage, {
+      state: QueueState.WAITING,
+      arrived_at: mins(new Date(), -8),
+    });
+    await startLiveQueueEntry(
+      ds.manager,
+      main.tenantId,
+      startedFromAppointmentPage.id,
+    );
+    await ds.getRepository(Appointment).update(startedFromAppointmentPage.id, {
+      status: AppointmentStatus.IN_PROGRESS,
+    });
 
     const reminders: [Appointment, string, string | null][] = [
       [walked, 'SENT', null],
@@ -429,6 +451,41 @@ describe('Patient Journey — the counted sample matches the data (real Postgres
     expect(out.counts.consultationStarted).toBe(2);
     expect(stage('WAIT_FOR_CALL')).toBe(1);
     expect(stage('CALL_TO_START')).toBe(1);
+  });
+
+  it('"Waiting for doctor" counts a wait ended by Start on the appointment page, once', async () => {
+    const entries = () =>
+      ds.getRepository(QueueEntry).find({
+        where: { appointment: { id: startedFromAppointmentPage.id } },
+      });
+    const [entry] = await entries();
+    expect(entry.state).toBe(QueueState.IN_CONSULTATION);
+    expect(entry.started_at).toBeInstanceOf(Date);
+
+    // A second sync (e.g. the queue's Start racing it) never re-stamps or adds a row.
+    expect(
+      await startLiveQueueEntry(
+        ds.manager,
+        main.tenantId,
+        startedFromAppointmentPage.id,
+      ),
+    ).toBe(0);
+    const again = await entries();
+    expect(again).toHaveLength(1);
+    expect(again[0].started_at?.getTime()).toBe(entry.started_at?.getTime());
+
+    const out = await summary(OCTOBER);
+    const stage = (key: string) => out.stages.find((s) => s.key === key);
+    expect(out.counts.arrived).toBe(1);
+    expect(stage('WAIT_FOR_CALL')).toMatchObject({
+      tracked: true,
+      metricKey: 'journey.wait_to_start',
+      count: 1,
+    });
+    expect(out.kpis.waitToStart.n).toBe(1);
+    expect(out.dataQuality.invalidIntervals.waitToStart).toBe(0);
+    // No call was recorded: the optional step is "not tracked", not 0.
+    expect(stage('CALL_TO_START')?.tracked).toBe(false);
   });
 
   it('a reminder withdrawn by a reschedule or a switched-off template is not a failure', async () => {

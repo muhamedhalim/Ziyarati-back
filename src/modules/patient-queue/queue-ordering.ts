@@ -31,6 +31,8 @@ export interface OrderableQueueEntry {
    * sit at the bottom ordered by it, so the latest finisher is last.
    */
   endedAt?: Date | null;
+  /** When the consultation started ("Start consultation"): the wait ends here. */
+  startedAt?: Date | null;
 }
 
 /** Turns that are over: they leave the order and sink to the bottom. */
@@ -39,6 +41,35 @@ export const CONCLUDED_QUEUE_STATES: readonly QueueState[] = [
   QueueState.NO_SHOW,
   QueueState.CANCELLED,
 ];
+
+/**
+ * Minutes the patient has waited: from check-in until the consultation
+ * started. It stops counting at "Start consultation" (and, for a turn that
+ * ended without one — a no-show, a swept entry — at the end of the turn), so
+ * a patient with the doctor or already gone never shows a growing wait. Only
+ * a patient still in the waiting line is measured against `now`.
+ */
+export function waitingMinutesFor(
+  entry: Pick<
+    OrderableQueueEntry,
+    'state' | 'arrivedAt' | 'startedAt' | 'endedAt'
+  >,
+  now: Date,
+): number {
+  if (!entry.arrivedAt) return 0;
+  const stillWaiting =
+    entry.state !== QueueState.IN_CONSULTATION &&
+    !CONCLUDED_QUEUE_STATES.includes(entry.state);
+  const stop =
+    entry.startedAt ?? (stillWaiting ? now : (entry.endedAt ?? null));
+  // A legacy in-consultation/concluded row with no recorded stop time has no
+  // measurable end: 0, never a figure that keeps growing.
+  if (!stop) return 0;
+  return Math.max(
+    0,
+    Math.round((stop.getTime() - entry.arrivedAt.getTime()) / 60_000),
+  );
+}
 
 /**
  * Display tier. The patient being seen right now is always on top, the rest of
@@ -64,8 +95,9 @@ export interface OrderedQueueEntry<T extends OrderableQueueEntry> {
  * Orders `entries` by `appointmentStartAt` then `arrivedAt` (a stable,
  * deterministic id tiebreak for entries sharing both), and assigns each
  * entry still in the active order (see `ACTIVE_QUEUE_ORDER_STATES`) the next
- * 1-based position in that order. `waitingMinutes` is computed for every
- * entry regardless of state, relative to `now`.
+ * 1-based position in that order. `waitingMinutes` is check-in → consultation
+ * start (see {@link waitingMinutesFor}); only a patient still waiting is
+ * measured against `now`.
  */
 export function orderQueueEntries<T extends OrderableQueueEntry>(
   entries: T[],
@@ -101,12 +133,7 @@ export function orderQueueEntries<T extends OrderableQueueEntry>(
   let position = 0;
   return sorted.map((entry) => {
     const inActiveOrder = ACTIVE_QUEUE_ORDER_STATES.includes(entry.state);
-    const waitingMinutes = entry.arrivedAt
-      ? Math.max(
-          0,
-          Math.round((now.getTime() - entry.arrivedAt.getTime()) / 60_000),
-        )
-      : 0;
+    const waitingMinutes = waitingMinutesFor(entry, now);
     return {
       entry,
       position: inActiveOrder ? ++position : null,

@@ -17,10 +17,10 @@ import {
 
 import { JourneyAggregationService } from './journey-aggregation.service';
 import {
-  round1,
   shapeBreakdownRow,
   shapeComparison,
   shapeCounts,
+  shapeCoverage,
   shapeDataQuality,
   shapeDurationExplanation,
   shapeDurationSuggestions,
@@ -179,18 +179,13 @@ export class PatientJourneyService {
       coverage: {
         queue: cov.queue,
         consultationTiming: cov.consultationTiming,
+        // A 0-1 share, rounded like every other coverage (3 dp). It used
+        // `round1`, the minutes rounder, so 73% reached the page as 70%.
         reminders: reminders.available
-          ? {
-              numerator: reminders.appointments.reminded,
-              denominator: reminders.appointments.eligible,
-              rate:
-                reminders.appointments.eligible > 0
-                  ? round1(
-                      reminders.appointments.reminded /
-                        reminders.appointments.eligible,
-                    )
-                  : null,
-            }
+          ? shapeCoverage(
+              reminders.appointments.reminded,
+              reminders.appointments.eligible,
+            )
           : null,
       },
       comparison,
@@ -367,7 +362,7 @@ export class PatientJourneyService {
     now: Date,
   ): Promise<JourneyAggregate> {
     const key = this.cacheKey(from, to, branchId, staffId, serviceId);
-    return this.cache.wrap(tenantId, CACHE_NS.DASHBOARD, key, () =>
+    return this.cache.wrap(tenantId, CACHE_NS.JOURNEY, key, () =>
       this.computeAggregate(
         tenantId,
         from,

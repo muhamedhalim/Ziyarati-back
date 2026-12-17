@@ -214,4 +214,31 @@ describe('turn-status ordering (in-consultation on top, concluded at the bottom)
     expect(ids(orderDayRows(board(QueueState.IN_CONSULTATION, AppointmentStatus.IN_PROGRESS), at(12)))).toEqual(['p1', 'p2']);
     expect(ids(orderDayRows(board(QueueState.COMPLETED, COMPLETED), at(12)))).toEqual(['p2', 'p1']);
   });
+
+  it('the board waiting time stops at Start consultation and stays frozen', () => {
+    const started = {
+      ...entry('e1', QueueState.IN_CONSULTATION, 9),
+      startedAt: new Date(at(9).getTime() + 20 * 60_000),
+    };
+    const rows = [
+      {
+        appointment: appt('p1', 9, AppointmentStatus.IN_PROGRESS),
+        entry: started,
+      },
+      {
+        appointment: appt('p2', 10),
+        entry: entry('e2', QueueState.WAITING, 10),
+      },
+    ];
+    const wait = (now: Date) =>
+      Object.fromEntries(
+        orderDayRows(rows, now).map((r) => [
+          r.row.appointment.id,
+          r.waitingMinutes,
+        ]),
+      );
+    expect(wait(at(11))).toEqual({ p1: 20, p2: 60 });
+    // An hour later the patient with the doctor still shows 20; only p2 grows.
+    expect(wait(at(12))).toEqual({ p1: 20, p2: 120 });
+  });
 });

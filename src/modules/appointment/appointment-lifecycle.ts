@@ -23,7 +23,10 @@ import { CancelAppointmentDto } from './dto/cancel-appointment.dto';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { recordCompensationForCompletedVisit } from '../staff/compensation/compensation-earning';
-import { closeLiveQueueEntry } from '../patient-queue/queue-entry-close';
+import {
+  closeLiveQueueEntry,
+  startLiveQueueEntry,
+} from '../patient-queue/queue-entry-close';
 import { APPOINTMENT_AUDIT_ACTION } from './appointment-audit.service';
 import {
   AppointmentCancelledEvent,
@@ -154,6 +157,12 @@ export class AppointmentLifecycle {
       );
       // The visit is over: its live row leaves the queue board with it.
       await closeLiveQueueEntry(manager, tenantId, appointment.id);
+    }
+    // Starting the consultation ends the patient's wait, whichever door it
+    // came through: the checked-in queue entry follows in this transaction
+    // (a no-op when the queue's own Start already claimed it).
+    if (dto.status === AppointmentStatus.IN_PROGRESS) {
+      await startLiveQueueEntry(manager, tenantId, appointment.id);
     }
 
     await this.support.writeStatusLog(

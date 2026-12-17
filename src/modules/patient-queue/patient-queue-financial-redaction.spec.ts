@@ -1,8 +1,13 @@
 import {
+  presentQueueDay,
   redactQueueEntryFinancials,
   redactQueueListFinancials,
 } from './patient-queue-financial-redaction';
-import { QueueEntryView, QueueListResult } from './patient-queue.service';
+import {
+  QueueDayResult,
+  QueueEntryView,
+  QueueListResult,
+} from './patient-queue.service';
 import { AppointmentStatus, QueueState } from '../../entities/enums';
 
 function makeEntry(): QueueEntryView {
@@ -68,5 +73,55 @@ describe('redactQueueListFinancials', () => {
     };
     redactQueueListFinancials(result, true);
     expect(result.data[0].appointment.paymentStatus).toBe('PAID');
+  });
+});
+
+describe('presentQueueDay — patient ID number', () => {
+  const day = (): QueueDayResult => ({
+    data: [
+      {
+        appointmentId: 'a-1',
+        entryId: null,
+        attendance: 'EXPECTED',
+        position: null,
+        arrivedAt: null,
+        movedToBack: false,
+        invoice: null,
+        callerIsProvider: false,
+        waitingMinutes: 0,
+        customer: { id: 'c-1', fullName: 'Jane Doe', nationalId: '0123456789' },
+        staff: null,
+        appointment: {
+          id: 'a-1',
+          startAt: new Date(),
+          endAt: new Date(),
+          status: AppointmentStatus.CONFIRMED,
+          paymentStatus: 'PAID',
+          totalAmount: 100,
+          currency: 'SAR',
+        },
+      },
+    ],
+    date: '2026-12-17',
+    timezone: 'Asia/Riyadh',
+    isToday: true,
+    asOf: new Date().toISOString(),
+    scope: { staff: 'ALL' },
+  });
+
+  it('is returned to a caller holding crm.customers.read', () => {
+    const result = presentQueueDay(day(), {
+      roles: [],
+      permissions: ['appointments.read', 'crm.customers.read'],
+    });
+    expect(result.data[0].customer.nationalId).toBe('0123456789');
+  });
+
+  it('is withheld from a caller with queue access only', () => {
+    const result = presentQueueDay(day(), {
+      roles: [],
+      permissions: ['appointments.read'],
+    });
+    expect(result.data[0].customer).toEqual({ id: 'c-1', fullName: 'Jane Doe' });
   });
 });

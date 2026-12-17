@@ -978,6 +978,32 @@ describe('AppointmentsService', () => {
       expect(sql.filter((q: string) => /consultation_sales|payments/i.test(q))).toEqual([]);
     });
 
+    it('starting the consultation from the appointment page ends the queue wait in the same transaction', async () => {
+      loadAppointment(AppointmentStatus.CONFIRMED);
+      await service.changeStatus(TENANT, USER, 'appt-1', {
+        status: AppointmentStatus.IN_PROGRESS,
+      } as any);
+      const calls = ((manager as any).query.mock.calls ?? []) as unknown[][];
+      const start = calls.find((c) =>
+        /UPDATE "queue_entries"[\s\S]*IN_CONSULTATION[\s\S]*started_at/.test(
+          String(c[0]),
+        ),
+      );
+      expect(start).toBeDefined();
+      expect(start?.[1]).toEqual([TENANT, 'appt-1']);
+    });
+
+    it('no other transition starts a queue entry (only IN_PROGRESS ends the wait)', async () => {
+      loadAppointment(AppointmentStatus.CONFIRMED);
+      await service.changeStatus(TENANT, USER, 'appt-1', {
+        status: AppointmentStatus.NO_SHOW,
+      } as any);
+      const sql = ((manager as any).query.mock.calls ?? []).map(
+        (c: unknown[]) => String(c[0]),
+      );
+      expect(sql.filter((q: string) => /IN_CONSULTATION/.test(q))).toEqual([]);
+    });
+
     it('routes CANCELLED to the dedicated endpoint (BAD_REQUEST)', async () => {
       await expect(
         service.changeStatus(TENANT, USER, 'appt-1', {
