@@ -15,6 +15,7 @@ import { AiToolHandlerBase, type AiToolRoute, type AiToolRoutes, type AiToolHand
 import type { AppointmentsService } from '../../appointment/appointment.service';
 import type { AvailabilityService } from '../../scheduling/availability.service';
 import type { BranchService } from '../../tenant/branch.service';
+import type { TenantService } from '../../tenant/tenant.service';
 import type { CustomerService } from '../../crm/customer.service';
 import type { ConversationSessionService } from '../../ai-orchestrator/conversation-session.service';
 import type { AiBookingPaymentLink } from './ai-tool-payment-link';
@@ -52,6 +53,14 @@ export const WHATSAPP_LAST_BOOKING_WINDOW_MS = 30 * 60 * 1000;
 
 /** Options the pinned context block lists for the current step (ids cost tokens). */
 const CONTEXT_MAX_OPTIONS = 8;
+
+/**
+ * How many of the clinic's branches the pinned block's branch roster names.
+ * Above it the roster says how many more there are. Kept small: the whole
+ * block is capped at `AI_PROMPT_BOOKING_CONTEXT_TOKENS` (default 600, cut
+ * from the END), which is why the roster is the LAST line.
+ */
+const CONTEXT_MAX_BRANCHES = 8;
 
 /** Machine-readable outcomes the prompt and the tests rely on. */
 export const WHATSAPP_BOOKING_ERROR = {
@@ -116,7 +125,7 @@ const NEXT_ACTION: Record<BookingStep, string> = {
 
 /** What this handler uses (audit P-05). */
 export type WhatsappBookingToolDeps = AiToolHandlerCore &
-  Pick<AiToolHandlerDeps, 'appointments' | 'availability' | 'branches' | 'customers' | 'discovery' | 'sessions' | 'paymentLink'>;
+  Pick<AiToolHandlerDeps, 'appointments' | 'availability' | 'branches' | 'customers' | 'discovery' | 'sessions' | 'paymentLink' | 'tenants'>;
 /**
  * The WhatsApp booking flow, enforced server-side.
  *
@@ -152,6 +161,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
   private readonly discovery: PublicDiscoveryService;
   private readonly sessions: ConversationSessionService;
   private readonly paymentLink: AiBookingPaymentLink;
+  private readonly tenants: TenantService;
 
   constructor(
     deps: WhatsappBookingToolDeps,
@@ -165,6 +175,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     this.discovery = deps.discovery;
     this.sessions = deps.sessions;
     this.paymentLink = deps.paymentLink;
+    this.tenants = deps.tenants;
   }
 
   /**
@@ -797,6 +808,7 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
     const lines: string[] = [
       'WHATSAPP BOOKING STATE (server-enforced; re-read from the database this turn). Use it only when the patient wants to book.',
       `- ${describeToday(zone)}`,
+      ...(await this.describeClinicName(tenantId)),
       `- Step ${stepNumber(step)}/${BOOKING_STEP_COUNT} ${step}: ${NEXT_ACTION[step]}`,
     ];
 
@@ -859,7 +871,75 @@ export class WhatsappBookingToolHandler extends AiToolHandlerBase {
         }${options.length > shown.length ? ` (+${options.length - shown.length} more: booking_get_options)` : ''}`,
       );
     }
+    // Last on purpose: the lowest-priority line is the one a truncated block
+    // loses. Omitted at an unfiltered BRANCH step, whose options line already
+    // lists every branch with its id.
+    if (!(step === BOOKING_STEP.BRANCH && !facts.locationRequired)) {
+      lines.push(this.describeBranchRoster(loaded));
+    }
     return lines.join('\n');
+  }
+
+  /**
+   * WHO this WhatsApp number is: the clinic (tenant) by its own name, and the
+   * branches that clinic has — stated APART, so the model never has to guess
+   * the clinic's name from a branch name.
+   *
+   * Root cause this closes (2026-12-17): nothing on this channel ever told the
+   * model the clinic's name. The system prompt says "THIS IS ONE CLINIC" without
+   * naming it, and the only proper name this block carried was the BRANCH — for
+   * a one-branch clinic it is chosen automatically, so "chosen: branch X" was
+   * the one name in sight and the assistant introduced the clinic as "X".
+   *
+   * Single source of truth: the clinic's name is `tenants.name` (the same column
+   * `branchInfo().clinic.name` and the booking review read), via
+   * `TenantService.findById`; the branches are the SAME active list `load()`
+   * reads for the booking steps, so the two can never disagree. Both are scoped
+   * to `tenantId` — the conversation's tenant, fixed by the number the patient
+   * wrote to — so another clinic's name or branches can never appear here.
+   * Clinic-owned text is collapsed to one short line (prompt-injection guard).
+   *
+   * A failed name lookup degrades to no name line rather than to no block.
+   * The roster is `describeBranchRoster`, appended LAST by `describeState`.
+   */
+  private async describeClinicName(tenantId: string): Promise<string[]> {
+    let name = '';
+    try {
+      name = this.oneLine((await this.tenants.findById(tenantId)).name);
+    } catch (err) {
+      this.logger.warn(
+        `clinic name unavailable for the WhatsApp state block (tenant=${tenantId}): ${this.msg(err)}`,
+      );
+    }
+    return name
+      ? [
+          `- clinic: "${name}" (this number's only clinic; call it by this name, never by a branch name; no other clinic is served here)`,
+        ]
+      : [];
+  }
+
+  /**
+   * The clinic's active branches (see `describeClinicName`) — branches OF the
+   * clinic, by NAME only: an id costs ~12 budget tokens, and the ids are where
+   * the steps need them (the BRANCH options / `booking_get_options`). The city
+   * is added only when the branches span several cities.
+   */
+  private describeBranchRoster(loaded: Loaded): string {
+    const { branches, facts } = loaded;
+    const shown = branches.slice(0, CONTEXT_MAX_BRANCHES);
+    const list = shown.length
+      ? shown
+          .map((b) => {
+            const city = facts.locationRequired
+              ? b.city?.name_en || b.city?.name_ar
+              : undefined;
+            return `${this.oneLine(b.name)}${city ? ` (${this.oneLine(city)})` : ''}`;
+          })
+          .join('; ')
+      : 'none';
+    const more =
+      branches.length > shown.length ? ` (+${branches.length - shown.length} more)` : '';
+    return `- this clinic's ${branches.length} branch(es), not separate clinics: ${list}${more}`;
   }
 
   // ────────────────────────────── State ──────────────────────────────────── //

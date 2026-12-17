@@ -649,7 +649,14 @@ export class AiToolDispatchService {
       if ('error' in fromSession) return fromSession.error;
       branchId = fromSession.branchId;
     } else if (!branchId) {
-      return this.badId('branchId', 'list_clinic_branches');
+      // WhatsApp is not offered list_clinic_branches: its branch ids come
+      // from the booking state machine's BRANCH options.
+      return this.badId(
+        'branchId',
+        ctx.channel === AI_CHANNEL.WHATSAPP
+          ? 'booking_get_options (step BRANCH)'
+          : 'list_clinic_branches',
+      );
     }
 
     return this.run(

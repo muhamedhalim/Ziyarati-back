@@ -103,8 +103,10 @@ export class AiPromptBudgetService {
     this.historyBudget = this.positive(config.get('AI_PROMPT_HISTORY_TOKENS'), 5000);
     this.ragBudget = this.positive(config.get('AI_PROMPT_RAG_TOKENS'), 2500);
     // Small and fixed: the block is a handful of validated lines (ids + names),
-    // never free text, so it cannot grow with the conversation.
-    this.bookingContextBudget = this.positive(config.get('AI_PROMPT_BOOKING_CONTEXT_TOKENS'), 500);
+    // never free text, so it cannot grow with the conversation. 600 (was 500,
+    // 2026-12-17): the WhatsApp block now names the clinic itself, and with a
+    // long Arabic clinic name plus eight Arabic options 500 cut the options.
+    this.bookingContextBudget = this.positive(config.get('AI_PROMPT_BOOKING_CONTEXT_TOKENS'), 600);
     this.memoryBudget = this.positive(config.get('AI_PROMPT_MEMORY_TOKENS'), 800);
     this.maxToolOutputTokens = this.positive(config.get('AI_PROMPT_TOOL_OUTPUT_TOKENS'), 1200);
     this.maxOutputTokens = this.positive(config.get('AI_PROMPT_MAX_OUTPUT_TOKENS'), 800);

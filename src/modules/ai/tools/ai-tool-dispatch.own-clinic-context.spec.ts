@@ -103,6 +103,9 @@ function build(
   const availability = {
     rangeWindows: jest.fn().mockResolvedValue({ slots: [], days: [] }),
   };
+  const tenants = {
+    findById: jest.fn().mockResolvedValue({ id: TENANT, name: 'Audit Dental Clinic' }),
+  };
   const service = new AiToolDispatchService(
     {} as never, // appointments
     availability as never,
@@ -115,7 +118,7 @@ function build(
     {} as never, // aiAnalytics
     dataSource as never,
     {} as never, // handovers
-    {} as never, // tenants
+    tenants as never,
     {} as never, // paymentLinks
     { patchSelection } as never, // bookingContext
     {} as never, // botActor
@@ -125,6 +128,7 @@ function build(
   );
   return {
     service,
+    tenants,
     patchSelection,
     sessionsGet,
     sessionsPatch,
@@ -270,11 +274,14 @@ describe('describeOwnClinicContext — the pinned WhatsApp booking state', () =>
   });
 
   it('reads the branch list and catalog through the tenant it was given — nothing else', async () => {
-    const { service, branches, discovery } = build({ session: SELECTED(BRANCH_MAIN) });
+    const { service, branches, discovery, tenants } = build({ session: SELECTED(BRANCH_MAIN) });
 
-    await service.describeOwnClinicContext(TENANT, CONV);
+    const block = await service.describeOwnClinicContext(TENANT, CONV);
 
     expect(branches.findAll).toHaveBeenCalledWith(TENANT);
+    // The clinic's name: the same tenant, and only it.
+    expect(tenants.findById.mock.calls).toEqual([[TENANT]]);
+    expect(block).toContain('- clinic: "Audit Dental Clinic"');
     expect(discovery.listBranchBookableCatalog).toHaveBeenCalledWith(TENANT, BRANCH_MAIN);
   });
 
