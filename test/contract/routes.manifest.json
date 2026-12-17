@@ -881,6 +881,7 @@
     "POST /patient/appointments/:param/rebook",
     "POST /patient/appointments/:param/reschedule",
     "POST /patient/appointments/:param/review",
+    "POST /patient/bookings/chat-session",
     "POST /patient/bookings/confirm",
     "POST /patient/dependents",
     "POST /payment-links",
