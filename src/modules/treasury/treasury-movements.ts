@@ -77,7 +77,9 @@ export interface TreasuryMovementInput {
  * Categories that physically move cash in or out of a drawer. Only these are
  * stamped with the cash box's open register shift: an opening balance, a book
  * adjustment, a cash-close difference or a reversal corrects the RECORD, not the
- * cash in the drawer, so it must not change what the shift expects to count.
+ * cash in the drawer, so it must not change what the shift expects to count. A
+ * user-entered date before the shift opened is not its cash either
+ * ({@link openShiftIdFor}).
  */
 export const SHIFT_CASH_CATEGORIES: ReadonlySet<TreasuryCategory> = new Set<TreasuryCategory>([
   'PATIENT_COLLECTION',
@@ -207,7 +209,13 @@ export async function recordTreasuryMovement(
     // in the shift (and in its expected amount) or after it, never in a closed
     // shift. The insert trigger re-checks that the shift is still OPEN.
     if (SHIFT_CASH_CATEGORIES.has(input.category)) {
-      shiftId = await openShiftIdOf(m, tenantId, account.id);
+      shiftId = await openShiftIdFor(
+        m,
+        tenantId,
+        account.id,
+        input.businessDate ?? null,
+        tz,
+      );
     }
   }
 
@@ -276,18 +284,35 @@ export async function latestClosedCashDate(
   return rows[0] ? asDate(rows[0].business_date) : null;
 }
 
-/** The OPEN register shift of a cash box, or null (one indexed statement). */
-export async function openShiftIdOf(
+/**
+ * The OPEN register shift a movement of this cash box belongs to, or null (one
+ * indexed statement).
+ *
+ * `enteredDate` is the day a USER said the cash moved (an expense or a transfer
+ * recorded late). Cash that moved on a day before the shift opened was already out
+ * of — or in — the drawer when its opening was counted: stamping it would count it
+ * twice and show a variance that does not exist. It stays on its own business date,
+ * where the daily cash close counts it. An automatic event happens now, so it always
+ * belongs to the open shift.
+ */
+export async function openShiftIdFor(
   m: Pick<EntityManager, 'query'>,
   tenantId: string,
   accountId: string,
+  enteredDate: string | null,
+  timezone: string,
 ): Promise<string | null> {
   const rows = (await m.query(
-    `SELECT "id" FROM "cash_register_shifts"
+    `SELECT "id", "opened_at" FROM "cash_register_shifts"
       WHERE "tenantId" = $1 AND "accountId" = $2 AND "status" = 'OPEN'`,
     [tenantId, accountId],
-  )) as Array<{ id: string }>;
-  return rows[0]?.id ?? null;
+  )) as Array<{ id: string; opened_at: Date }>;
+  const open = rows[0];
+  if (!open) return null;
+  if (enteredDate && enteredDate < todayInZone(timezone, open.opened_at)) {
+    return null;
+  }
+  return open.id;
 }
 
 /** `YYYY-MM-DD` plus whole days, on the calendar (no timezone involved). */

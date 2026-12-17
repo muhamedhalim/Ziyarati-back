@@ -51,6 +51,7 @@ import {
   CloseCashShiftDto,
   OpenCashShiftDto,
   QueryCashShiftsDto,
+  RecordCashShiftVarianceDto,
 } from './dto/cash-shift.dto';
 import { TreasuryAccountsService } from './treasury-accounts.service';
 import { TreasuryAdjustmentsService } from './treasury-adjustments.service';
@@ -422,6 +423,77 @@ export class TreasuryController {
       key: requireIdempotencyKey(key),
       user,
     });
+  }
+
+  @ApiOperation({
+    summary:
+      'Record the reasons of a shift variance again after they were rejected (the earlier ones are kept)',
+  })
+  @Post('cash-shifts/:id/variance-reasons')
+  @HttpCode(HttpStatus.OK)
+  @RequireAnyPermission(
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_MANAGE,
+  )
+  recordCashShiftVariance(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordCashShiftVarianceDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireIdempotencyKey(key);
+    return this.cashShifts.recordVariance(
+      this.ctx.requireTenantId(),
+      id,
+      dto,
+      user,
+    );
+  }
+
+  @ApiOperation({
+    summary:
+      'Approve the recorded reasons of a shift variance (posts nothing: the daily cash close posts a difference)',
+  })
+  @Post('cash-shifts/:id/variance/approve')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.TREASURY_ADJUST_APPROVE)
+  approveCashShiftVariance(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DecideAdjustmentDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireIdempotencyKey(key);
+    return this.cashShifts.decideVariance(
+      this.ctx.requireTenantId(),
+      id,
+      'APPROVED',
+      dto,
+      user,
+    );
+  }
+
+  @ApiOperation({
+    summary:
+      'Reject the recorded reasons of a shift variance (reason required)',
+  })
+  @Post('cash-shifts/:id/variance/reject')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.TREASURY_ADJUST_APPROVE)
+  rejectCashShiftVariance(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DecideAdjustmentDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireIdempotencyKey(key);
+    return this.cashShifts.decideVariance(
+      this.ctx.requireTenantId(),
+      id,
+      'REJECTED',
+      dto,
+      user,
+    );
   }
 
   // ── reconciliation ────────────────────────────────────────────────────── //

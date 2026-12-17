@@ -43,6 +43,9 @@ export const FINANCE_ACTIVITY_ACTION_SLICES = {
   // Ship on top of slice 7, so they carry the released slice.
   'finance.cash_shift.opened': 7,
   'finance.cash_shift.closed': 7,
+  'finance.cash_shift.variance_recorded': 7,
+  'finance.cash_shift.variance_approved': 7,
+  'finance.cash_shift.variance_rejected': 7,
   // Slice 6 — doctor compensation
   'finance.compensation.agreement.created': 6,
   'finance.compensation.adjustment': 6,

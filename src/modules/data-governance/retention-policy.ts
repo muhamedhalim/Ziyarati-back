@@ -136,7 +136,7 @@ export const NEVER_AUTO_PURGED: ReadonlyArray<{
   },
   {
     scope:
-      'Financial Management history (treasury_*, expenses and expense_*, cash_closings*, cash_register_shifts, compensation_*, finance_state_transitions, financial_periods — see finance-immutable-tables.ts)',
+      'Financial Management history (treasury_*, expenses and expense_*, cash_closings*, cash_register_shifts, cash_shift_variance_reasons, compensation_*, finance_state_transitions, financial_periods — see finance-immutable-tables.ts)',
     reason:
       'Append-only financial history (spec 018 FR-083); only a whole-clinic removal may delete it, never an age-based sweep.',
   },

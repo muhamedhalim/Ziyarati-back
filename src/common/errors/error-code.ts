@@ -227,6 +227,8 @@ export enum ErrorCode {
   CASH_SHIFT_USER_HAS_OPEN = 'CASH_SHIFT_USER_HAS_OPEN',
   /** 403 — the shift belongs to another staff member and the caller may not close it. */
   CASH_SHIFT_NOT_OWNER = 'CASH_SHIFT_NOT_OWNER',
+  /** 422 — the amounts of the variance reasons do not add up to the shift's variance. */
+  CASH_SHIFT_REASONS_MISMATCH = 'CASH_SHIFT_REASONS_MISMATCH',
   /** 409 — an opening balance already exists for this account or doctor. */
   OPENING_BALANCE_EXISTS = 'OPENING_BALANCE_EXISTS',
   /** 409 — a gateway-clearing opening proposal is still awaiting Owner approval. */
@@ -622,6 +624,11 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   [ErrorCode.CASH_SHIFT_NOT_OWNER]: {
     status: HttpStatus.FORBIDDEN,
     message: 'Only the staff member who opened this shift, or an authorized manager, can close it',
+  },
+  [ErrorCode.CASH_SHIFT_REASONS_MISMATCH]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message:
+      'The amounts of the reasons must add up to the variance of the shift',
   },
   [ErrorCode.OPENING_BALANCE_EXISTS]: {
     status: HttpStatus.CONFLICT,

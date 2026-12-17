@@ -141,6 +141,7 @@ const ROWS: Row[] = [
   ['cash_closings', 'D5', C, 'Daily cash close per branch cash box'],
   ['cash_closing_submissions', 'D5,D7', C, 'Append-only counted-cash submissions with the counting user and reason'],
   ['cash_register_shifts', 'D5,D7', C, 'Cash register shifts: who opened and closed a branch cash box, counted opening and closing cash, expected amount and variance'],
+  ['cash_shift_variance_reasons', 'D5,D7', C, 'Append-only reasons (amount and text) of a cash register shift variance, with the staff member who recorded them'],
   ['expense_categories', 'D1', C, 'Clinic expense categories (system and custom)'],
   ['expenses', 'D5,D2', C, 'Clinic costs; the payee is free text and may name a supplier who is an individual'],
   ['expense_allocations', 'D5', C, 'Append-only per-branch share of an expense'],

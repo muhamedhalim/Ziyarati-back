@@ -428,6 +428,10 @@
    "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
   },
   {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"CHK_cash_register_shifts_variance\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
    "sql": "ALTER TABLE \"clinic_marketplace_listing_events\" DROP CONSTRAINT \"CHK_clinic_marketplace_listing_events_action\"",
    "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
   },
@@ -809,6 +813,14 @@
   },
   {
    "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"FK_cash_register_shifts_opened_by\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"FK_cash_register_shifts_variance_decided_by\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_shift_variance_reasons\" DROP CONSTRAINT \"FK_cash_shift_variance_reasons_recorded_by\"",
    "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
   },
   {

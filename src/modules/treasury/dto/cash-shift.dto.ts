@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsIn,
   IsInt,
   IsOptional,
@@ -10,12 +13,18 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 /** A non-negative decimal string with at most 2 places (0 allowed: an empty drawer). Never a float. */
 const COUNT = /^\d{1,10}(\.\d{1,2})?$/;
 const COUNT_MESSAGE =
   'must be a non-negative decimal with at most 2 decimal places';
+/** A positive decimal string with at most 2 places. */
+const POSITIVE = /^(?!0+(\.0{1,2})?$)\d{1,10}(\.\d{1,2})?$/;
+/** One shift variance is explained by at most this many reasons. */
+const MAX_REASONS = 20;
 const DATE_ONLY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 export class OpenCashShiftDto {
@@ -40,6 +49,38 @@ export class OpenCashShiftDto {
   note?: string;
 }
 
+/** How much of the variance one reason explains. */
+export class CashShiftVarianceReasonDto {
+  @ApiProperty({
+    example: '20.00',
+    description:
+      'The part of the variance this reason explains, always positive (a shortage and a surplus alike).',
+  })
+  @Matches(POSITIVE, {
+    message: 'amount must be a positive decimal with at most 2 decimal places',
+  })
+  amount!: string;
+
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class RecordCashShiftVarianceDto {
+  @ApiProperty({
+    type: [CashShiftVarianceReasonDto],
+    description: 'The reasons, adding up exactly to the variance of the shift.',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_REASONS)
+  @ValidateNested({ each: true })
+  @Type(() => CashShiftVarianceReasonDto)
+  reasons!: CashShiftVarianceReasonDto[];
+}
+
 export class CloseCashShiftDto {
   @ApiProperty({
     example: '1380.00',
@@ -52,12 +93,24 @@ export class CloseCashShiftDto {
   @ApiPropertyOptional({
     maxLength: 500,
     description:
-      'Required (3+ characters) when the count differs from the expected amount.',
+      'A free note. Without `reasons` it is required (3+ characters) when the count differs from the expected amount, and explains the whole variance.',
   })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    type: [CashShiftVarianceReasonDto],
+    description:
+      'The reasons of a shortage or surplus, adding up exactly to the variance the server computes.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_REASONS)
+  @ValidateNested({ each: true })
+  @Type(() => CashShiftVarianceReasonDto)
+  reasons?: CashShiftVarianceReasonDto[];
 }
 
 export class QueryCashShiftsDto {

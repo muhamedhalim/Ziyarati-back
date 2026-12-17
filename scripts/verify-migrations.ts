@@ -2102,6 +2102,16 @@ async function verify(ds: DataSource) {
     try {
       // Cash register shifts, compensation (slice 6), cash close (slice 5) and Expenses (slice 4) hold FKs into
       // the treasury tables: they go first, newest first.
+      await revert('CashShiftVarianceReasons1730194700000');
+      check(
+        'CashShiftVarianceReasons down removes its table and the variance columns',
+        (await q(`SELECT 1 FROM information_schema.tables WHERE table_name = 'cash_shift_variance_reasons'`)).length === 0 &&
+          (
+            await q(
+              `SELECT 1 FROM information_schema.columns WHERE table_name = 'cash_register_shifts' AND column_name LIKE 'variance\\_%'`,
+            )
+          ).length === 0,
+      );
       await revert('CashRegisterShifts1730191300000');
       check(
         'CashRegisterShifts down removes its table, treasury_movements.shiftId and its three permissions',
@@ -2145,6 +2155,16 @@ async function verify(ds: DataSource) {
       (await q(`SELECT 1 FROM information_schema.tables WHERE table_name = 'cash_register_shifts'`)).length === 1 &&
         (await q(`SELECT 1 FROM pg_constraint WHERE conname = 'FK_treasury_movements_shift'`)).length === 1 &&
         (await q(`SELECT 1 FROM permissions WHERE slug LIKE 'cash_shift.%'`)).length === 3,
+    );
+    check(
+      'CashShiftVarianceReasons re-applied; second up is idempotent (table, append-only trigger, shift guard, CHECK)',
+      (await q(`SELECT 1 FROM information_schema.tables WHERE table_name = 'cash_shift_variance_reasons'`)).length === 1 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_trigger WHERE tgname IN ('cash_shift_variance_reasons_no_mutate','cash_register_shifts_guard')`,
+          )
+        ).length === 2 &&
+        (await q(`SELECT 1 FROM pg_constraint WHERE conname = 'CHK_cash_register_shifts_variance'`)).length === 1,
     );
   }
 

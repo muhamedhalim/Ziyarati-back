@@ -18,6 +18,7 @@ import { readFinanceSettings } from '../finance-periods/finance-settings';
 import { recordTransition } from '../finance-periods/finance-transitions';
 import { queryCashDayBreakdown } from './cash-close-breakdown';
 import { resolveCashCloseScope } from './cash-close-scope';
+import { queryCashPosition } from './cash-position';
 import type {
   CashClosePreviewDto,
   DecideAdjustmentDto,
@@ -118,48 +119,6 @@ const closingView = (
   decisionReason: c.decision_reason,
   latestSubmission: submissionView(s),
 });
-
-/** The cash position of a cash box at the end of a business date, all from the movements ledger. */
-export interface CashPosition {
-  openingCents: number;
-  cashInCents: number;
-  cashOutCents: number;
-  expectedCents: number;
-}
-
-/**
- * The cash a box SHOULD hold at the end of `date` (FR-039b): the balance before the
- * day (`opening`) plus its cash in minus its cash out. One indexed statement. Only
- * cash-box movements exist in a cash box, so card, bank-transfer and gateway money
- * never reach it. A pending (unapproved) difference is not a movement, so it is not
- * counted; a later close starts from the approved count because the difference
- * posts on the day it corrects.
- */
-export async function queryCashPosition(
-  m: Pick<EntityManager, 'query'>,
-  tenantId: string,
-  accountId: string,
-  date: string,
-): Promise<CashPosition> {
-  const [row] = (await m.query(
-    `SELECT COALESCE(SUM(CASE WHEN "direction" = 'IN' THEN "amount" ELSE -"amount" END)
-                     FILTER (WHERE "business_date" < $3::date), 0) AS opening,
-            COALESCE(SUM("amount") FILTER (WHERE "business_date" = $3::date AND "direction" = 'IN'), 0) AS cash_in,
-            COALESCE(SUM("amount") FILTER (WHERE "business_date" = $3::date AND "direction" = 'OUT'), 0) AS cash_out
-       FROM "treasury_movements"
-      WHERE "tenantId" = $1 AND "accountId" = $2 AND "business_date" <= $3::date`,
-    [tenantId, accountId, date],
-  )) as Array<{ opening: string; cash_in: string; cash_out: string }>;
-  const openingCents = toCents(row.opening);
-  const cashInCents = toCents(row.cash_in);
-  const cashOutCents = toCents(row.cash_out);
-  return {
-    openingCents,
-    cashInCents,
-    cashOutCents,
-    expectedCents: openingCents + cashInCents - cashOutCents,
-  };
-}
 
 /**
  * The daily cash close (spec 018, FR-039a..g, contracts/api.md §4, tasks T087/T088).

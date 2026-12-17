@@ -1,7 +1,7 @@
 import type { EntityManager } from 'typeorm';
 
 import { fromCents, toCents } from '../../common/utils/money.util';
-import type { TreasuryCategory } from '../../entities/Finance/TreasuryMovement';
+import { queryCashFlowItems, type CashFlowLine } from './cash-position';
 import type { TreasuryAccountRef } from './treasury-accounts';
 
 /**
@@ -18,7 +18,8 @@ import type { TreasuryAccountRef } from './treasury-accounts';
  *  - `cashOutItems`: every OUT row of the cash box on the date, grouped by
  *    category. They add up to `cashOut` exactly (one ledger, one filter), so a
  *    refund, an expense, a payout or a deposit paid out of the drawer is always
- *    visible, and money that never left the drawer cannot appear.
+ *    visible, and money that never left the drawer cannot appear. The Cash shift
+ *    shows the same lines for a shift (`queryCashFlowItems`).
  */
 
 /** The invoice screens' order (PaymentEntry / split payment): cash, the card schemes, bank transfer, online. */
@@ -33,17 +34,6 @@ export type CollectionMethod = (typeof COLLECTION_METHOD_ORDER)[number];
 /** `CARD_TYPES` of the invoice screens, in their order. */
 export const CARD_TYPE_ORDER = ['mada', 'gcc', 'visa', 'mastercard'] as const;
 
-/** The order cash-out reasons are listed in: the physical outflows first, record corrections last. */
-export const CASH_OUT_CATEGORY_ORDER: readonly TreasuryCategory[] = [
-  'PATIENT_REFUND',
-  'EXPENSE_PAYMENT',
-  'COMPENSATION_PAYOUT',
-  'TRANSFER',
-  'ADJUSTMENT',
-  'CASH_CLOSE_DIFFERENCE',
-  'REVERSAL',
-];
-
 export interface CollectionLine {
   method: CollectionMethod;
   amount: number;
@@ -52,21 +42,10 @@ export interface CollectionLine {
   cardTypes?: Array<{ cardType: string; amount: number; count: number }>;
 }
 
-export interface CashOutLine {
-  category: TreasuryCategory;
-  amount: number;
-  count: number;
-}
-
 export interface CashDayBreakdown {
   collections: CollectionLine[];
-  cashOutItems: CashOutLine[];
+  cashOutItems: CashFlowLine[];
 }
-
-const rank = (order: readonly string[], v: string) => {
-  const i = order.indexOf(v);
-  return i === -1 ? order.length : i;
-};
 
 /**
  * Two indexed statements over the ledger for one cash box and business date.
@@ -78,7 +57,7 @@ export async function queryCashDayBreakdown(
   account: Pick<TreasuryAccountRef, 'id' | 'branchId' | 'currency'>,
   date: string,
 ): Promise<CashDayBreakdown> {
-  const [collectionRows, outRows] = await Promise.all([
+  const [collectionRows, flow] = await Promise.all([
     m.query(
       `SELECT CASE
                 WHEN p."gateway" <> 'counter' THEN 'online'
@@ -115,16 +94,7 @@ export async function queryCashDayBreakdown(
         n: number;
       }>
     >,
-    m.query(
-      `SELECT "category", SUM("amount") AS amount, COUNT(*)::int AS n
-         FROM "treasury_movements"
-        WHERE "tenantId" = $1 AND "accountId" = $2
-          AND "business_date" = $3::date AND "direction" = 'OUT'
-        GROUP BY "category"`,
-      [tenantId, account.id, date],
-    ) as Promise<
-      Array<{ category: TreasuryCategory; amount: string; n: number }>
-    >,
+    queryCashFlowItems(m, tenantId, account.id, { businessDate: date }),
   ]);
 
   const collections: CollectionLine[] = COLLECTION_METHOD_ORDER.map(
@@ -159,17 +129,5 @@ export async function queryCashDayBreakdown(
     },
   );
 
-  const cashOutItems: CashOutLine[] = outRows
-    .map((r) => ({
-      category: r.category,
-      amount: fromCents(toCents(r.amount)),
-      count: r.n,
-    }))
-    .sort(
-      (a, b) =>
-        rank(CASH_OUT_CATEGORY_ORDER, a.category) -
-        rank(CASH_OUT_CATEGORY_ORDER, b.category),
-    );
-
-  return { collections, cashOutItems };
+  return { collections, cashOutItems: flow.cashOutItems };
 }

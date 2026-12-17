@@ -23,6 +23,7 @@ export const FINANCE_TABLES: readonly string[] = [
   'cash_closing_submissions',
   'cash_closings',
   'cash_register_shifts',
+  'cash_shift_variance_reasons',
   'compensation_agreement_terms',
   'compensation_agreements',
   'compensation_entries',
@@ -97,6 +98,10 @@ export const FINANCE_GUARD_TRIGGERS: ReadonlyArray<{
     trigger: 'cash_closing_submissions_no_mutate',
   },
   { table: 'cash_register_shifts', trigger: 'cash_register_shifts_guard' },
+  {
+    table: 'cash_shift_variance_reasons',
+    trigger: 'cash_shift_variance_reasons_no_mutate',
+  },
   {
     table: 'compensation_agreements',
     trigger: 'compensation_agreements_no_mutate',

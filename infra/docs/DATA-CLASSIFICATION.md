@@ -30,7 +30,7 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 245. A table counts under every class it can hold.
+Tables classified: 246. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
@@ -39,9 +39,9 @@ Tables classified: 245. A table counts under every class it can hold.
 | D2 | 78 |
 | D3 | 7 |
 | D4 | 33 |
-| D5 | 47 |
+| D5 | 48 |
 | D6 | 20 |
-| D7 | 12 |
+| D7 | 13 |
 | D8 | 10 |
 
 Never sent outside the boundary by default: D3, D4, D6.
@@ -138,6 +138,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `cash_closings` | D5 | clinic | Daily cash close per branch cash box |
 | `cash_closing_submissions` | D5, D7 | clinic | Append-only counted-cash submissions with the counting user and reason |
 | `cash_register_shifts` | D5, D7 | clinic | Cash register shifts: who opened and closed a branch cash box, counted opening and closing cash, expected amount and variance |
+| `cash_shift_variance_reasons` | D5, D7 | clinic | Append-only reasons (amount and text) of a cash register shift variance, with the staff member who recorded them |
 | `expense_categories` | D1 | clinic | Clinic expense categories (system and custom) |
 | `expenses` | D5, D2 | clinic | Clinic costs; the payee is free text and may name a supplier who is an individual |
 | `expense_allocations` | D5 | clinic | Append-only per-branch share of an expense |

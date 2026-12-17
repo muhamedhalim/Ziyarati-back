@@ -13,6 +13,8 @@
  *  - Shift permissions: a receptionist cannot see or close a colleague's shift, cannot
  *    read the shift reports; the owner sees every shift and may close one on behalf.
  *  - Tenant isolation, one open shift per cash box, and Idempotency-Key handling.
+ *  - Every cash outflow of a shift (refund, expense, doctor payout, transfer, deposit) and
+ *    nothing electronic; totals = lines = movements; the variance reasons and their approval.
  */
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -28,6 +30,7 @@ import {
 
 import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { BranchUser } from '../src/entities/Multi Branch/BranchUser';
+import { StaffProfile } from '../src/entities/Staff/StaffProfile';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
 import { User } from '../src/entities/Auth&RBAC/User';
 import { ROLE } from '../src/rbac/rbac.constants';
@@ -387,6 +390,568 @@ describe('Cash register shifts + receptionist payment access — HTTP e2e', () =
       await openShift(foreign.token, boxB, '0').expect(404);
       const theirs = body(await get(foreign.token, '/treasury/cash-shifts?limit=100').expect(200));
       expect(theirs.data).toEqual([]);
+    });
+  });
+
+  describe('every cash movement of a shift, the reconciliation and the variance reasons', () => {
+    type Line = { category: string; amount: number; count: number };
+    type Movement = {
+      id: string;
+      direction: 'IN' | 'OUT';
+      amount: number;
+      category: string;
+    };
+    let bank = '';
+    let cat = '';
+    const day = () => new Date().toISOString().slice(0, 10); // the branch is in UTC
+    const daysAgo = (n: number) =>
+      new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+    const cents = (n: number) => Math.round(n * 100);
+    const sum = (xs: Array<{ amount: number }>) =>
+      xs.reduce((s, x) => s + cents(x.amount), 0) / 100;
+    const detailOf = async (id: string, tok = owner.token) =>
+      body(await get(tok, `/treasury/cash-shifts/${id}`).expect(200));
+    const pay = async (b: Record<string, unknown>) => {
+      const invoiceId = await issuedInvoice(Number(b.amount));
+      await post(owner.token, `/invoices/${invoiceId}/payments`, b, k()).expect(
+        200,
+      );
+      const [p] = await q(`SELECT id FROM payments WHERE "invoiceId" = $1`, [
+        invoiceId,
+      ]);
+      return p.id as string;
+    };
+    const expense = (
+      method: string,
+      amount: string,
+      paidOn: string,
+      account: string,
+    ) =>
+      post(
+        owner.token,
+        '/expenses',
+        {
+          categoryId: cat,
+          amount,
+          incurredOn: paidOn,
+          payee: 'Supplier',
+          branchId: branchA,
+          payNow: { method, paidOn, treasuryAccountId: account },
+        },
+        k(),
+      ).expect(200);
+    const transfer = (
+      from: string,
+      to: string,
+      amount: string,
+      occurredOn: string,
+      key = k(),
+    ) =>
+      post(
+        owner.token,
+        '/treasury/transfers',
+        { fromAccountId: from, toAccountId: to, amount, occurredOn },
+        key,
+      ).expect(200);
+    const approve = (tok: string, id: string, b: object = {}) =>
+      post(tok, `/treasury/cash-shifts/${id}/variance/approve`, b, k());
+    const reject = (tok: string, id: string, b: object = {}) =>
+      post(tok, `/treasury/cash-shifts/${id}/variance/reject`, b, k());
+    const record = (tok: string, id: string, reasons: object[]) =>
+      post(
+        tok,
+        `/treasury/cash-shifts/${id}/variance-reasons`,
+        { reasons },
+        k(),
+      );
+    /** The displayed lines, the totals, the formula and the list of movements must all agree. */
+    const assertReconciled = (d: {
+      openingAmount: number;
+      cashIn: number;
+      cashOut: number;
+      expectedAmount: number;
+      cashInItems: Line[];
+      cashOutItems: Line[];
+      movements: Movement[];
+      movementCount: number;
+    }) => {
+      expect(sum(d.cashInItems)).toBe(d.cashIn);
+      expect(sum(d.cashOutItems)).toBe(d.cashOut);
+      expect(sum(d.movements.filter((m) => m.direction === 'IN'))).toBe(
+        d.cashIn,
+      );
+      expect(sum(d.movements.filter((m) => m.direction === 'OUT'))).toBe(
+        d.cashOut,
+      );
+      expect(cents(d.expectedAmount)).toBe(
+        cents(d.openingAmount) + cents(d.cashIn) - cents(d.cashOut),
+      );
+      expect(new Set(d.movements.map((m) => m.id)).size).toBe(
+        d.movements.length,
+      );
+      expect(d.movements).toHaveLength(d.movementCount);
+    };
+
+    beforeAll(async () => {
+      bank = body(
+        await post(owner.token, '/treasury/accounts', {
+          name: 'Shift bank',
+          currency: 'SAR',
+        }).expect(201),
+      ).id;
+      const cats = body(
+        await get(owner.token, '/expenses/categories').expect(200),
+      );
+      cat = (cats.data ?? cats)[0].id;
+      await q(
+        `UPDATE tenant_finance_settings SET compensation_tracking_started_at = '2020-01-01T00:00:00Z' WHERE "tenantId" = $1`,
+        [owner.tenantId],
+      );
+    });
+
+    it('cash out = cash refunds + cash expenses + doctor payouts + transfers and deposits; electronic money never touches the shift', async () => {
+      const shift = body(
+        await openShift(recep.token, boxA, '1000.00').expect(201),
+      );
+      const cashPayment = await pay({
+        method: 'cash',
+        amount: '800.00',
+        amountReceived: '800.00',
+        branchId: branchA,
+      });
+      const cardPayment = await pay({
+        method: 'card',
+        cardType: 'mada',
+        amount: '300.00',
+      });
+      // a bank transfer is only ever one line of a split payment
+      await post(
+        owner.token,
+        `/invoices/${await issuedInvoice(350)}/payments`,
+        {
+          payments: [
+            { method: 'bank_transfer', amount: '250.00' },
+            { method: 'card', cardType: 'visa', amount: '100.00' },
+          ],
+        },
+        k(),
+      ).expect(200);
+
+      await post(owner.token, '/refunds', {
+        paymentId: cashPayment,
+        amount: 50,
+        treasuryAccountId: boxA,
+        idempotencyKey: k(),
+      }).expect(201);
+      await post(owner.token, '/refunds', {
+        paymentId: cardPayment,
+        amount: 40,
+        treasuryAccountId: bank,
+        idempotencyKey: k(),
+      }).expect(201);
+      // cash paid back by bank transfer: the drawer gives nothing out
+      await post(owner.token, '/refunds', {
+        paymentId: cashPayment,
+        amount: 15,
+        treasuryAccountId: bank,
+        idempotencyKey: k(),
+      }).expect(201);
+      await expense('cash', '70.00', day(), boxA);
+      await expense('card', '90.00', day(), bank);
+      await expense('bank_transfer', '35.00', day(), bank);
+      const doctor = await makeStaff(owner.tenantId, ROLE.DOCTOR, 'paid-doc');
+      const profiles = e2e.dataSource.getRepository(StaffProfile);
+      const { id: staffId } = await profiles.save(
+        profiles.create({
+          public_slug: `stf-${randomUUID().slice(0, 8)}`,
+          tenant: { id: owner.tenantId } as Tenant,
+          user: { id: doctor.userId } as User,
+          is_available_for_booking: true,
+        }),
+      );
+      const payout = async (account: string, amount: string) => {
+        const req = body(
+          await post(
+            owner.token,
+            '/compensation/payouts',
+            {
+              staffId,
+              amount,
+              treasuryAccountId: account,
+              isAdvance: true,
+              note: 'advance',
+            },
+            k(),
+          ).expect(200),
+        );
+        // requesting moves nothing; only the execution does
+        await post(
+          owner.token,
+          `/compensation/payouts/${req.id}/execute`,
+          {},
+          k(),
+        ).expect(200);
+      };
+      await payout(boxA, '120.00');
+      await payout(bank, '130.00');
+      await transfer(boxA, bank, '200.00', day()); // a deposit
+      await transfer(boxA, boxB, '25.00', day()); // to another drawer
+
+      const d = await detailOf(shift.id);
+      expect(d.cashInItems).toEqual([
+        { category: 'PATIENT_COLLECTION', amount: 800, count: 1 },
+      ]);
+      expect(d.cashOutItems).toEqual([
+        { category: 'PATIENT_REFUND', amount: 50, count: 1 },
+        { category: 'EXPENSE_PAYMENT', amount: 70, count: 1 },
+        { category: 'COMPENSATION_PAYOUT', amount: 120, count: 1 },
+        { category: 'TRANSFER', amount: 225, count: 2 },
+      ]);
+      expect([d.cashIn, d.cashOut, d.expectedAmount]).toEqual([800, 465, 1335]);
+      expect(d.movementsTruncated).toBe(false);
+      assertReconciled(d);
+
+      // the daily cash close reads the same ledger: the same cash out of the drawer, by the same reasons
+      const closePreview = body(
+        await get(
+          owner.token,
+          `/treasury/cash-closings/preview?accountId=${boxA}&businessDate=${day()}`,
+        ).expect(200),
+      );
+      for (const line of d.cashOutItems as Line[]) {
+        const daily = (closePreview.cashOutItems as Line[]).find(
+          (l) => l.category === line.category,
+        );
+        expect(daily?.amount).toBeGreaterThanOrEqual(line.amount);
+      }
+
+      // balanced: no reasons, nothing to approve
+      const closed = body(
+        await closeShift(recep.token, shift.id, {
+          countedAmount: '1335.00',
+        }).expect(200),
+      );
+      expect([closed.difference, closed.varianceStatus]).toEqual([0, 'NONE']);
+      const after = await detailOf(shift.id);
+      expect(after.varianceReasons).toEqual([]);
+      assertReconciled(after);
+      expect(codeOf(await approve(owner.token, shift.id).expect(409))).toBe(
+        'INVALID_STATE',
+      );
+    });
+
+    it('an expense or a deposit dated before the shift opened is not its cash out (it left the drawer before the opening count); it stays on its own day', async () => {
+      const shift = body(
+        await openShift(recep.token, boxA, '500.00').expect(201),
+      );
+      await expense('cash', '60.00', daysAgo(1), boxA);
+      await transfer(boxA, bank, '45.00', daysAgo(2));
+      await expense('cash', '10.00', day(), boxA);
+      const d = await detailOf(shift.id);
+      expect([d.cashOut, d.expectedAmount]).toEqual([10, 490]);
+      assertReconciled(d);
+      const yesterday = body(
+        await get(
+          owner.token,
+          `/treasury/cash-closings/preview?accountId=${boxA}&businessDate=${daysAgo(1)}`,
+        ).expect(200),
+      );
+      expect(yesterday.cashOut).toBe(60);
+      const closed = body(
+        await closeShift(recep.token, shift.id, {
+          countedAmount: '490.00',
+        }).expect(200),
+      );
+      expect(closed.difference).toBe(0);
+    });
+
+    it('a replayed refund, deposit or close counts once', async () => {
+      const shift = body(
+        await openShift(recep.token, boxA, '100.00').expect(201),
+      );
+      const payment = await pay({
+        method: 'cash',
+        amount: '90.00',
+        amountReceived: '90.00',
+        branchId: branchA,
+      });
+      const refund = {
+        paymentId: payment,
+        amount: 20,
+        treasuryAccountId: boxA,
+        idempotencyKey: k(),
+      };
+      await post(owner.token, '/refunds', refund).expect(201);
+      await post(owner.token, '/refunds', refund);
+      const key = k();
+      await transfer(boxA, bank, '30.00', day(), key);
+      await transfer(boxA, bank, '30.00', day(), key);
+      const d = await detailOf(shift.id);
+      expect([
+        d.cashIn,
+        d.cashOut,
+        d.expectedAmount,
+        d.movements.length,
+      ]).toEqual([90, 50, 140, 3]);
+      assertReconciled(d);
+      const closeKey = k();
+      const b = {
+        countedAmount: '135.00',
+        reasons: [{ amount: '5.00', reason: 'coins missing' }],
+      };
+      await closeShift(recep.token, shift.id, b, closeKey).expect(200);
+      expect(
+        body(await closeShift(recep.token, shift.id, b, closeKey).expect(200))
+          .replay,
+      ).toBe(true);
+      expect((await detailOf(shift.id)).varianceReasons).toHaveLength(1);
+    });
+
+    it('a shift with no movements: zero in and out, no lines, the opening is the expected balance', async () => {
+      const shift = body(await openShift(recep.token, boxA, '0').expect(201));
+      const d = await detailOf(shift.id);
+      expect([d.cashIn, d.cashOut, d.expectedAmount]).toEqual([0, 0, 0]);
+      expect([
+        d.cashInItems,
+        d.cashOutItems,
+        d.movements,
+        d.varianceReasons,
+      ]).toEqual([[], [], [], []]);
+      const closed = body(
+        await closeShift(recep.token, shift.id, { countedAmount: '0' }).expect(
+          200,
+        ),
+      );
+      expect([closed.difference, closed.varianceStatus]).toEqual([0, 'NONE']);
+    });
+
+    it('a shortage: each reason has its amount, they must add up to the server’s variance, and the owner approves', async () => {
+      const shift = body(
+        await openShift(recep.token, boxA, '500.00').expect(201),
+      );
+      const short = (reasons?: object[]) =>
+        closeShift(recep.token, shift.id, {
+          countedAmount: '450.00',
+          ...(reasons ? { reasons } : {}),
+        });
+      const none = await short().expect(422);
+      expect(codeOf(none)).toBe('REASON_REQUIRED');
+      expect(body(none).context).toMatchObject({
+        expected: 500,
+        difference: -50,
+      });
+      const partial = await short([
+        { amount: '20.00', reason: 'wrong change' },
+      ]).expect(422);
+      expect(codeOf(partial)).toBe('CASH_SHIFT_REASONS_MISMATCH');
+      expect(body(partial).context).toMatchObject({
+        difference: -50,
+        explained: 20,
+      });
+      await short([{ amount: '50.01', reason: 'too much' }]).expect(422);
+      await short([
+        { amount: '0', reason: 'zero line' },
+        { amount: '50', reason: 'all of it' },
+      ]).expect(400);
+      await short([{ amount: '-50', reason: 'negative' }]).expect(400);
+      await short([{ amount: '50', reason: '  ' }]).expect((r) =>
+        expect([400, 422]).toContain(r.status),
+      );
+      expect((await detailOf(shift.id)).status).toBe('OPEN'); // nothing was stored by a refused close
+
+      const closed = body(
+        await short([
+          { amount: '30.50', reason: 'Wrong change given' },
+          { amount: '19.50', reason: 'Unrecorded taxi fare' },
+        ]).expect(200),
+      );
+      expect([closed.difference, closed.varianceStatus]).toEqual([
+        -50,
+        'PENDING',
+      ]);
+
+      const before = await q(
+        `SELECT COUNT(*)::int AS n FROM treasury_movements WHERE "tenantId" = $1`,
+        [owner.tenantId],
+      );
+      const d = await detailOf(shift.id, recep.token);
+      expect(
+        d.varianceReasons.map(
+          (r: { amount: number; reason: string; recordedByUserId: string }) => [
+            r.amount,
+            r.reason,
+            r.recordedByUserId,
+          ],
+        ),
+      ).toEqual([
+        [30.5, 'Wrong change given', recep.userId],
+        [19.5, 'Unrecorded taxi fare', recep.userId],
+      ]);
+
+      // permissions: the receptionist, a branch manager and a manager cannot approve or reject; the owner can
+      const branchManager = await makeStaff(
+        owner.tenantId,
+        ROLE.BRANCH_MANAGER,
+        'bm',
+        branchA,
+      );
+      const manager = await makeStaff(owner.tenantId, ROLE.MANAGER, 'mgr');
+      for (const tok of [recep.token, branchManager.token, manager.token]) {
+        await approve(tok, shift.id).expect(403);
+        await reject(tok, shift.id, { reason: 'not allowed' }).expect(403);
+      }
+      await approve(foreign.token, shift.id).expect(404);
+      await post(
+        owner.token,
+        `/treasury/cash-shifts/${shift.id}/variance/approve`,
+        {},
+      ).expect(400); // no key
+      const ok = body(
+        await approve(owner.token, shift.id, {
+          reason: 'checked the receipts',
+        }).expect(200),
+      );
+      expect([
+        ok.varianceStatus,
+        ok.varianceDecidedByUserId,
+        ok.varianceDecisionReason,
+      ]).toEqual(['APPROVED', owner.userId, 'checked the receipts']);
+      expect(
+        body(await approve(owner.token, shift.id).expect(200)).replay,
+      ).toBe(true);
+      await reject(owner.token, shift.id, { reason: 'changed my mind' }).expect(
+        409,
+      );
+      await record(recep.token, shift.id, [
+        { amount: '50', reason: 'rewriting history' },
+      ]).expect(409);
+      // an approval posts nothing: the daily close is where a difference reaches the ledger
+      expect(
+        await q(
+          `SELECT COUNT(*)::int AS n FROM treasury_movements WHERE "tenantId" = $1`,
+          [owner.tenantId],
+        ),
+      ).toEqual(before);
+      expect(
+        (await detailOf(shift.id)).history.map(
+          (h: { toStatus: string }) => h.toStatus,
+        ),
+      ).toEqual(['OPEN', 'CLOSED', 'VARIANCE_APPROVED']);
+    });
+
+    it('a surplus is explained and rejected; the opener records it again (the rejected reasons are kept), a colleague cannot', async () => {
+      const shift = body(
+        await openShift(recep.token, boxA, '200.00').expect(201),
+      );
+      // an older client sends only a note: it explains the whole variance
+      const closed = body(
+        await closeShift(recep.token, shift.id, {
+          countedAmount: '212.00',
+          note: 'no idea',
+        }).expect(200),
+      );
+      expect([closed.difference, closed.varianceStatus]).toEqual([
+        12,
+        'PENDING',
+      ]);
+      await record(recep.token, shift.id, [
+        { amount: '12', reason: 'before a decision' },
+      ]).expect(409);
+      expect(codeOf(await reject(owner.token, shift.id).expect(422))).toBe(
+        'REASON_REQUIRED',
+      );
+      const rejected = body(
+        await reject(owner.token, shift.id, {
+          reason: 'Please itemise',
+        }).expect(200),
+      );
+      expect([
+        rejected.varianceStatus,
+        rejected.varianceDecisionReason,
+      ]).toEqual(['REJECTED', 'Please itemise']);
+      await approve(owner.token, shift.id).expect(409);
+
+      const lines = [
+        { amount: '10.00', reason: 'Patient left change' },
+        { amount: '2.00', reason: 'Coins from yesterday' },
+      ];
+      await record(recep2.token, shift.id, lines).expect((r) =>
+        expect([403, 404]).toContain(r.status),
+      );
+      await record(recep.token, shift.id, [lines[0]]).expect(422);
+      const again = body(
+        await record(recep.token, shift.id, lines).expect(200),
+      );
+      expect([
+        again.varianceStatus,
+        again.varianceRound,
+        again.varianceDecisionReason,
+      ]).toEqual(['PENDING', 2, null]);
+      expect(
+        body(await record(recep.token, shift.id, lines).expect(200)).replay,
+      ).toBe(true);
+      const d = await detailOf(shift.id);
+      expect(
+        d.varianceReasons.map((r: { round: number; amount: number }) => [
+          r.round,
+          r.amount,
+        ]),
+      ).toEqual([
+        [1, 12],
+        [2, 10],
+        [2, 2],
+      ]);
+      await approve(owner.token, shift.id).expect(200);
+    });
+
+    it('nobody approves their own drawer or their own reasons while another approver exists', async () => {
+      const second = await makeStaff(
+        owner.tenantId,
+        ROLE.OWNER,
+        'second-owner',
+      );
+      const shift = body(
+        await openShift(owner.token, boxA, '40.00').expect(201),
+      );
+      await closeShift(owner.token, shift.id, {
+        countedAmount: '39.00',
+        reasons: [{ amount: '1', reason: 'lost coin' }],
+      }).expect(200);
+      expect(codeOf(await approve(owner.token, shift.id).expect(403))).toBe(
+        'SELF_APPROVAL_NOT_ALLOWED',
+      );
+      await approve(second.token, shift.id).expect(200);
+      await q(`UPDATE users SET is_active = false WHERE id = $1`, [
+        second.userId,
+      ]);
+
+      // the only approver left may, and it is flagged
+      const solo = body(
+        await openShift(owner.token, boxA, '40.00').expect(201),
+      );
+      await closeShift(owner.token, solo.id, {
+        countedAmount: '39.00',
+        reasons: [{ amount: '1', reason: 'lost coin' }],
+      }).expect(200);
+      expect(
+        body(await approve(owner.token, solo.id).expect(200)).selfApproved,
+      ).toBe(true);
+      expect((await detailOf(solo.id)).history.at(-1).selfApproval).toBe(true);
+    });
+
+    it('an approve racing a reject: one decision', async () => {
+      const shift = body(
+        await openShift(recep.token, boxA, '10.00').expect(201),
+      );
+      await closeShift(recep.token, shift.id, {
+        countedAmount: '9.00',
+        reasons: [{ amount: '1', reason: 'lost coin' }],
+      }).expect(200);
+      const res = await Promise.all([
+        approve(owner.token, shift.id),
+        reject(owner.token, shift.id, { reason: 'explain more' }),
+      ]);
+      expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
     });
   });
 });

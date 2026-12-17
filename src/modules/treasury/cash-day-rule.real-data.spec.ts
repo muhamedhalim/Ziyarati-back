@@ -13,7 +13,7 @@ import { infraUnavailable } from '../../../test/utils/require-infra';
 import { AppError, ErrorCode } from '../../common/errors';
 import { readFinanceSettings } from '../finance-periods/finance-settings';
 import { queryCashDayBreakdown } from './cash-close-breakdown';
-import { queryCashPosition } from './cash-closing.service';
+import { queryCashPosition } from './cash-position';
 import {
   ensureCashBox,
   ensureDefaultBank,

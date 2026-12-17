@@ -9,19 +9,33 @@ import {
 } from '../../core/branch-scope/branch-scope.service';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import type { FinanceActivityAction } from '../activity-log/finance-activity-actions';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { assertApprovalAllowed } from '../finance-periods/approval-policy';
 import { readFinanceSettings } from '../finance-periods/finance-settings';
 import { recordTransition } from '../finance-periods/finance-transitions';
 import type {
   CloseCashShiftDto,
   OpenCashShiftDto,
   QueryCashShiftsDto,
+  RecordCashShiftVarianceDto,
 } from './dto/cash-shift.dto';
+import type { DecideAdjustmentDto } from './dto/treasury.dto';
+import {
+  cashPositionOf,
+  queryCashFlowItems,
+  queryShiftPosition,
+} from './cash-position';
+import {
+  insertVarianceLines,
+  MIN_VARIANCE_REASON,
+  queryVarianceReasons,
+  resolveVarianceLines,
+  type VarianceStatus,
+} from './cash-shift-variance';
 import { loadAccount, type TreasuryAccountRef } from './treasury-accounts';
 import { accountInScope, TreasuryQueryService } from './treasury-query.service';
 
-/** A difference between the counted and the expected cash needs a written note this long. */
-const MIN_NOTE = 3;
 /** The shift detail lists at most this many movements (a shift is one working day or less). */
 const DETAIL_MOVEMENT_LIMIT = 500;
 
@@ -50,6 +64,11 @@ type ShiftRow = {
   open_idempotency_key: string;
   close_idempotency_key: string | null;
   version: number;
+  variance_status: VarianceStatus;
+  variance_round: number;
+  variance_decided_by_user_id: string | null;
+  variance_decided_at: Date | null;
+  variance_decision_reason: string | null;
 };
 
 /** A shift row joined with the names a report needs. */
@@ -59,6 +78,7 @@ type ShiftListRow = ShiftRow & {
   branch_name: string | null;
   opened_by_name: string | null;
   closed_by_name: string | null;
+  variance_decided_by_name: string | null;
   live_in: string | null;
   live_out: string | null;
   movement_count: number;
@@ -67,7 +87,9 @@ type ShiftListRow = ShiftRow & {
 const COLUMNS = `s."id", s."tenantId", s."branchId", s."accountId", s."status", s."opened_by_user_id",
   s."opened_at", s."opening_amount", s."system_balance_at_open", s."opening_note", s."closed_by_user_id",
   s."closed_at", s."cash_in", s."cash_out", s."expected_amount", s."counted_amount", s."difference",
-  s."closing_note", s."closed_on_behalf", s."open_idempotency_key", s."close_idempotency_key", s."version"`;
+  s."closing_note", s."closed_on_behalf", s."open_idempotency_key", s."close_idempotency_key", s."version",
+  s."variance_status", s."variance_round", s."variance_decided_by_user_id", s."variance_decided_at",
+  s."variance_decision_reason"`;
 
 /**
  * The live cash of an OPEN shift is summed from its stamped movements in the same
@@ -76,12 +98,14 @@ const COLUMNS = `s."id", s."tenantId", s."branchId", s."accountId", s."status", 
 const LIST_SELECT = `SELECT ${COLUMNS},
        a."name" AS account_name, a."currency" AS currency, b."name" AS branch_name,
        uo."full_name" AS opened_by_name, uc."full_name" AS closed_by_name,
+       ud."full_name" AS variance_decided_by_name,
        mv.live_in, mv.live_out, mv.movement_count
   FROM "cash_register_shifts" s
   JOIN "treasury_accounts" a ON a."id" = s."accountId"
   LEFT JOIN "branches" b ON b."id" = s."branchId"
   LEFT JOIN "users" uo ON uo."id" = s."opened_by_user_id"
   LEFT JOIN "users" uc ON uc."id" = s."closed_by_user_id"
+  LEFT JOIN "users" ud ON ud."id" = s."variance_decided_by_user_id"
   LEFT JOIN LATERAL (
     SELECT COALESCE(SUM(t."amount") FILTER (WHERE t."direction" = 'IN'), 0) AS live_in,
            COALESCE(SUM(t."amount") FILTER (WHERE t."direction" = 'OUT'), 0) AS live_out,
@@ -99,42 +123,6 @@ const LIST_WHERE = `s."tenantId" = $1
   AND ($6::uuid IS NULL OR s."accountId" = $6)
   AND ($7::date IS NULL OR s."opened_at" >= $7::date)
   AND ($8::date IS NULL OR s."opened_at" < ($8::date + 1))`;
-
-export interface ShiftPosition {
-  openingCents: number;
-  cashInCents: number;
-  cashOutCents: number;
-  expectedCents: number;
-}
-
-/**
- * What the drawer SHOULD hold for a shift: the counted opening plus the cash in
- * minus the cash out of every movement stamped with the shift (one indexed
- * statement, `IDX_treasury_movements_shift`). Server-side only — the client never
- * sends or computes an expected amount.
- */
-export async function queryShiftPosition(
-  m: Pick<EntityManager, 'query'>,
-  tenantId: string,
-  shiftId: string,
-  openingCents: number,
-): Promise<ShiftPosition> {
-  const [row] = (await m.query(
-    `SELECT COALESCE(SUM("amount") FILTER (WHERE "direction" = 'IN'), 0) AS cash_in,
-            COALESCE(SUM("amount") FILTER (WHERE "direction" = 'OUT'), 0) AS cash_out
-       FROM "treasury_movements"
-      WHERE "tenantId" = $1 AND "shiftId" = $2`,
-    [tenantId, shiftId],
-  )) as Array<{ cash_in: string; cash_out: string }>;
-  const cashInCents = toCents(row.cash_in);
-  const cashOutCents = toCents(row.cash_out);
-  return {
-    openingCents,
-    cashInCents,
-    cashOutCents,
-    expectedCents: openingCents + cashInCents - cashOutCents,
-  };
-}
 
 /** The ledger balance of a cash box right now (all its movements). */
 async function queryLedgerBalanceCents(
@@ -182,7 +170,7 @@ function shiftView(r: ShiftListRow, now: Date) {
     cashOut: fromCents(outCents),
     /** Live for an OPEN shift, frozen at close for a CLOSED one. Always computed by the server. */
     expectedAmount: open
-      ? fromCents(openingCents + inCents - outCents)
+      ? fromCents(cashPositionOf(openingCents, inCents, outCents).expectedCents)
       : num(r.expected_amount),
     countedAmount: num(r.counted_amount),
     difference: num(r.difference),
@@ -191,6 +179,13 @@ function shiftView(r: ShiftListRow, now: Date) {
     closedAt: iso(r.closed_at),
     closingNote: r.closing_note,
     closedOnBehalf: r.closed_on_behalf,
+    /** Where the explanation of the variance stands (NONE: open, or the count matched). */
+    varianceStatus: r.variance_status,
+    varianceRound: r.variance_round,
+    varianceDecidedByUserId: r.variance_decided_by_user_id,
+    varianceDecidedByName: r.variance_decided_by_name,
+    varianceDecidedAt: iso(r.variance_decided_at),
+    varianceDecisionReason: r.variance_decision_reason,
     durationMinutes: Math.max(
       0,
       Math.floor((end.getTime() - r.opened_at.getTime()) / 60000),
@@ -214,6 +209,12 @@ export type CashShiftView = ReturnType<typeof shiftView>;
  *    else only the branches they are assigned to. Out of scope = 404.
  *  - Visibility: `cash_shift.read` sees every shift in scope; an operator without
  *    it sees only the shifts they opened.
+ *  - Variance: a count that differs from the expected cash is explained by reasons
+ *    that add up to it, recorded by whoever may close the shift, and decided by a
+ *    holder of `treasury.adjust.approve` (never by the person who recorded them or
+ *    whose drawer it was, unless nobody else can: the daily close's own rule). The
+ *    decision posts no movement — the daily cash close is the one place a counted
+ *    difference reaches the ledger, so it can never be posted twice.
  *  - Closing another staff member's shift needs `cash_shift.manage` (403
  *    `CASH_SHIFT_NOT_OWNER` otherwise).
  *
@@ -379,10 +380,31 @@ export class CashShiftService {
     };
   }
 
-  /** One shift with its movements and who recorded each one. */
+  /**
+   * One shift with its movements and who recorded each one, what moved by reason, and
+   * the reasons of its variance. Read from ONE snapshot, so on an open shift a payment
+   * arriving meanwhile can never be in the list and not in the totals.
+   */
   async detail(tenantId: string, user: AuthenticatedUser, id: string) {
-    const row = await this.visibleShift(tenantId, user, id);
-    const movements = (await this.dataSource.query(
+    const scope = await this.scopeOf(tenantId, user);
+    return this.dataSource.transaction('REPEATABLE READ', (m) =>
+      this.detailWithin(m, tenantId, user, scope, id),
+    );
+  }
+
+  private async detailWithin(
+    m: EntityManager,
+    tenantId: string,
+    user: AuthenticatedUser,
+    scope: BranchScope,
+    id: string,
+  ) {
+    const row = await this.visibleShift(m, tenantId, user, scope, id);
+    const flow = await queryCashFlowItems(m, tenantId, row.accountId, {
+      shiftId: id,
+    });
+    const varianceReasons = await queryVarianceReasons(m, tenantId, id);
+    const movements = (await m.query(
       `SELECT t."id", t."direction", t."amount", t."currency", t."category", t."payment_method",
               t."occurred_at", t."source_type", t."source_id", t."reason",
               COALESCE(t."created_by_user_id", r."processedById") AS actor_id,
@@ -408,8 +430,8 @@ export class CashShiftService {
       actor_id: string | null;
       actor_name: string | null;
     }>;
-    const transitions = (await this.dataSource.query(
-      `SELECT f."from_status", f."to_status", f."actor_user_id", u."full_name" AS actor_name,
+    const transitions = (await m.query(
+      `SELECT f."from_status", f."to_status", f."actor_user_id", f."self_approval", u."full_name" AS actor_name,
               f."reason", f."created_at"
          FROM "finance_state_transitions" f
          LEFT JOIN "users" u ON u."id" = f."actor_user_id"
@@ -420,12 +442,20 @@ export class CashShiftService {
       from_status: string | null;
       to_status: string | null;
       actor_user_id: string | null;
+      self_approval: boolean;
       actor_name: string | null;
       reason: string | null;
       created_at: Date;
     }>;
     return {
       ...shiftView(row, new Date()),
+      /** What moved by reason; each list adds up to `cashIn` / `cashOut`. */
+      cashInItems: flow.cashInItems,
+      cashOutItems: flow.cashOutItems,
+      /** Every recorded reason; the current ones are those of `varianceRound`. */
+      varianceReasons,
+      /** True when the shift has more movements than the list carries. */
+      movementsTruncated: (row.movement_count ?? 0) > movements.length,
       movements: movements.map((mv) => ({
         id: mv.id,
         direction: mv.direction,
@@ -446,6 +476,7 @@ export class CashShiftService {
         actorUserId: h.actor_user_id,
         actorName: h.actor_name,
         note: h.reason,
+        selfApproval: h.self_approval,
         at: h.created_at.toISOString(),
       })),
     };
@@ -631,20 +662,20 @@ export class CashShiftService {
         toCents(shift.opening_amount),
       );
       const differenceCents = countedCents - position.expectedCents;
-      if (differenceCents !== 0 && (note?.length ?? 0) < MIN_NOTE) {
-        throw new AppError(ErrorCode.REASON_REQUIRED, {
-          publicContext: {
-            expected: fromCents(position.expectedCents),
-            difference: fromCents(differenceCents),
-          },
-        });
-      }
+      const lines = resolveVarianceLines({
+        expectedCents: position.expectedCents,
+        differenceCents,
+        reasons: dto.reasons,
+        note,
+      });
+      await insertVarianceLines(m, tenantId, shift.id, 1, lines, actorId);
       await m.query(
         `UPDATE "cash_register_shifts"
             SET "status" = 'CLOSED', "closed_by_user_id" = $3, "closed_at" = now(),
                 "cash_in" = $4, "cash_out" = $5, "expected_amount" = $6, "counted_amount" = $7,
                 "difference" = $8, "closing_note" = $9, "closed_on_behalf" = $10,
-                "close_idempotency_key" = $11, "version" = "version" + 1, "updated_at" = now()
+                "close_idempotency_key" = $11, "variance_status" = $12, "variance_round" = $13,
+                "version" = "version" + 1, "updated_at" = now()
           WHERE "id" = $1 AND "tenantId" = $2 AND "status" = 'OPEN'`,
         [
           shift.id,
@@ -658,6 +689,8 @@ export class CashShiftService {
           note,
           !isOpener,
           ctx.key,
+          lines.length ? 'PENDING' : 'NONE',
+          lines.length ? 1 : 0,
         ],
       );
       await recordTransition(m, tenantId, {
@@ -675,6 +708,7 @@ export class CashShiftService {
           expected: fromCents(position.expectedCents),
           counted: fromCents(countedCents),
           difference: fromCents(differenceCents),
+          ...(lines.length ? { reasons: lines.length } : {}),
           ...(isOpener ? {} : { onBehalfOf: shift.opened_by_user_id }),
         },
       });
@@ -693,16 +727,193 @@ export class CashShiftService {
     return { ...view, replay: outcome.replay };
   }
 
+  // ── variance: recording it again, and deciding it ─────────────────────── //
+
+  /** REJECTED → PENDING: a new round of reasons; the rejected ones are kept. */
+  async recordVariance(
+    tenantId: string,
+    id: string,
+    dto: RecordCashShiftVarianceDto,
+    user: AuthenticatedUser,
+  ) {
+    const scope = await this.scopeOf(tenantId, user);
+    const replay = await this.dataSource.transaction(async (m) => {
+      const shift = await this.lockShift(m, tenantId, scope, id);
+      if (
+        shift.opened_by_user_id !== user.id &&
+        !user.permissions.includes(PERMISSION.CASH_SHIFT_MANAGE)
+      ) {
+        throw new AppError(ErrorCode.CASH_SHIFT_NOT_OWNER);
+      }
+      if (!['PENDING', 'REJECTED'].includes(shift.variance_status)) {
+        throw new AppError(ErrorCode.INVALID_STATE, {
+          message: 'This shift has no variance reasons to record',
+        });
+      }
+      const lines = resolveVarianceLines({
+        expectedCents: toCents(shift.expected_amount ?? 0),
+        differenceCents: toCents(shift.difference ?? 0),
+        reasons: dto.reasons,
+        note: null,
+      });
+      if (shift.variance_status === 'PENDING') {
+        // A retry of the recording that is already waiting changes nothing.
+        const current = (await queryVarianceReasons(m, tenantId, id)).filter(
+          (r) => r.round === shift.variance_round,
+        );
+        const same =
+          current.length === lines.length &&
+          current.every(
+            (r, i) =>
+              r.recordedByUserId === user.id &&
+              r.reason === lines[i].reason &&
+              toCents(r.amount) === lines[i].amountCents,
+          );
+        if (same) return true;
+        throw new AppError(ErrorCode.INVALID_STATE, {
+          message: 'The recorded reasons are waiting for a decision',
+        });
+      }
+      const round = shift.variance_round + 1;
+      await insertVarianceLines(m, tenantId, id, round, lines, user.id);
+      await m.query(
+        `UPDATE "cash_register_shifts"
+            SET "variance_status" = 'PENDING', "variance_round" = $3,
+                "variance_decided_by_user_id" = NULL, "variance_decided_at" = NULL,
+                "variance_decision_reason" = NULL, "version" = "version" + 1, "updated_at" = now()
+          WHERE "id" = $1 AND "tenantId" = $2`,
+        [id, tenantId, round],
+      );
+      await recordTransition(m, tenantId, {
+        entityType: 'cash_shift',
+        entityId: id,
+        fromStatus: 'VARIANCE_REJECTED',
+        toStatus: 'VARIANCE_PENDING',
+        actorId: user.id,
+        metadata: {
+          round,
+          reasons: lines.length,
+          difference: Number(shift.difference),
+        },
+      });
+      return false;
+    });
+    const view = await this.byId(tenantId, id);
+    if (!replay) {
+      this.audit(
+        'finance.cash_shift.variance_recorded',
+        tenantId,
+        user.id,
+        view,
+        {
+          difference: view.difference ?? 0,
+        },
+      );
+    }
+    return { ...view, replay };
+  }
+
+  /**
+   * PENDING → APPROVED / REJECTED (a rejection needs a reason). Nothing is posted: see
+   * the class comment. Repeating the decision that was taken is a no-op replay.
+   */
+  async decideVariance(
+    tenantId: string,
+    id: string,
+    decision: 'APPROVED' | 'REJECTED',
+    dto: DecideAdjustmentDto,
+    user: AuthenticatedUser,
+  ) {
+    const reason = dto.reason?.trim() || null;
+    if (
+      decision === 'REJECTED' &&
+      (reason?.length ?? 0) < MIN_VARIANCE_REASON
+    ) {
+      throw new AppError(ErrorCode.REASON_REQUIRED);
+    }
+    const scope = await this.scopeOf(tenantId, user);
+    const outcome = await this.dataSource.transaction(async (m) => {
+      // Only a shift the caller may see can be decided (404 otherwise).
+      await this.visibleShift(m, tenantId, user, scope, id);
+      const shift = await this.lockShift(m, tenantId, scope, id);
+      if (shift.variance_status === decision) {
+        return { replay: true, selfApproved: false };
+      }
+      if (shift.variance_status !== 'PENDING') {
+        throw new AppError(ErrorCode.INVALID_STATE, {
+          message: 'Only a variance waiting for approval can be decided',
+        });
+      }
+      let selfApproved = false;
+      if (decision === 'APPROVED') {
+        const [recorded] = (await queryVarianceReasons(m, tenantId, id)).filter(
+          (r) => r.round === shift.variance_round,
+        );
+        // Their own explanation, or their own drawer: both are self-approval.
+        const own =
+          shift.opened_by_user_id === user.id ||
+          recorded.recordedByUserId === user.id;
+        const allowed = await assertApprovalAllowed(
+          m,
+          tenantId,
+          user.id,
+          own ? user.id : recorded.recordedByUserId,
+          PERMISSION.TREASURY_ADJUST_APPROVE,
+        );
+        selfApproved = allowed.selfApproval;
+      }
+      await m.query(
+        `UPDATE "cash_register_shifts"
+            SET "variance_status" = $3, "variance_decided_by_user_id" = $4,
+                "variance_decided_at" = now(), "variance_decision_reason" = $5,
+                "version" = "version" + 1, "updated_at" = now()
+          WHERE "id" = $1 AND "tenantId" = $2`,
+        [id, tenantId, decision, user.id, reason],
+      );
+      await recordTransition(m, tenantId, {
+        entityType: 'cash_shift',
+        entityId: id,
+        fromStatus: 'VARIANCE_PENDING',
+        toStatus: `VARIANCE_${decision}`,
+        actorId: user.id,
+        selfApproval: selfApproved,
+        reason,
+        metadata: {
+          round: shift.variance_round,
+          difference: Number(shift.difference),
+        },
+      });
+      return { replay: false, selfApproved };
+    });
+    const view = await this.byId(tenantId, id);
+    if (!outcome.replay) {
+      this.audit(
+        decision === 'APPROVED'
+          ? 'finance.cash_shift.variance_approved'
+          : 'finance.cash_shift.variance_rejected',
+        tenantId,
+        user.id,
+        view,
+        {
+          difference: view.difference ?? 0,
+          ...(outcome.selfApproved ? { selfApproved: true } : {}),
+        },
+      );
+    }
+    return { ...view, ...outcome };
+  }
+
   // ── helpers ───────────────────────────────────────────────────────────── //
 
   /** A shift the caller may see (404 for anything else, including another clinic's). */
   private async visibleShift(
+    m: Pick<EntityManager, 'query'>,
     tenantId: string,
     user: AuthenticatedUser,
+    scope: BranchScope,
     id: string,
   ): Promise<ShiftListRow> {
-    const scope = await this.scopeOf(tenantId, user);
-    const [row] = (await this.dataSource.query(
+    const [row] = (await m.query(
       `${LIST_SELECT} WHERE s."id" = $1 AND s."tenantId" = $2`,
       [id, tenantId],
     )) as ShiftListRow[];
@@ -714,6 +925,24 @@ export class CashShiftService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Shift not found' });
     }
     return row;
+  }
+
+  /** The shift row, locked; 404 outside the caller's branches. */
+  private async lockShift(
+    m: EntityManager,
+    tenantId: string,
+    scope: BranchScope,
+    id: string,
+  ): Promise<ShiftRow> {
+    const [shift] = (await m.query(
+      `SELECT ${COLUMNS} FROM "cash_register_shifts" s
+        WHERE s."id" = $1 AND s."tenantId" = $2 FOR UPDATE`,
+      [id, tenantId],
+    )) as ShiftRow[];
+    if (!shift || !accountInScope(scope, shift.branchId)) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Shift not found' });
+    }
+    return shift;
   }
 
   private async byId(tenantId: string, id: string): Promise<CashShiftView> {
@@ -763,11 +992,11 @@ export class CashShiftService {
   }
 
   private audit(
-    action: 'finance.cash_shift.opened' | 'finance.cash_shift.closed',
+    action: Extract<FinanceActivityAction, `finance.cash_shift.${string}`>,
     tenantId: string,
     actorId: string,
     shift: CashShiftView,
-    amounts: Record<string, number>,
+    amounts: Record<string, number | true>,
   ): void {
     void this.activity.record({
       tenantId,

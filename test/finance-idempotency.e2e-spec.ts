@@ -852,6 +852,10 @@ describe('Finance — idempotency and concurrency sweep (spec 018 T126)', () => 
       'POST /treasury/clearing-openings/recalculate',
       'POST /treasury/cash-shifts',
       'POST /treasury/cash-shifts/:id/close',
+      // covered by cash-shifts.e2e (variance reasons and their decision)
+      'POST /treasury/cash-shifts/:id/variance-reasons',
+      'POST /treasury/cash-shifts/:id/variance/approve',
+      'POST /treasury/cash-shifts/:id/variance/reject',
     ]);
     const idem: string[] = [];
     for (const ctrl of [

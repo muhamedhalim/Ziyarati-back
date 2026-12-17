@@ -21,7 +21,8 @@ import { PERMISSION } from '../../rbac/rbac.constants';
 import type { ActivityAuditService } from '../activity-log/activity-audit.service';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { readFinanceSettings } from '../finance-periods/finance-settings';
-import { CashShiftService, queryShiftPosition } from './cash-shift.service';
+import { queryShiftPosition } from './cash-position';
+import { CashShiftService } from './cash-shift.service';
 import { ensureCashBox, type TreasuryAccountRef } from './treasury-accounts';
 import {
   recordTreasuryMovement,
@@ -280,6 +281,7 @@ describe('cash register shifts — real Postgres', () => {
         for (const sql of [
           `DELETE FROM finance_state_transitions WHERE "tenantId"=$1`,
           `DELETE FROM treasury_movements WHERE "tenantId"=$1`,
+          `DELETE FROM cash_shift_variance_reasons WHERE "tenantId"=$1`,
           `DELETE FROM cash_register_shifts WHERE "tenantId"=$1`,
           `DELETE FROM tenant_finance_settings WHERE "tenantId"=$1`,
           `DELETE FROM treasury_accounts WHERE "tenantId"=$1`,
@@ -621,6 +623,54 @@ describe('cash register shifts — real Postgres', () => {
         ),
       ).rejects.toThrow(/closed shift cannot be changed/);
     });
+
+    guard(
+      'only the decision on a variance may move on a closed shift, and only along its path; the reasons are append-only',
+      async () => {
+        const s = await service.open(
+          A.tenantId,
+          { accountId: boxA1.id, openingAmount: '10' },
+          { key: key(), user: recep1 },
+        );
+        await service.close(
+          A.tenantId,
+          s.id,
+          { countedAmount: '7', reasons: [{ amount: '3', reason: 'lost' }] },
+          { key: key(), user: recep1 },
+        );
+        const set = (sql: string) =>
+          ds.query(`UPDATE cash_register_shifts SET ${sql} WHERE id = $1`, [
+            s.id,
+          ]);
+        const decided = `variance_decided_at = now(), variance_decided_by_user_id = '${owner.id}'`;
+        await expect(
+          set(`variance_status = 'APPROVED', ${decided}, difference = 0`),
+        ).rejects.toThrow(/closed shift cannot be changed/);
+        await expect(
+          set(`variance_status = 'NONE', variance_round = 0`),
+        ).rejects.toThrow(/closed shift cannot be changed/);
+        // a decision without who and when
+        await expect(set(`variance_status = 'APPROVED'`)).rejects.toThrow(
+          /CHK_cash_register_shifts_variance/,
+        );
+        await set(`variance_status = 'APPROVED', ${decided}`);
+        await expect(
+          set(`variance_status = 'REJECTED', ${decided}`),
+        ).rejects.toThrow(/closed shift cannot be changed/);
+        await expect(
+          ds.query(
+            `UPDATE cash_shift_variance_reasons SET amount = 1 WHERE "shiftId" = $1`,
+            [s.id],
+          ),
+        ).rejects.toThrow(/append-only/);
+        await expect(
+          ds.query(
+            `DELETE FROM cash_shift_variance_reasons WHERE "shiftId" = $1`,
+            [s.id],
+          ),
+        ).rejects.toThrow(/append-only/);
+      },
+    );
 
     guard(
       'no cash can be recorded against a closed shift; cash after the close is outside it',
