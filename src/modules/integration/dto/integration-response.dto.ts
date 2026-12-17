@@ -162,6 +162,15 @@ export class IntegrationAvailabilityWindowDto {
   endTime!: string;
 }
 
+export class IntegrationDayShiftDto extends IntegrationAvailabilityWindowDto {
+  @ApiProperty({
+    type: [IntegrationAvailabilityWindowDto],
+    description:
+      'The parts of the shift inside the branch opening hours: two when the branch closes in between.',
+  })
+  windows!: IntegrationAvailabilityWindowDto[];
+}
+
 export class IntegrationDayWindowsDto {
   @ApiProperty({
     example: '2026-11-20',
@@ -180,6 +189,12 @@ export class IntegrationDayWindowsDto {
   reason?: string;
   @ApiPropertyOptional({ description: 'Stable machine-readable reason code.' })
   reasonCode?: string;
+  @ApiProperty({
+    type: [IntegrationDayShiftDto],
+    description:
+      'The working shifts of the day, one per shift configured in the clinic. Bookings are not subtracted; `windows` is the free time.',
+  })
+  shifts!: IntegrationDayShiftDto[];
   @ApiProperty({ type: [IntegrationAvailabilityWindowDto] })
   windows!: IntegrationAvailabilityWindowDto[];
 }

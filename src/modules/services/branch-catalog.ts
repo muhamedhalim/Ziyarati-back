@@ -1,5 +1,6 @@
 import type { EntityManager } from 'typeorm';
 
+import { AppError, ErrorCode } from '../../common/errors';
 import {
   configuredServicesSql,
   eligibleProviderSql,
@@ -12,14 +13,15 @@ import {
  *
  * Before this file the rule had three private copies: the discovery SQL (public
  * site, both assistants), `AppointmentService.resolveBranchPrices` (the booking
- * write) and the marketplace listing-readiness check. They agreed only because
- * no production code writes `service_prices`. Each now imports its half from
- * here: the SQL fragments for the readers, {@link resolveBranchOffers} (the TS
- * twin) for the write.
+ * write) and the marketplace listing-readiness check. Each now imports its half
+ * from here: the SQL fragments for the readers, {@link resolveBranchOffers} (the
+ * TS twin) for the write. {@link setServiceBranches} is the one writer of the
+ * links (Services → service form, 2026-12-17).
  *
  * The rule ("explicit configuration wins"):
  *  - a service with AT LEAST ONE active `service_prices` row is offered ONLY at
- *    the branches that have one, at that row's price;
+ *    the branches that have one, at that row's price — or at the service's own
+ *    price (offers included) when the row's price is NULL;
  *  - a service with NO active rows is offered everywhere at its own price
  *    (`effectivePriceSql` / `resolveEffectivePrice`).
  *
@@ -75,6 +77,22 @@ export function providerBranchOffersServiceSql(s = 's', staff = 'sp'): string {
        AND ssc."staffId" = ${staff}.id AND ssc.is_active = true
      WHERE pr."serviceId" = ${s}.id AND pr.is_active = true)
 )`;
+}
+
+/**
+ * For a clinic-wide list, read before a branch is chosen: NULL when `s` is
+ * offered at every branch, else the names of the open branches it is limited to.
+ */
+export function limitedToBranchesSql(s = 's'): string {
+  return `CASE WHEN EXISTS (
+            SELECT 1 FROM service_prices lb_any
+             WHERE lb_any."serviceId" = ${s}.id AND lb_any.is_active = true)
+          THEN ARRAY(
+            SELECT lb_b.name::text FROM service_prices lb
+              JOIN branches lb_b ON lb_b.id = lb."branchId" AND lb_b."tenantId" = ${s}."tenantId"
+               AND lb_b.is_active = true AND lb_b.deleted_at IS NULL
+             WHERE lb."serviceId" = ${s}.id AND lb.is_active = true
+             ORDER BY lb_b.name) END`;
 }
 
 /** The category joins every catalogue query uses (`c` category, `p` its main). */
@@ -150,7 +168,8 @@ export function unbookableReasonSql(
 export interface BranchPriceRow {
   serviceId: string;
   branchId: string;
-  price: string | number;
+  /** NULL: offered at the branch at the service's own price. */
+  price: string | number | null;
 }
 
 /** The active price rows of `serviceIds` (any branch), tenant-scoped. */
@@ -177,12 +196,15 @@ export function resolveBranchOffers(
   serviceIds: readonly string[],
   branchId: string,
 ): Map<string, { offered: boolean; branchPrice?: number }> {
-  const priceHere = new Map<string, number>();
+  const priceHere = new Map<string, number | undefined>();
   const configured = new Set<string>();
   for (const row of rows) {
     configured.add(row.serviceId);
     if (row.branchId === branchId)
-      priceHere.set(row.serviceId, Number(row.price));
+      priceHere.set(
+        row.serviceId,
+        row.price == null ? undefined : Number(row.price),
+      );
   }
   return new Map(
     serviceIds.map((id) => [
@@ -193,4 +215,63 @@ export function resolveBranchOffers(
       },
     ]),
   );
+}
+
+/** Of `serviceIds`, the ones NOT offered at `branchId`. */
+export async function servicesNotOfferedAtBranch(
+  manager: Pick<EntityManager, 'query'>,
+  tenantId: string,
+  serviceIds: readonly string[],
+  branchId: string,
+): Promise<string[]> {
+  const rows = await loadBranchPriceRows(manager, tenantId, serviceIds);
+  const offers = resolveBranchOffers(rows, serviceIds, branchId);
+  return serviceIds.filter((id) => !offers.get(id)?.offered);
+}
+
+/**
+ * Replaces the branches a service is linked to. `null` links it to none, i.e.
+ * offers it at every branch. Must run in the transaction that saves the service.
+ *
+ * Every branch must belong to `tenantId`; another clinic's id is the same 404 as
+ * an unknown one. A branch that stays linked keeps its own price.
+ */
+export async function setServiceBranches(
+  manager: Pick<EntityManager, 'query'>,
+  tenantId: string,
+  serviceId: string,
+  branchIds: readonly string[] | null,
+): Promise<void> {
+  const ids = [...new Set(branchIds ?? [])];
+  // Two concurrent edits must not merge their branch sets.
+  await manager.query(
+    `SELECT 1 FROM services WHERE id = $1 AND "tenantId" = $2 FOR UPDATE`,
+    [serviceId, tenantId],
+  );
+  if (ids.length > 0) {
+    const owned: unknown[] = await manager.query(
+      `SELECT id FROM branches
+        WHERE "tenantId" = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL`,
+      [tenantId, ids],
+    );
+    if (owned.length !== ids.length) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'One or more branches were not found',
+      });
+    }
+  }
+  await manager.query(
+    `DELETE FROM service_prices
+      WHERE "tenantId" = $1 AND "serviceId" = $2
+        AND (is_active = false OR NOT ("branchId" = ANY($3::uuid[])))`,
+    [tenantId, serviceId, ids],
+  );
+  if (ids.length > 0) {
+    await manager.query(
+      `INSERT INTO service_prices ("tenantId", "serviceId", "branchId")
+       SELECT $1::uuid, $2::uuid, unnest($3::uuid[])
+       ON CONFLICT ("serviceId", "branchId") DO NOTHING`,
+      [tenantId, serviceId, ids],
+    );
+  }
 }

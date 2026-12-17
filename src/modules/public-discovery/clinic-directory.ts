@@ -11,6 +11,7 @@ import { PublicDiscoveryAccessService } from './public-discovery-access.service'
 import { publicClinicLogoUrl } from '../tenant/tenant-logo.util';
 import { publicClinicCoverUrl } from '../marketplace-listing/listing-cover.util';
 import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
+import { BranchHoursRow, branchWeek } from '../scheduling/branch-hours';
 import {
   ProfessionalTitle,
   professionalTitleLabelSql,
@@ -42,6 +43,20 @@ import {
   SAMPLE_CATEGORY_IDS_PER_GROUP,
 } from './public-discovery.shared';
 import { ClinicFactsService } from './clinic-facts';
+
+/** A branch's week for the clinic page, by the rule booking applies (`branchWeek`). */
+const publishedHours = (rows: BranchHoursRow[]): BranchHours[] =>
+  branchWeek(rows).flatMap(({ dayOfWeek, status, hours }): BranchHours[] => {
+    if (status === 'NOT_CONFIGURED') return [];
+    if (status === 'CLOSED')
+      return [{ dayOfWeek, open: null, close: null, closed: true }];
+    return hours.map((w) => ({
+      dayOfWeek,
+      open: w.start,
+      close: w.end,
+      closed: false,
+    }));
+  });
 
 /**
  * The cross-clinic directory: cities, clinic search and detail pages,
@@ -534,12 +549,9 @@ export class ClinicDirectoryService {
       pageBranchIds.length
         ? this.dataSource.query(
             `SELECT wh."branchId" AS branch_id, wh.day_of_week,
-                    to_char(wh.start_time, 'HH24:MI') AS open_time,
-                    to_char(wh.end_time, 'HH24:MI') AS close_time,
-                    wh.is_closed
+                    wh.start_time, wh.end_time, wh.is_closed
                FROM working_hours wh
-              WHERE wh."tenantId" = $1 AND wh."branchId" = ANY($2::uuid[])
-              ORDER BY wh.day_of_week, wh.start_time`,
+              WHERE wh."tenantId" = $1 AND wh."branchId" = ANY($2::uuid[])`,
             [clinicId, pageBranchIds],
           )
         : Promise.resolve([]),
@@ -552,37 +564,33 @@ export class ClinicDirectoryService {
         [clinicId],
       ),
     ]);
-    const hoursByBranch = new Map<string, BranchHours[]>();
+    const rowsByBranch = new Map<string, BranchHoursRow[]>();
     for (const h of hourRows) {
-      const list = hoursByBranch.get(h.branch_id as string) ?? [];
-      const closed = h.is_closed === true;
+      const list = rowsByBranch.get(h.branch_id as string) ?? [];
       list.push({
-        dayOfWeek: n(h.day_of_week),
-        open: closed ? null : (h.open_time as string),
-        close: closed ? null : (h.close_time as string),
-        closed,
+        day_of_week: n(h.day_of_week),
+        start_time: h.start_time as string,
+        end_time: h.end_time as string,
+        is_closed: h.is_closed === true,
       });
-      hoursByBranch.set(h.branch_id as string, list);
-    }
-    for (const list of hoursByBranch.values()) {
-      const listed = new Set(list.map((h) => h.dayOfWeek));
-      for (let day = 0; day < 7; day++) {
-        if (!listed.has(day))
-          list.push({ dayOfWeek: day, open: null, close: null, closed: true });
-      }
-      list.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+      rowsByBranch.set(h.branch_id as string, list);
     }
     const profileApproved = tenant.listing_status === 'APPROVED';
     const pricesByService = new Map<
       string,
-      { branchId: string; price: number }[]
+      { branchId: string; price: number | null }[]
     >();
+    const allBranchIds: string[] = allBranchRows.map((b) => b.id as string);
     for (const row of priceRows) {
       const list = pricesByService.get(row.service_id as string) ?? [];
-      list.push({ branchId: row.branch_id as string, price: n(row.price) });
+      // A link to a closed branch still restricts the service, but is not shown.
+      if (allBranchIds.includes(row.branch_id as string))
+        list.push({
+          branchId: row.branch_id as string,
+          price: row.price == null ? null : n(row.price),
+        });
       pricesByService.set(row.service_id as string, list);
     }
-    const allBranchIds: string[] = allBranchRows.map((b) => b.id as string);
 
     return {
       /** False: shown, but online booking is refused right now - the page offers the assistant instead. */
@@ -625,7 +633,7 @@ export class ClinicDirectoryService {
             b.latitude != null && b.longitude != null
               ? { lat: n(b.latitude), lng: n(b.longitude) }
               : null,
-          hours: hoursByBranch.get(b.id as string) ?? [],
+          hours: publishedHours(rowsByBranch.get(b.id as string) ?? []),
           timezone: (b.timezone as string) || PLATFORM_TIME_ZONE,
         })),
         total: n(branchCount[0]?.total),
@@ -635,12 +643,13 @@ export class ClinicDirectoryService {
       services: {
         items: serviceRows.map((s: Record<string, unknown>) => {
           const perBranch = pricesByService.get(s.id as string);
-          const prices = perBranch?.length
-            ? perBranch
-            : allBranchIds.map((branchId) => ({
-                branchId,
-                price: n(s.base_price),
-              }));
+          const prices = (
+            perBranch ??
+            allBranchIds.map((branchId) => ({ branchId, price: null }))
+          ).map((p) => ({
+            branchId: p.branchId,
+            price: p.price ?? n(s.base_price),
+          }));
           return {
             id: s.id as string,
             slug: (s.public_slug as string | null) ?? null,
@@ -1488,7 +1497,7 @@ export class ClinicDirectoryService {
           .filter((p) => branchById.has(p.branch_id as string))
           .map((p) => ({
             branch: toBranchView(branchById.get(p.branch_id as string)!),
-            price: n(p.price),
+            price: n(p.price ?? service.base_price),
             currency: service.currency as string,
           }))
       : (branchRows as Record<string, unknown>[]).map((b) => ({

@@ -61,6 +61,7 @@ import {
   classificationUncoveredServiceIds,
   findProviderIds,
 } from './provider-eligibility';
+import { deactivateShiftsAtBranches } from './staff-schedule.service';
 import { containsPattern } from '../../common/utils/like.util';
 
 import {
@@ -1897,11 +1898,11 @@ export class StaffService {
       }
 
       const repo = manager.getRepository(BranchUser);
+      const current = await repo.find({
+        where: { user: { id: userId }, tenant: { id: tenantId } },
+        relations: { branch: true },
+      });
       if (options.removalOnly) {
-        const current = await repo.find({
-          where: { user: { id: userId }, tenant: { id: tenantId } },
-          relations: { branch: true },
-        });
         const assigned = new Set(current.map((row) => row.branch?.id));
         if (dto.branchIds.some((branchId) => !assigned.has(branchId))) {
           throw new AppError(ErrorCode.FORBIDDEN, {
@@ -1924,6 +1925,19 @@ export class StaffService {
           ),
         );
       }
+
+      // A shift follows its assignment: none stays bookable at a branch this
+      // person has just left.
+      await deactivateShiftsAtBranches(
+        manager,
+        tenantId,
+        staffId,
+        current.flatMap((row) =>
+          row.branch && !dto.branchIds.includes(row.branch.id)
+            ? [row.branch.id]
+            : [],
+        ),
+      );
     });
 
     return this.listBranches(tenantId, staffId);

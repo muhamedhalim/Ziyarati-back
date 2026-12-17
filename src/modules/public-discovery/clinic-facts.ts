@@ -2,19 +2,13 @@ import { effectivePriceSql } from '../services/service-pricing';
 import { categorySelectedSql } from '../services/offerable-service.filter';
 import {
   branchPriceJoinSql,
+  limitedToBranchesSql,
   LIVE_CATEGORY_SQL,
   UnbookableReason,
   unbookableReasonSql,
 } from '../services/branch-catalog';
 import { holidayAppliesOn } from '../scheduling/holiday.service';
-import {
-  BranchHoursRow,
-  branchDayStatus,
-  branchOpenWindowsForWeekday,
-  clipShiftToBranchHours,
-  hhmmToMinutes,
-  minutesToHhmm,
-} from '../scheduling/branch-hours';
+import { BranchHoursRow, branchWeek } from '../scheduling/branch-hours';
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
@@ -43,7 +37,6 @@ import { compatibleServiceIds } from '../staff/provider-eligibility';
 import {
   n,
   WEEKDAYS,
-  hhmm,
   eligibleClinic,
   BRANCH_OFFERS_SERVICE,
   SERVICE_CATEGORY_JOINS,
@@ -423,6 +416,7 @@ export class ClinicFactsService {
                      AND NOT EXISTS (
                        SELECT 1 FROM service_prices pr
                         WHERE pr."serviceId" = s.id AND pr.is_active = true
+                          AND pr.price IS NOT NULL
                           AND pr."branchId" IN (${ACTIVE_BRANCH_IDS})
                      )))::int AS no_price
              ${TENANT_SERVICES_FROM}`,
@@ -492,10 +486,14 @@ export class ClinicFactsService {
    * previews services for a guest before a branch is chosen. Booking still
    * resolves the branch-scoped price via `listBranchServices()`, which is the
    * only source `book_appointment`/`book_public_appointment` ever use.
+   *
+   * `onlyAtBranches` is present only on a service linked to specific branches:
+   * the names of the open ones, so the list is never read as "at every branch".
    */
   async listTenantServices(tenantId: string) {
     const rows = await this.dataSource.query(
-      `SELECT s.id, s.name, s.description, s.duration_minutes, ${effectivePriceSql('s')} AS base_price, s.pricing_type
+      `SELECT s.id, s.name, s.description, s.duration_minutes, ${effectivePriceSql('s')} AS base_price, s.pricing_type,
+              ${limitedToBranchesSql()} AS only_at_branches
          ${TENANT_SERVICES_FROM}
         ORDER BY s.name LIMIT 50`,
       [tenantId],
@@ -507,6 +505,9 @@ export class ClinicFactsService {
       durationMinutes: n(r.duration_minutes),
       price: r.base_price == null ? null : n(r.base_price),
       pricingType: r.pricing_type as string,
+      ...(r.only_at_branches
+        ? { onlyAtBranches: r.only_at_branches as string[] }
+        : {}),
     }));
   }
 
@@ -667,24 +668,18 @@ export class ClinicFactsService {
         phone: (row.contact_phone as string) ?? null,
       },
       policies: bookingPolicies(row),
-      // D1: the booking rule (`branchDayStatus`), not a re-derivation. Once a
+      // D1: the booking rule (`branchWeek`), not a re-derivation. Once a
       // branch lists any hours, an unlisted weekday is CLOSED; NOT_PUBLISHED
       // is left only for a branch with no hours at all (same contract value).
-      workingHours: WEEKDAYS.map((day, dayOfWeek) => {
-        const d = branchDayStatus(hourRows, dayOfWeek);
-        return {
+      workingHours: branchWeek(hourRows).map(
+        ({ dayOfWeek, status, hours }) => ({
           dayOfWeek,
-          day,
+          day: WEEKDAYS[dayOfWeek],
           status:
-            d.status === 'NOT_CONFIGURED'
-              ? ('NOT_PUBLISHED' as const)
-              : d.status,
-          hours: d.windows.map((w) => ({
-            start: minutesToHhmm(w.start),
-            end: minutesToHhmm(w.end),
-          })),
-        };
-      }),
+            status === 'NOT_CONFIGURED' ? ('NOT_PUBLISHED' as const) : status,
+          hours,
+        }),
+      ),
       workingHoursConfigured: hours.length > 0,
       // Lists come LAST: the tool result is truncated from the end.
       upcomingClosures: closures.slice(0, MAX_CLOSURES),
@@ -807,56 +802,15 @@ export class ClinicFactsService {
       await this.classificationsForStaff([profile.id as string])
     ).get(profile.id as string);
 
-    // Staff schedule ∩ branch open hours, through the SAME rule booking uses
-    // (`branchOpenWindowsForWeekday` + `clipShiftToBranchHours`, which
-    // `StaffScheduleService.getAvailability` also calls). This used to be a
-    // separate SQL intersection that disagreed with booking in two ways: a
-    // weekday with NO `working_hours` row at a branch that HAS hours was shown
-    // as a working day (booking treats it as closed), and an overnight branch
-    // window was ignored. The assistant then said "Dr. X works Fridays" and the
-    // availability tool answered "not working that day".
-    const [scheduleRows, hourRows] = await Promise.all([
-      this.dataSource.query(
-        `SELECT ss.day_of_week, ss.start_time, ss.end_time
-           FROM staff_schedules ss
-          WHERE ss."staffId" = $2::uuid
-            AND ss."tenantId" = $1::uuid
-            AND ss."branchId" = $3::uuid
-            AND ss.is_active = true
-          ORDER BY ss.day_of_week, ss.start_time`,
-        [tenantId, staffId, branchId],
-      ) as Promise<Record<string, unknown>[]>,
-      this.dataSource.query(
-        `SELECT day_of_week, start_time, end_time, is_closed
-           FROM working_hours
-          WHERE "branchId" = $1::uuid AND "tenantId" = $2::uuid`,
-        [branchId, tenantId],
-      ) as Promise<BranchHoursRow[]>,
-    ]);
-
-    const byDay = new Map<number, { start: string; end: string }[]>();
-    for (const r of scheduleRows) {
-      const d = n(r.day_of_week);
-      const clipped = clipShiftToBranchHours(
-        {
-          start: hhmmToMinutes(hhmm(r.start_time as string)),
-          end: hhmmToMinutes(hhmm(r.end_time as string)),
-        },
-        branchOpenWindowsForWeekday(
-          (hourRows ?? []).map((h) => ({
-            ...h,
-            day_of_week: n(h.day_of_week),
-          })),
-          d,
-        ),
-      );
-      for (const w of clipped) {
-        byDay.set(d, [
-          ...(byDay.get(d) ?? []),
-          { start: minutesToHhmm(w.start), end: minutesToHhmm(w.end) },
-        ]);
-      }
-    }
+    // The doctor's shifts come from the availability service, the one place
+    // that reads `staff_schedules` against branch hours. This method used to
+    // run its own query and intersection, and more than once told a patient
+    // about a working day, or a number of shifts, that booking did not have.
+    const week = await this.availability.weeklyShifts(
+      tenantId,
+      branchId,
+      staffId,
+    );
 
     return {
       doctor: {
@@ -866,13 +820,11 @@ export class ClinicFactsService {
         bio: (profile.bio as string) ?? null,
         specialties,
       },
-      weekly: [...byDay.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([dayOfWeek, hours]) => ({
-          dayOfWeek,
-          day: WEEKDAYS[dayOfWeek],
-          hours,
-        })),
+      weekly: week.map(({ dayOfWeek, shifts }) => ({
+        dayOfWeek,
+        day: WEEKDAYS[dayOfWeek],
+        hours: shifts.flatMap((s) => s.windows),
+      })),
       worksAtBranch: true,
       note: 'This is the recurring roster, not free time. Existing bookings, blocked periods, holidays and leave are NOT subtracted — use the availability tool for bookable slots.',
     };

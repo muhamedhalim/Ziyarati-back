@@ -120,7 +120,7 @@ export class ServiceController {
   @ApiOperation({
     summary: 'Available services (booking selector)',
     description:
-      '**Protected — `services.read`. Clinic active.** Active services narrowed for booking. Filters: `staffId` (only services that staff can perform, via `staff_services`), `categoryId`, `search`, `limit` (≤200). Services whose category (or its main category) is not selected in Services → Categories are excluded; uncategorised services stay bookable. `categoryId` of a main category also matches its subcategories. Returns the compact projection `{ id, name, duration_minutes, pricing_type, base_price, effective_price, promotion, category }[]`. Preferred over the full catalog for Appointment / AI / WhatsApp booking. `branchId` is not yet supported (no service↔branch model).',
+      '**Protected — `services.read`. Clinic active.** Active services narrowed for booking. Filters: `staffId` (only services that staff can perform, via `staff_services`), `categoryId`, `search`, `limit` (≤200). Services whose category (or its main category) is not selected in Services → Categories are excluded; uncategorised services stay bookable. `categoryId` of a main category also matches its subcategories. Returns the compact projection `{ id, name, duration_minutes, pricing_type, base_price, effective_price, promotion, category }[]`. Preferred over the full catalog for Appointment / AI / WhatsApp booking. `branchId` keeps only services offered at that branch, at the price charged there.',
   })
   @ApiOkResponse({
     description:
@@ -193,7 +193,7 @@ export class ServiceController {
   @ApiOperation({
     summary: 'Create a service',
     description:
-      '**Protected — `services.create`. Clinic active.** `name` is unique per tenant (409). `durationMinutes` must be > 0. `categoryId`, when given, must be an active category owned by the same tenant (422 if inactive, 404 if not found).',
+      '**Protected — `services.create`. Clinic active.** `name` is unique per tenant (409). `durationMinutes` must be > 0. `categoryId`, when given, must be an active category owned by the same tenant (422 if inactive, 404 if not found). `branchIds` limits the service to those branches of the clinic (404 for any other id); omitted or `null` offers it at every branch.',
   })
   @ApiCreatedResponse({ description: 'Service created (includes `category`).' })
   @ApiUnauthorizedResponse({
@@ -225,7 +225,7 @@ export class ServiceController {
   @ApiOperation({
     summary: 'Update a service',
     description:
-      '**Protected — `services.update`. Clinic active.** Partial update; name uniqueness and category validity re-checked when changed. Pass `categoryId: null` to detach the category.',
+      '**Protected — `services.update`. Clinic active.** Partial update; name uniqueness and category validity re-checked when changed. Pass `categoryId: null` to detach the category. `branchIds` replaces the linked branches (`null` = every branch); existing appointments are unaffected.',
   })
   @ApiParam({
     name: 'id',

@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { rosterEntry } from '../../../test/utils/staff-roster';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import {
@@ -102,7 +103,7 @@ describe('AvailabilityService — availability rules', () => {
           const windows = roster[branchId]?.[weekday(dateStr)] ?? [];
           return {
             open: true,
-            staff: windows.length ? [{ staffId: STAFF, windows }] : [],
+            staff: windows.length ? [rosterEntry(STAFF, windows)] : [],
           };
         },
       ),

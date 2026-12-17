@@ -332,6 +332,7 @@ describe('PublicBookingFlowService.availability', () => {
     availabilityService.publicWindows.mockResolvedValue({
       timezone: 'Asia/Riyadh',
       windows: [{ startAt: '2026-09-01T09:00:00Z' }],
+      shifts: ['one shift'],
     });
 
     const result = await service.availability(
@@ -354,6 +355,7 @@ describe('PublicBookingFlowService.availability', () => {
     expect(result).toEqual({
       timezone: 'Asia/Riyadh',
       slots: [{ startAt: '2026-09-01T09:00:00Z' }],
+      shifts: ['one shift'],
     });
   });
 });
@@ -626,6 +628,7 @@ describe('spec 022 (T040) — any available doctor', () => {
     ).publicWindowsAnyStaff.mockResolvedValue({
       timezone: 'Asia/Riyadh',
       windows: [{ startAt: 'a', endAt: 'b' }],
+      shifts: ['one shift'],
     });
 
     const result = await service.availability(
@@ -659,6 +662,7 @@ describe('spec 022 (T040) — any available doctor', () => {
     expect(result).toEqual({
       timezone: 'Asia/Riyadh',
       slots: [{ startAt: 'a', endAt: 'b' }],
+      shifts: ['one shift'],
     });
   });
 

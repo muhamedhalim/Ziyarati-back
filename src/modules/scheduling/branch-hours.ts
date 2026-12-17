@@ -75,7 +75,21 @@ export function branchOpenWindowsForWeekday(
       windows.push({ start: 0, end });
     }
   }
-  return windows.sort((a, b) => a.start - b.start);
+  return mergeWindows(windows);
+}
+
+/**
+ * Overlapping or touching windows as one: 09:00–13:00 + 13:00–17:00 is a branch
+ * open 09:00–17:00 without a break, so it must not cut a shift in two.
+ */
+function mergeWindows(windows: MinuteWindow[]): MinuteWindow[] {
+  const out: MinuteWindow[] = [];
+  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
+    const last = out.at(-1);
+    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
+    else out.push({ ...w });
+  }
+  return out;
 }
 
 /**
@@ -106,6 +120,31 @@ export function branchDayStatus(
     : { status: 'CLOSED', windows: [] };
 }
 
+/** One weekday of a branch's published week, in local 'HH:MM'. */
+export interface BranchWeekday {
+  dayOfWeek: number;
+  status: BranchDayStatus['status'];
+  hours: { start: string; end: string }[];
+}
+
+/**
+ * The whole week (Sunday first) as every screen shows it: the dashboard's
+ * opening-hours card, the marketplace clinic page and the assistant.
+ */
+export function branchWeek(rows: readonly BranchHoursRow[]): BranchWeekday[] {
+  return [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => {
+    const { status, windows } = branchDayStatus(rows, dayOfWeek);
+    return {
+      dayOfWeek,
+      status,
+      hours: windows.map((w) => ({
+        start: minutesToHhmm(w.start),
+        end: minutesToHhmm(w.end),
+      })),
+    };
+  });
+}
+
 /**
  * A staff member's shift on one weekday, clipped to the branch's open windows
  * for that weekday — THE "schedule ∩ branch hours" rule.
@@ -115,8 +154,8 @@ export function branchDayStatus(
  *  - `[]` (closed that day) → nothing;
  *  - otherwise → each overlap of the shift with an open window.
  *
- * Booking (`StaffScheduleService.getAvailability`) and the roster the assistant
- * reads (`PublicDiscoveryService.doctorSchedule`) both call this, so "the doctor
+ * Called only by `effectiveShifts` (`staff-shifts.ts`), which booking, the
+ * dashboard and the assistant's roster all read, so "the doctor
  * works Friday 09:00–17:00" can never be said about a day booking treats as
  * closed. Before, the roster re-implemented the intersection in SQL and treated
  * an unlisted weekday of a CONFIGURED branch as open.

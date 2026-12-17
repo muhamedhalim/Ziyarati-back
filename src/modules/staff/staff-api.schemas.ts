@@ -125,6 +125,18 @@ export const S_STAFF_WITH_CREDENTIALS = {
   },
 };
 
+/** Local 'HH:MM' windows. */
+const S_HHMM_WINDOWS = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      start: { type: 'string', example: '09:00' },
+      end: { type: 'string', example: '13:00' },
+    },
+  },
+};
+
 export const S_SCHEDULE = {
   type: 'object',
   properties: {
@@ -137,6 +149,11 @@ export const S_SCHEDULE = {
     start_time: { type: 'string', example: '09:00' },
     end_time: { type: 'string', example: '13:00' },
     is_active: { type: 'boolean', example: true },
+    bookable_windows: {
+      ...S_HHMM_WINDOWS,
+      description:
+        "List responses only: the part of the shift inside the branch's opening hours, which is what booking offers. Empty = nothing bookable.",
+    },
     branch: {
       type: 'object',
       properties: {
@@ -262,16 +279,19 @@ export const S_AVAILABILITY = {
           staffId: { type: 'string', format: 'uuid' },
           professionalTitle: { type: 'string', nullable: true },
           name: { type: 'string', nullable: true },
-          windows: {
+          shifts: {
             type: 'array',
+            description: 'One entry per shift, as entered.',
             items: {
               type: 'object',
               properties: {
                 start: { type: 'string', example: '09:00' },
-                end: { type: 'string', example: '13:00' },
+                end: { type: 'string', example: '21:00' },
+                windows: S_HHMM_WINDOWS,
               },
             },
           },
+          windows: S_HHMM_WINDOWS,
         },
       },
     },

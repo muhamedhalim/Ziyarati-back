@@ -96,6 +96,13 @@ describe('StaffScheduleService.getAvailability', () => {
         staffId: 'staff-1',
         professionalTitle: 'CONSULTANT',
         name: 'Staff staff-1',
+        shifts: [
+          {
+            start: '09:00',
+            end: '13:00',
+            windows: [{ start: '09:00', end: '13:00' }],
+          },
+        ],
         windows: [{ start: '09:00', end: '13:00' }],
       },
     ]);
@@ -205,6 +212,13 @@ describe('StaffScheduleService.getAvailability', () => {
         professionalTitle: 'CONSULTANT',
         name: 'Staff staff-1',
         // Not clipped by any branch window — none exist to clip against.
+        shifts: [
+          {
+            start: '09:00',
+            end: '13:00',
+            windows: [{ start: '09:00', end: '13:00' }],
+          },
+        ],
         windows: [{ start: '09:00', end: '13:00' }],
       },
     ]);
@@ -239,6 +253,13 @@ describe('StaffScheduleService.getAvailability', () => {
         staffId: 'staff-1',
         professionalTitle: 'CONSULTANT',
         name: 'Staff staff-1',
+        shifts: [
+          {
+            start: '09:00',
+            end: '17:00',
+            windows: [{ start: '09:00', end: '11:00' }],
+          },
+        ],
         windows: [{ start: '09:00', end: '11:00' }],
       },
     ]);

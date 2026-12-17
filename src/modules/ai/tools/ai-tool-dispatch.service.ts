@@ -37,6 +37,7 @@ import type {
   AiToolRoute,
   AiToolRoutes,
 } from './ai-tool-handler.base';
+import { BRANCH_LIMITED_GUIDANCE } from './ai-tool-handler.base';
 import { OwnClinicToolHandler } from './ai-tool-own-clinic.handler';
 import {
   ONLINE_BOOKING_GUIDANCE,
@@ -614,10 +615,22 @@ export class AiToolDispatchService {
         const bookingAvailable = await this.discovery
           .isClinicBookingOpen(clinicId)
           .catch(() => false);
+        // So are the branches a service is limited to: `services` is clinic-wide.
+        const branchLimited = (
+          await this.discovery.listTenantServices(detail.clinic.id)
+        ).flatMap(({ name, onlyAtBranches }) =>
+          onlyAtBranches ? [{ name, onlyAtBranches }] : [],
+        );
         return {
           toolResult: {
             success: true,
             ...detail,
+            ...(branchLimited.length
+              ? {
+                  branchLimitedServices: branchLimited,
+                  servicesGuidance: BRANCH_LIMITED_GUIDANCE,
+                }
+              : {}),
             onlineBooking: bookingAvailable ? 'available' : 'unavailable',
             ...(bookingAvailable
               ? {}

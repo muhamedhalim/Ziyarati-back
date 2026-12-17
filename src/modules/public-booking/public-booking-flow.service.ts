@@ -20,6 +20,7 @@ import {
 import {
   AvailabilityService,
   PublicAvailabilityWindow,
+  PublicShift,
 } from '../scheduling/availability.service';
 import { WhatsappBotActorService } from '../whatsapp/whatsapp-bot-actor.service';
 import { runAsBotActor } from '../whatsapp/bot-actor-run';
@@ -397,7 +398,12 @@ export class PublicBookingFlowService {
     principal: GuestPrincipal,
     fromDate: string,
     toDate: string,
-  ): Promise<{ timezone: string; slots: PublicAvailabilityWindow[] }> {
+  ): Promise<{
+    timezone: string;
+    slots: PublicAvailabilityWindow[];
+    /** The shifts those times belong to: the only grouping a client may show. */
+    shifts: PublicShift[];
+  }> {
     const ctx = await this.requireContext(
       guestTenantId,
       conversationId,
@@ -410,7 +416,7 @@ export class PublicBookingFlowService {
 
     if (ctx.doctorMode === 'ANY') {
       const staffIds = await this.eligibleDoctorIds(ctx);
-      const { timezone, windows } =
+      const { timezone, windows, shifts } =
         await this.availabilityService.publicWindowsAnyStaff(ctx.tenantId, {
           branchId: ctx.branchId,
           staffIds,
@@ -419,12 +425,11 @@ export class PublicBookingFlowService {
           slotMinutes: slotMinutes > 0 ? slotMinutes : undefined,
           notBefore: new Date(),
         });
-      return { timezone, slots: windows };
+      return { timezone, slots: windows, shifts };
     }
 
-    const { timezone, windows } = await this.availabilityService.publicWindows(
-      ctx.tenantId,
-      {
+    const { timezone, windows, shifts } =
+      await this.availabilityService.publicWindows(ctx.tenantId, {
         branchId: ctx.branchId,
         staffId: ctx.staffId!,
         fromDate,
@@ -432,9 +437,8 @@ export class PublicBookingFlowService {
         slotMinutes: slotMinutes > 0 ? slotMinutes : undefined,
         // Never offer a time that has already started — confirm would refuse it.
         notBefore: new Date(),
-      },
-    );
-    return { timezone, slots: windows };
+      });
+    return { timezone, slots: windows, shifts };
   }
 
   async selectSlot(

@@ -75,6 +75,10 @@ describe('WaitlistService (T156)', () => {
     it("reads a zone-less window in the preferred branch's own zone", async () => {
       const { svc, entries, branches } = build();
       branches.findOne = jest.fn().mockResolvedValue({ id: 'b1', timezone: 'Africa/Cairo' });
+      // No branch links: the service is offered at every branch.
+      Object.assign(entries, {
+        manager: { query: jest.fn().mockResolvedValue([]) },
+      });
       await svc.create('t1', {
         customerId: 'c1',
         serviceId: 's1',

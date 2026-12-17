@@ -7,6 +7,7 @@ import {
   LessThanOrEqual,
   MoreThan,
   MoreThanOrEqual,
+  Not,
   Repository,
 } from 'typeorm';
 
@@ -16,6 +17,7 @@ import { Branch } from '../../entities/SaaS-Core/Branch';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { AppError, ErrorCode } from '../../common/errors';
 
+import { lockScheduleWrites } from '../staff/staff-schedule.service';
 import { SchedulingRefService } from './scheduling-ref.service';
 import { CreateCalendarSlotDto } from './dto/create-calendar-slot.dto';
 import { UpdateCalendarSlotDto } from './dto/update-calendar-slot.dto';
@@ -43,7 +45,8 @@ export class CalendarSlotService {
     const end = await this.refs.parseInstant(tenantId, dto.branchId, dto.endTime);
     this.assertRange(start, end);
 
-    return this.slots.save(
+    return this.saveExclusive(
+      tenantId,
       this.slots.create({
         tenant: { id: tenantId } as Tenant,
         branch: { id: dto.branchId } as Branch,
@@ -55,12 +58,48 @@ export class CalendarSlotService {
     );
   }
 
+  /**
+   * Saves a slot so that a staff member's AVAILABLE slots at a branch never
+   * overlap. A repeated create used to store the same opening twice; removing
+   * one copy then left the other still bookable.
+   */
+  private saveExclusive(
+    tenantId: string,
+    slot: CalendarSlot,
+  ): Promise<CalendarSlot> {
+    return this.slots.manager.transaction(async (manager) => {
+      await lockScheduleWrites(manager, 'calendar_slot', slot.staff.id);
+      const repo = manager.getRepository(CalendarSlot);
+      if (slot.is_available) {
+        const clash = await repo.findOne({
+          where: {
+            tenant: { id: tenantId },
+            staff: { id: slot.staff.id },
+            branch: { id: slot.branch.id },
+            is_available: true,
+            start_time: LessThan(slot.end_time),
+            end_time: MoreThan(slot.start_time),
+            ...(slot.id ? { id: Not(slot.id) } : {}),
+          },
+        });
+        if (clash) {
+          throw new AppError(ErrorCode.CONFLICT, {
+            message:
+              'This slot overlaps another available slot for the staff member at this branch',
+            publicContext: { conflictingSlotId: clash.id },
+          });
+        }
+      }
+      return repo.save(slot);
+    });
+  }
+
   async update(
     tenantId: string,
     id: string,
     dto: UpdateCalendarSlotDto,
   ): Promise<CalendarSlot> {
-    const slot = await this.findOneOrThrow(tenantId, id);
+    const slot = await this.findOneOrThrow(tenantId, id, true);
 
     if (dto.branchId) {
       await this.refs.assertBranch(tenantId, dto.branchId);
@@ -80,7 +119,7 @@ export class CalendarSlotService {
     if (dto.isAvailable !== undefined) slot.is_available = dto.isAvailable;
 
     this.assertRange(slot.start_time, slot.end_time);
-    return this.slots.save(slot);
+    return this.saveExclusive(tenantId, slot);
   }
 
   async remove(tenantId: string, id: string) {
@@ -90,9 +129,9 @@ export class CalendarSlotService {
   }
 
   async enable(tenantId: string, id: string): Promise<CalendarSlot> {
-    const slot = await this.findOneOrThrow(tenantId, id);
+    const slot = await this.findOneOrThrow(tenantId, id, true);
     slot.is_available = true;
-    return this.slots.save(slot);
+    return this.saveExclusive(tenantId, slot);
   }
 
   async disable(tenantId: string, id: string): Promise<CalendarSlot> {

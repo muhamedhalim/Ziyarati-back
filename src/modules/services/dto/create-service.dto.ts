@@ -1,5 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsIn,
@@ -154,6 +157,20 @@ export class CreateServiceDto {
   @IsOptional()
   @IsUUID('4')
   mainCategoryId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Branches that offer this service; it can be booked only there. `null` = every branch (the default). Omit on update to leave the links unchanged. Every id must be a branch of this clinic (404 otherwise).',
+    type: [String],
+    format: 'uuid',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  branchIds?: string[] | null;
 
   @ApiPropertyOptional({
     description:

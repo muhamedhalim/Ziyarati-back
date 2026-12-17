@@ -245,7 +245,9 @@ describe('ServiceService — original price + scheduled offer', () => {
 
     it('refuses an offer on a branch-priced service (D3)', async () => {
       services.findOne.mockResolvedValueOnce(existing());
-      dataSource.query.mockResolvedValueOnce([{ '?column?': 1 }]); // isBranchPriced
+      dataSource.query.mockResolvedValueOnce([
+        { serviceId: 'svc-1', branchId: 'b1', price: '90.00' },
+      ]); // isBranchPriced
       await expectRefusal(
         svc.update(TENANT, 'svc-1', {
           promoPrice: 400,

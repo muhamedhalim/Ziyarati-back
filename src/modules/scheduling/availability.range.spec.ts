@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { rosterEntry } from '../../../test/utils/staff-roster';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { AvailabilityService } from './availability.service';
@@ -66,7 +67,7 @@ describe('AvailabilityService — named outcomes and range search', () => {
           weekdays.includes(dow)
             ? {
                 open: true,
-                staff: [{ staffId: STAFF, windows: [{ start, end }] }],
+                staff: [rosterEntry(STAFF, [{ start, end }])],
               }
             : { open: true, staff: [] },
         );

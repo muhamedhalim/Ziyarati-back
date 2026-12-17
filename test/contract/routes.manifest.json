@@ -607,6 +607,7 @@
     "GET /workflows/meta",
     "GET /workflows/runs/:param",
     "GET /working-hours",
+    "GET /working-hours/weekly",
     "GET /zatca/devices",
     "GET /zatca/documents",
     "GET /zatca/documents/:param",

@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { rosterEntry } from '../../../../test/utils/staff-roster';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { AiToolDispatchService } from './ai-tool-dispatch.service';
@@ -135,7 +136,7 @@ describe('availability parity — WhatsApp bot vs website booking bot', () => {
         async (_t: string, _b: string, dateStr: string) => ({
           open: true,
           staff: workdays.includes(weekdayOf(dateStr))
-            ? [{ staffId: DOCTOR, windows: [{ start: '10:00', end: '13:00' }] }]
+            ? [rosterEntry(DOCTOR, [{ start: '10:00', end: '13:00' }])]
             : [],
         }),
       ),

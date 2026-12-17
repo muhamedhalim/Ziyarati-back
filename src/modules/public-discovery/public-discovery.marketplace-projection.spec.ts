@@ -130,9 +130,9 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
       ],
       allBranches: [BRANCH_A, BRANCH_B],
       hours: [
-        { branch_id: 'branch-a', day_of_week: 0, open_time: '09:00', close_time: '13:00', is_closed: false },
-        { branch_id: 'branch-a', day_of_week: 0, open_time: '16:00', close_time: '21:00', is_closed: false },
-        { branch_id: 'branch-a', day_of_week: 5, open_time: '00:00', close_time: '00:00', is_closed: true },
+        { branch_id: 'branch-a', day_of_week: 0, start_time: '09:00:00', end_time: '13:00:00', is_closed: false },
+        { branch_id: 'branch-a', day_of_week: 0, start_time: '16:00:00', end_time: '21:00:00', is_closed: false },
+        { branch_id: 'branch-a', day_of_week: 5, start_time: '00:00:00', end_time: '00:00:00', is_closed: true },
       ],
     });
     const result = await service.marketplaceClinicDetail('noor-dental');

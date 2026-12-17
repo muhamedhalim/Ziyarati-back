@@ -194,9 +194,9 @@ export const MARKETPLACE_PROFILE_JOIN = `LEFT JOIN clinic_marketplace_listings m
 export const MARKETPLACE_PROFILE_COLUMNS = `mpl.status AS listing_status, mpl.description_ar, mpl.description_en, mpl.cover_storage_key`;
 
 /**
- * One `working_hours` row of a branch as the marketplace shows it (0 = Sunday …
- * 6 = Saturday). D1: once a branch lists any hours, each weekday it does not
- * list is added as `closed` — booking treats it as closed, so the page must
+ * One open window of a branch, or one closed day, as the marketplace shows it
+ * (0 = Sunday … 6 = Saturday). D1: once a branch lists any hours, each weekday
+ * it does not list is `closed` — booking treats it as closed, so the page must
  * not leave it looking unknown. A branch with no rows still has no entries.
  */
 export interface BranchHours {

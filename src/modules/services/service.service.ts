@@ -35,6 +35,7 @@ import {
   loadBranchPriceRows,
   offeredAtBranchSql,
   resolveBranchOffers,
+  setServiceBranches,
 } from './branch-catalog';
 import { containsPattern } from '../../common/utils/like.util';
 import {
@@ -112,6 +113,11 @@ export type BookableServiceItem = ServiceLookupItem &
 export interface ServicePricing {
   effective_price: number | null;
   promotion: PromotionView | null;
+}
+
+/** The branches a service is linked to; `null` = offered at every branch. */
+export interface ServiceBranches {
+  branch_ids: string[] | null;
 }
 
 /**
@@ -208,7 +214,7 @@ export class ServiceService {
   async create(
     tenantId: string,
     input: CreateServiceDto,
-  ): Promise<Service & ServicePricing> {
+  ): Promise<Service & ServicePricing & ServiceBranches> {
     const dto = await this.applyCatalogSelection(tenantId, input);
     await this.assertNameUnique(tenantId, dto.name);
     const saved = await this.insertService(tenantId, dto);
@@ -218,7 +224,7 @@ export class ServiceService {
         message: 'A service with this name already exists',
       });
     }
-    return withPricing(await this.findOneOrThrow(tenantId, saved.id));
+    return this.getDetails(tenantId, saved.id);
   }
 
   /**
@@ -271,10 +277,10 @@ export class ServiceService {
         is_active: dto.isActive ?? true,
         public_slug: publicSlug,
       });
-      // A new service has no `service_prices` rows yet, so it is never branch-priced.
+      // A new service has no branch PRICE yet (its links carry none).
       this.applyPromotion(service, dto, false);
       try {
-        return await this.services.save(service);
+        return await this.saveWithBranches(tenantId, service, dto.branchIds);
       } catch (error) {
         if (
           isUniqueViolation(error) &&
@@ -292,11 +298,25 @@ export class ServiceService {
     throw new Error('Could not allocate a unique public slug for the service');
   }
 
+  /** Saves the service and, when `branchIds` is given, its branch links — atomically. */
+  private saveWithBranches(
+    tenantId: string,
+    service: Service,
+    branchIds: string[] | null | undefined,
+  ): Promise<Service> {
+    if (branchIds === undefined) return this.services.save(service);
+    return this.dataSource.transaction(async (manager) => {
+      const saved = await manager.getRepository(Service).save(service);
+      await setServiceBranches(manager, tenantId, saved.id, branchIds);
+      return saved;
+    });
+  }
+
   async update(
     tenantId: string,
     id: string,
     input: UpdateServiceDto,
-  ): Promise<Service & ServicePricing> {
+  ): Promise<Service & ServicePricing & ServiceBranches> {
     const service = await this.findOneOrThrow(tenantId, id);
     const dto = await this.applyCatalogSelection(tenantId, input);
 
@@ -326,11 +346,15 @@ export class ServiceService {
     ) {
       Object.assign(service, this.recallColumns(dto, service));
     }
-    this.applyPromotion(service, dto, await this.isBranchPriced(tenantId, id));
+    this.applyPromotion(
+      service,
+      dto,
+      await this.isBranchPriced(tenantId, id, dto.branchIds),
+    );
 
-    await this.services.save(service);
+    await this.saveWithBranches(tenantId, service, dto.branchIds);
     this.announceChange(tenantId, id);
-    return withPricing(await this.findOneOrThrow(tenantId, id));
+    return this.getDetails(tenantId, id);
   }
 
   /**
@@ -425,7 +449,10 @@ export class ServiceService {
     });
     const at = new Date();
     return {
-      data: data.map((r) => withPricing(r, at)),
+      data: await this.withBranches(
+        tenantId,
+        data.map((r) => withPricing(r, at)),
+      ),
       total,
       page: query.page,
       limit: query.limit,
@@ -558,12 +585,31 @@ export class ServiceService {
     return { total, active, inactive: total - active, categories };
   }
 
-  /** Detail view including the owning category. */
+  /** Detail view including the owning category and the linked branches. */
   async getDetails(
     tenantId: string,
     id: string,
-  ): Promise<Service & ServicePricing> {
-    return withPricing(await this.findOneOrThrow(tenantId, id));
+  ): Promise<Service & ServicePricing & ServiceBranches> {
+    const service = withPricing(await this.findOneOrThrow(tenantId, id));
+    return (await this.withBranches(tenantId, [service]))[0];
+  }
+
+  private async withBranches<T extends { id: string }>(
+    tenantId: string,
+    services: T[],
+  ): Promise<(T & ServiceBranches)[]> {
+    if (services.length === 0) return [];
+    const links = await loadBranchPriceRows(
+      this.dataSource,
+      tenantId,
+      services.map((s) => s.id),
+    );
+    return services.map((s) => {
+      const ids = links
+        .filter((l) => l.serviceId === s.id)
+        .map((l) => l.branchId);
+      return Object.assign(s, { branch_ids: ids.length ? ids : null });
+    });
   }
 
   /** Bare ownership/existence check (includes the owning category). */
@@ -739,15 +785,23 @@ export class ServiceService {
     }
   }
 
-  /** True when the service has active per-branch prices (D3: no offers on those). */
+  /**
+   * True when the service has active per-branch PRICES (D3: no offers on those)
+   * at the branches it keeps. A link without a price does not count.
+   */
   private async isBranchPriced(
     tenantId: string,
     serviceId: string,
+    keptBranchIds?: string[] | null,
   ): Promise<boolean> {
     const rows = await loadBranchPriceRows(this.dataSource, tenantId, [
       serviceId,
     ]);
-    return rows.length > 0;
+    return rows.some(
+      (r) =>
+        r.price != null &&
+        (keptBranchIds === undefined || !!keptBranchIds?.includes(r.branchId)),
+    );
   }
 
   /** Builds a Between / >= / <= operator from an optional min and max. */

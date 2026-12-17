@@ -457,19 +457,27 @@ export class AppointmentWriteSupport {
       });
     }
 
-    return this.resolveBranchPrices(manager, tenantId, branchId, services);
+    return this.resolveBranchPrices(
+      manager,
+      tenantId,
+      branchId,
+      services,
+      alreadyBooked,
+    );
   }
 
   /**
    * Applies the branch-service rule above and returns each service with the
    * price that governs at `branchId`. Throws when a service is configured for
-   * other branches but not this one.
+   * other branches but not this one; one already on the appointment may stay, so
+   * unlinking a branch never blocks editing a visit booked before that.
    */
   private async resolveBranchPrices(
     manager: EntityManager,
     tenantId: string,
     branchId: string,
     services: Service[],
+    alreadyBooked: ReadonlySet<string>,
   ): Promise<PricedService[]> {
     const ids = services.map((s) => s.id);
 
@@ -481,7 +489,9 @@ export class AppointmentWriteSupport {
       branchId,
     );
 
-    const notOffered = services.filter((s) => !offers.get(s.id)?.offered);
+    const notOffered = services.filter(
+      (s) => !offers.get(s.id)?.offered && !alreadyBooked.has(s.id),
+    );
     if (notOffered.length > 0) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'One or more services are not offered at the selected branch',

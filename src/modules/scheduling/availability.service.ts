@@ -53,6 +53,12 @@ import {
   zonedYmd,
 } from './timezone.util';
 import { MINUTES_PER_DAY, weekdayOfYmd } from './branch-hours';
+import {
+  EffectiveShift,
+  ShiftIntervals,
+  addExtraOpenings,
+  unionShifts,
+} from './staff-shifts';
 
 /** S8 abuse control — see {@link AvailabilityService.publicWindows}. */
 export const PUBLIC_AVAILABILITY_HORIZON_DAYS = 14;
@@ -84,6 +90,25 @@ export interface PublicAvailabilityWindow {
 }
 
 /**
+ * A shift with at least one offered time, for a patient-facing slot list to
+ * group its times by. Public like the roster the website assistant already
+ * answers with (`doctorSchedule`); it names no person and no booking.
+ */
+export interface PublicShift {
+  startAt: string;
+  endAt: string;
+  /** The shift's working windows: two when the branch closes in between. */
+  windows: PublicAvailabilityWindow[];
+}
+
+/** A working shift on one date. `windows` excludes the branch's closed hours. */
+export interface DayShift {
+  startTime: string;
+  endTime: string;
+  windows: { startTime: string; endTime: string }[];
+}
+
+/**
  * One branch-local day's availability result.
  *
  * `reason` is present on EVERY unavailable day, not only the two cases that
@@ -100,6 +125,13 @@ export interface DayWindows {
   available: boolean;
   reason?: string;
   reasonCode?: BookabilityReason;
+  /**
+   * The day's working shifts, exactly one per configured shift (see
+   * `staff-shifts.ts`), bookings NOT subtracted. `windows` below is what is
+   * still free inside them. A client shows these; it never infers shifts from
+   * gaps between free times. Empty when the person does not work that day.
+   */
+  shifts: DayShift[];
   windows: { startTime: string; endTime: string }[];
 }
 
@@ -172,7 +204,7 @@ interface RangePreload {
   calendarSlots: CalendarSlot[];
   occupying: Appointment[];
   /** weekday (0=Sun…6) → that weekday's roster, memoised as a promise. */
-  rosterByWeekday: Map<number, Promise<{ start: string; end: string }[]>>;
+  rosterByWeekday: Map<number, Promise<EffectiveShift[]>>;
   /**
    * Read at most once per range, and only if some day has no hours — it used
    * to be re-queried for EVERY empty day (up to 14 identical reads for a
@@ -180,6 +212,17 @@ interface RangePreload {
    */
   footprint?: Promise<ScheduleFootprint>;
 }
+
+/** A range of free times, and the shifts they belong to. */
+export interface PublicAvailability {
+  timezone: string;
+  windows: PublicAvailabilityWindow[];
+  shifts: PublicShift[];
+}
+
+/** Does a time starting at `startTime` (ISO) belong to `shift`? */
+const startsIn = (startTime: string, shift: DayShift): boolean =>
+  shift.windows.some((w) => startTime >= w.startTime && startTime < w.endTime);
 
 interface OccupancyOptions {
   staffId?: string;
@@ -377,6 +420,7 @@ export class AvailabilityService {
     const dateStr = q.date!; // interpreted as the branch's LOCAL calendar date
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
 
+    let shifts: DayShift[] = [];
     const empty = (
       reason: string,
       reasonCode?: BookabilityReason,
@@ -388,6 +432,7 @@ export class AvailabilityService {
       available: false,
       reason,
       ...(reasonCode ? { reasonCode } : {}),
+      shifts,
       windows: [],
     });
 
@@ -414,9 +459,9 @@ export class AvailabilityService {
         : empty(DAY_REASON.TIME_OFF, BookabilityReason.TIME_OFF);
     }
 
-    const [positive, busy] = pre
+    const [working, busy] = pre
       ? [
-          await this.positiveFromPreload(
+          await this.shiftsFromPreload(
             tenantId,
             q.branchId,
             q.staffId!,
@@ -429,7 +474,7 @@ export class AvailabilityService {
           this.busyFromPreload(dayStart, dayEnd, pre),
         ]
       : await Promise.all([
-          this.computePositiveWindows(
+          this.workingShifts(
             tenantId,
             q.branchId,
             q.staffId!,
@@ -446,6 +491,16 @@ export class AvailabilityService {
             dayEnd,
           ),
         ]);
+
+    const positive = mergeIntervals(working.flat());
+    shifts = working.map((windows) => ({
+      startTime: windows[0].start.toISOString(),
+      endTime: windows[windows.length - 1].end.toISOString(),
+      windows: windows.map((w) => ({
+        startTime: w.start.toISOString(),
+        endTime: w.end.toISOString(),
+      })),
+    }));
 
     // WHY THE OUTCOMES ARE NAMED. Until now every one of the cases below
     // returned an identical `windows: []`, so a caller — the AI assistant most
@@ -531,6 +586,7 @@ export class AvailabilityService {
       staffId: q.staffId,
       timezone: zone,
       available: true,
+      shifts,
       windows: free.map((w) => ({
         startTime: w.start.toISOString(),
         endTime: w.end.toISOString(),
@@ -656,7 +712,7 @@ export class AvailabilityService {
        */
       notBefore?: Date;
     },
-  ): Promise<{ timezone: string; windows: PublicAvailabilityWindow[] }> {
+  ): Promise<PublicAvailability> {
     if (
       !params.branchId ||
       !params.staffId ||
@@ -676,6 +732,18 @@ export class AvailabilityService {
       timezone,
       windows: days.flatMap((d) =>
         d.windows.map((w) => ({ startAt: w.startTime, endAt: w.endTime })),
+      ),
+      shifts: days.flatMap((d) =>
+        d.shifts
+          .filter((s) => d.windows.some((w) => startsIn(w.startTime, s)))
+          .map((s) => ({
+            startAt: s.startTime,
+            endAt: s.endTime,
+            windows: s.windows.map((w) => ({
+              startAt: w.startTime,
+              endAt: w.endTime,
+            })),
+          })),
       ),
     };
   }
@@ -700,18 +768,27 @@ export class AvailabilityService {
       slotMinutes?: number;
       notBefore?: Date;
     },
-  ): Promise<{ timezone: string; windows: PublicAvailabilityWindow[] }> {
+  ): Promise<PublicAvailability> {
     const { staffIds, ...rest } = params;
     if (staffIds.length === 0) {
       const branch = await this.refs.getBranch(tenantId, params.branchId);
-      return { timezone: safeZone(branch.timezone), windows: [] };
+      return { timezone: safeZone(branch.timezone), windows: [], shifts: [] };
     }
 
     let timezone = PLATFORM_TIME_ZONE;
     const byStart = new Map<string, PublicAvailabilityWindow>();
+    const working: ShiftIntervals[] = [];
     for (const staffId of staffIds) {
       const one = await this.publicWindows(tenantId, { ...rest, staffId });
       timezone = one.timezone;
+      for (const s of one.shifts) {
+        working.push(
+          s.windows.map((w) => ({
+            start: new Date(w.startAt),
+            end: new Date(w.endAt),
+          })),
+        );
+      }
       for (const w of one.windows) {
         const key = `${new Date(w.startAt).getTime()}|${new Date(w.endAt).getTime()}`;
         if (!byStart.has(key)) byStart.set(key, w);
@@ -722,7 +799,24 @@ export class AvailabilityService {
         new Date(a.startAt).getTime() - new Date(b.startAt).getTime() ||
         new Date(a.endAt).getTime() - new Date(b.endAt).getTime(),
     );
-    return { timezone, windows };
+    const shifts = unionShifts(working).map((s) => ({
+      startAt: s[0].start.toISOString(),
+      endAt: s[s.length - 1].end.toISOString(),
+      windows: s.map((w) => ({
+        startAt: w.start.toISOString(),
+        endAt: w.end.toISOString(),
+      })),
+    }));
+    return { timezone, windows, shifts };
+  }
+
+  /**
+   * The recurring week a staff member works at a branch, for a caller that
+   * TALKS about working days rather than bookable times (the assistant). Owned
+   * by the Staff module; exposed here so availability has one entry point.
+   */
+  weeklyShifts(tenantId: string, branchId: string, staffId: string) {
+    return this.staffSchedule.weeklyShifts(tenantId, branchId, staffId);
   }
 
   /**
@@ -1203,8 +1297,15 @@ export class AvailabilityService {
     }));
   }
 
-  /** POSITIVE availability = recurring (StaffSchedule ∩ WorkingHour) ∪ CalendarSlots. */
+  /** POSITIVE availability as one merged set — {@link workingShifts} without the shift boundaries. */
   private async computePositiveWindows(
+    ...args: Parameters<AvailabilityService['workingShifts']>
+  ): Promise<Interval[]> {
+    return mergeIntervals((await this.workingShifts(...args)).flat());
+  }
+
+  /** The day's shifts = recurring (StaffSchedule ∩ WorkingHour) + CalendarSlots. */
+  private async workingShifts(
     tenantId: string,
     branchId: string,
     staffId: string,
@@ -1212,9 +1313,9 @@ export class AvailabilityService {
     dayStart: Date,
     dayEnd: Date,
     zone: string,
-  ): Promise<Interval[]> {
-    const [recurring, slots] = await Promise.all([
-      this.recurringWindows(tenantId, branchId, staffId, dateStr, zone),
+  ): Promise<ShiftIntervals[]> {
+    const [roster, slots] = await Promise.all([
+      this.rosterShifts(tenantId, branchId, staffId, dateStr),
       this.slotService.findAvailableForDay(
         tenantId,
         branchId,
@@ -1223,62 +1324,51 @@ export class AvailabilityService {
         staffId,
       ),
     ]);
-    const slotWindows = slots.map((s) => ({
-      start: maxDate(s.start_time, dayStart),
-      end: minDate(s.end_time, dayEnd),
-    }));
-    return mergeIntervals([...recurring, ...slotWindows]);
+    return this.composeShifts(roster, slots, dateStr, dayStart, dayEnd, zone);
   }
 
   /**
-   * Recurring working windows for a staff member on a date — REUSES the Staff
-   * module's availability (schedule ∩ branch working hours), converted to
-   * absolute UTC datetime intervals. No re-implementation of that logic here.
+   * The staff member's recurring shifts on `dateStr`, as the Staff module
+   * reports them (schedule ∩ branch hours). No re-implementation here.
    */
-  private async recurringWindows(
+  private async rosterShifts(
     tenantId: string,
     branchId: string,
     staffId: string,
     dateStr: string,
-    zone: string,
-  ): Promise<Interval[]> {
-    return this.rosterToIntervals(
-      await this.rosterHhmm(tenantId, branchId, staffId, dateStr),
-      dateStr,
-      zone,
-    );
-  }
-
-  /** The staff member's local 'HH:MM' windows on `dateStr`, as the Staff module reports them. */
-  private async rosterHhmm(
-    tenantId: string,
-    branchId: string,
-    staffId: string,
-    dateStr: string,
-  ): Promise<{ start: string; end: string }[]> {
-    const avail: any = await this.staffSchedule.getAvailability(
+  ): Promise<EffectiveShift[]> {
+    const day = await this.staffSchedule.getAvailability(
       tenantId,
       branchId,
       dateStr,
     );
-    if (!avail?.open || !Array.isArray(avail.staff)) return [];
-    const mine = avail.staff.find((s: any) => s.staffId === staffId);
-    return mine?.windows ?? [];
+    return day?.staff.find((s) => s.staffId === staffId)?.shifts ?? [];
   }
 
   /**
-   * Working-hours 'HH:MM' are LOCAL wall-clock for the branch; convert each to
-   * an absolute UTC instant on the local date (DST-correct).
+   * Roster times are LOCAL wall-clock for the branch; each becomes an absolute
+   * instant on the local date (DST-correct), then the one-off openings are added.
    */
-  private rosterToIntervals(
-    roster: { start: string; end: string }[],
+  private composeShifts(
+    roster: EffectiveShift[],
+    slots: CalendarSlot[],
     dateStr: string,
+    dayStart: Date,
+    dayEnd: Date,
     zone: string,
-  ): Interval[] {
-    return roster.map((w) => ({
-      start: zonedHhmmToUtc(dateStr, w.start, zone),
-      end: zonedHhmmToUtc(dateStr, w.end, zone),
-    }));
+  ): ShiftIntervals[] {
+    return addExtraOpenings(
+      roster.map((shift) =>
+        shift.windows.map((w) => ({
+          start: zonedHhmmToUtc(dateStr, w.start, zone),
+          end: zonedHhmmToUtc(dateStr, w.end, zone),
+        })),
+      ),
+      slots.map((s) => ({
+        start: maxDate(s.start_time, dayStart),
+        end: minDate(s.end_time, dayEnd),
+      })),
+    );
   }
 
   // ─────────────── Range preload (P2-2) — same rules, fewer reads ─────────── //
@@ -1335,8 +1425,8 @@ export class AvailabilityService {
     };
   }
 
-  /** Same result as {@link computePositiveWindows}, from the preloaded range. */
-  private async positiveFromPreload(
+  /** Same result as {@link workingShifts}, from the preloaded range. */
+  private async shiftsFromPreload(
     tenantId: string,
     branchId: string,
     staffId: string,
@@ -1345,23 +1435,25 @@ export class AvailabilityService {
     dayEnd: Date,
     zone: string,
     pre: RangePreload,
-  ): Promise<Interval[]> {
+  ): Promise<ShiftIntervals[]> {
     // The roster depends on the weekday only (a day this staff member is on
     // leave never reaches here), so one lookup serves every date sharing it.
     const weekday = new Date(`${dateStr}T00:00:00.000Z`).getUTCDay();
     let roster = pre.rosterByWeekday.get(weekday);
     if (!roster) {
-      roster = this.rosterHhmm(tenantId, branchId, staffId, dateStr);
+      roster = this.rosterShifts(tenantId, branchId, staffId, dateStr);
       pre.rosterByWeekday.set(weekday, roster);
     }
-    const recurring = this.rosterToIntervals(await roster, dateStr, zone);
-    const slotWindows = pre.calendarSlots
-      .filter((s) => s.start_time < dayEnd && s.end_time > dayStart)
-      .map((s) => ({
-        start: maxDate(s.start_time, dayStart),
-        end: minDate(s.end_time, dayEnd),
-      }));
-    return mergeIntervals([...recurring, ...slotWindows]);
+    return this.composeShifts(
+      await roster,
+      pre.calendarSlots.filter(
+        (s) => s.start_time < dayEnd && s.end_time > dayStart,
+      ),
+      dateStr,
+      dayStart,
+      dayEnd,
+      zone,
+    );
   }
 
   /** Same result as {@link busyIntervals}, from the preloaded range. */

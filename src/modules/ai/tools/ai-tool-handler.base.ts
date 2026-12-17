@@ -44,6 +44,10 @@ export interface AiToolRoute {
 
 export type AiToolRoutes = Readonly<Record<string, AiToolRoute>>;
 
+/** How the model reads `onlyAtBranches` on a clinic-wide service list. */
+export const BRANCH_LIMITED_GUIDANCE =
+  'A service with onlyAtBranches is offered ONLY at the branches named there (an empty list: at no open branch). Never offer or suggest it for another branch, and name its branches when you mention it. A service without onlyAtBranches is offered at every branch.';
+
 
 export interface AiToolHandlerDeps {
   appointments: AppointmentsService;
@@ -190,7 +194,13 @@ export abstract class AiToolHandlerBase {
    * field and removes the only reading that could produce either. Shared by the
    * public and the WhatsApp service lists so they can never disagree.
    */
-  servicesForModel<T extends { price: number | null; bookable?: boolean }>(
+  servicesForModel<
+    T extends {
+      price: number | null;
+      bookable?: boolean;
+      onlyAtBranches?: string[];
+    },
+  >(
     services: T[],
   ): {
     services: (T & { priceStatus: 'NOT_PUBLISHED' | 'PUBLISHED' })[];
@@ -200,6 +210,9 @@ export abstract class AiToolHandlerBase {
     const unbookable = services.some((s) => s.bookable === false)
       ? ' A service with bookable false is listed for information only and cannot be booked online now — unbookableReason VARIABLE_PRICE: the price is set at the visit; NO_DURATION: not set up for booking; NO_PROVIDER: no doctor offers it at this branch. Say that and offer the clinic team; never try to book it.'
       : '';
+    const limited = services.some((s) => s.onlyAtBranches)
+      ? ` ${BRANCH_LIMITED_GUIDANCE}`
+      : '';
     return {
       services: services.map((s) => ({
         ...s,
@@ -207,7 +220,8 @@ export abstract class AiToolHandlerBase {
       })),
       guidance:
         'durationMinutes is how long the appointment takes. A service with priceStatus NOT_PUBLISHED has no published price — say the clinic has not listed one; NEVER call it free and NEVER state a number for it. Only price 0 is free.' +
-        unbookable,
+        unbookable +
+        limited,
     };
   }
 

@@ -564,6 +564,7 @@
       "eligibleProviderSql('ds_sp')": 1,
       "eligibleProviderSql('sp')": 3,
       "idScope": 1,
+      "limitedToBranchesSql()": 1,
       "opts.serviceIds ? 200 : 50": 1,
       "providerIdentityColumns('sp')": 3,
       "scoped.clause": 1,
@@ -597,7 +598,7 @@
     },
     "modules/services/branch-catalog.ts": {
       "sp": 5,
-      "s": 7,
+      "s": 10,
       "branch": 3,
       "staff": 1,
       "tenant": 1,

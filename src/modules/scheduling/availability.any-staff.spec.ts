@@ -29,6 +29,12 @@ describe('AvailabilityService — any available doctor (spec 022, T040)', () => 
   }
 
   describe('publicWindowsAnyStaff', () => {
+    const shift = (startAt: string, endAt: string) => ({
+      startAt,
+      endAt,
+      windows: [{ startAt, endAt }],
+    });
+
     it('unions the doctors one after another, de-duplicates equal slots and sorts by time', async () => {
       const { service } = build();
       const order: string[] = [];
@@ -39,6 +45,9 @@ describe('AvailabilityService — any available doctor (spec 022, T040)', () => 
           return p.staffId === 'd1'
             ? {
                 timezone: 'Asia/Riyadh',
+                shifts: [
+                  shift('2026-09-01T06:00:00.000Z', '2026-09-01T10:00:00.000Z'),
+                ],
                 windows: [
                   {
                     startAt: '2026-09-01T07:30:00.000Z',
@@ -52,6 +61,10 @@ describe('AvailabilityService — any available doctor (spec 022, T040)', () => 
               }
             : {
                 timezone: 'Asia/Riyadh',
+                shifts: [
+                  shift('2026-09-01T09:00:00.000Z', '2026-09-01T12:00:00.000Z'),
+                  shift('2026-09-01T15:00:00.000Z', '2026-09-01T17:00:00.000Z'),
+                ],
                 windows: [
                   // the same instant spelled with an offset — still one slot
                   {
@@ -90,6 +103,11 @@ describe('AvailabilityService — any available doctor (spec 022, T040)', () => 
           '2026-09-01T07:30:00.000Z',
         ],
       );
+      // Two doctors' overlapping shifts are one working period, not two.
+      expect(out.shifts).toEqual([
+        shift('2026-09-01T06:00:00.000Z', '2026-09-01T12:00:00.000Z'),
+        shift('2026-09-01T15:00:00.000Z', '2026-09-01T17:00:00.000Z'),
+      ]);
       // Never a doctor in the anonymous shape.
       for (const w of out.windows)
         expect(Object.keys(w).sort()).toEqual(['endAt', 'startAt']);
@@ -106,7 +124,7 @@ describe('AvailabilityService — any available doctor (spec 022, T040)', () => 
           fromDate: '2026-09-01',
           toDate: '2026-09-02',
         }),
-      ).resolves.toEqual({ timezone: 'Asia/Dubai', windows: [] });
+      ).resolves.toEqual({ timezone: 'Asia/Dubai', windows: [], shifts: [] });
       expect(one).not.toHaveBeenCalled();
     });
   });

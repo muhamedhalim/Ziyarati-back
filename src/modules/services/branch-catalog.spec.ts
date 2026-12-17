@@ -5,8 +5,10 @@ import { PublicDiscoveryService } from '../public-discovery/public-discovery.ser
 import {
   LIVE_CATEGORY_SQL,
   resolveBranchOffers,
+  setServiceBranches,
   unbookableReasonSql,
 } from './branch-catalog';
+import { ErrorCode } from '../../common/errors';
 
 /**
  * The branch catalogue rule (audit S-04/S-06, task 2.3; owner decisions D4,
@@ -41,10 +43,43 @@ describe('resolveBranchOffers (the TS twin the booking write uses)', () => {
     });
   });
 
+  it('a link without a price offers the service here at its own price, never at 0', () => {
+    const linked = [{ serviceId: 'linked', branchId: 'b1', price: null }];
+    expect(resolveBranchOffers(linked, ['linked'], 'b1').get('linked')).toEqual(
+      { offered: true, branchPrice: undefined },
+    );
+    expect(
+      resolveBranchOffers(linked, ['linked'], 'b2').get('linked')?.offered,
+    ).toBe(false);
+  });
+
   it('a service configured only for other branches is not offered here', () => {
     expect(
       resolveBranchOffers(rows, ['elsewhere'], 'b1').get('elsewhere'),
     ).toEqual({ offered: false, branchPrice: undefined });
+  });
+});
+
+describe('setServiceBranches (the one writer of the links)', () => {
+  it('refuses a branch the clinic does not own, before touching any link', async () => {
+    const query = jest.fn(async (sql: string) =>
+      sql.includes('FROM branches') ? [{ id: 'b1' }] : [],
+    );
+    await expect(
+      setServiceBranches({ query } as never, 't1', 's1', ['b1', 'foreign']),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    const sqls = query.mock.calls.map(([sql]) => sql);
+    expect(sqls.some((s) => /DELETE|INSERT/.test(s))).toBe(false);
+  });
+
+  it('null clears every link: offered at every branch', async () => {
+    const query = jest.fn(async (..._args: unknown[]) => []);
+    await setServiceBranches({ query } as never, 't1', 's1', null);
+    const del = query.mock.calls.find(([s]) => String(s).includes('DELETE'));
+    expect(del?.[1]).toEqual(['t1', 's1', []]);
+    expect(query.mock.calls.some(([s]) => String(s).includes('INSERT'))).toBe(
+      false,
+    );
   });
 });
 

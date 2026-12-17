@@ -93,7 +93,8 @@ export class ListingReadinessService {
              -- A branch price row is a price; otherwise the service needs its own.
              AND (s.base_price IS NOT NULL
                   OR EXISTS (SELECT 1 FROM service_prices pr
-                              WHERE pr."serviceId" = s.id AND pr."branchId" = ab.id AND pr.is_active = true))
+                              WHERE pr."serviceId" = s.id AND pr."branchId" = ab.id AND pr.is_active = true
+                                AND pr.price IS NOT NULL))
         ) AS priced_service,
         EXISTS (
           SELECT 1 FROM staff_profiles sp

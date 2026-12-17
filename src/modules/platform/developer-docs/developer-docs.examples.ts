@@ -86,6 +86,13 @@ export const DAY_WINDOWS_EXAMPLE = {
   staffId: ID.staff,
   timezone: 'Asia/Riyadh',
   available: true,
+  shifts: [
+    {
+      startTime: '09:00',
+      endTime: '16:30',
+      windows: [{ startTime: '09:00', endTime: '16:30' }],
+    },
+  ],
   windows: [
     { startTime: '09:00', endTime: '12:00' },
     { startTime: '13:00', endTime: '16:30' },

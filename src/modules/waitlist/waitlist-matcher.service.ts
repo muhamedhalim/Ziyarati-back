@@ -6,6 +6,7 @@ import { WaitlistEntry } from '../../entities/Calendar&Appointments/WaitlistEntr
 import { WaitlistState } from '../../entities/enums';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { compatibleServiceIds } from '../staff/provider-eligibility';
+import { servicesNotOfferedAtBranch } from '../services/branch-catalog';
 
 /**
  * Freed slot's identity — the (tenant-scoped) fields matching cares about.
@@ -69,12 +70,22 @@ export class WaitlistMatcherService {
     slot: FreedSlot,
   ): Promise<WaitlistEntry[]> {
     // Never offer a patient a provider the booking would then refuse.
-    const serviceIds = await compatibleServiceIds(
+    const compatible = await compatibleServiceIds(
       this.entries.manager,
       tenantId,
       slot.staffId,
       slot.serviceIds,
     );
+    // ...nor a service this branch stopped offering since it was booked.
+    const notHere = new Set(
+      await servicesNotOfferedAtBranch(
+        this.entries.manager,
+        tenantId,
+        compatible,
+        slot.branchId,
+      ),
+    );
+    const serviceIds = compatible.filter((id) => !notHere.has(id));
     if (serviceIds.length === 0) return [];
 
     const pool = await this.entries.find({

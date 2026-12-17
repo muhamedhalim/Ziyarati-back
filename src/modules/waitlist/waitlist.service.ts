@@ -16,6 +16,7 @@ import { CreateWaitlistEntryDto } from './dto/create-waitlist-entry.dto';
 import { UpdateWaitlistEntryDto } from './dto/update-waitlist-entry.dto';
 import { ListWaitlistEntriesQueryDto } from './dto/list-waitlist-entries-query.dto';
 import { assertProviderCompatible } from '../staff/provider-eligibility';
+import { servicesNotOfferedAtBranch } from '../services/branch-catalog';
 
 /** Terminal states — an entry here is done; no further transition applies. */
 const TERMINAL_STATES: WaitlistState[] = [
@@ -80,6 +81,11 @@ export class WaitlistService {
         tenantId,
         dto.preferredBranchId,
         'Branch',
+      );
+      await this.assertOfferedAt(
+        tenantId,
+        dto.serviceId,
+        dto.preferredBranchId,
       );
     }
     // A zone-less window bound is the preferred branch's wall clock (Riyadh by
@@ -186,6 +192,26 @@ export class WaitlistService {
     });
   }
 
+  /** An entry waiting for a branch that does not offer the service would never match. */
+  private async assertOfferedAt(
+    tenantId: string,
+    serviceId: string,
+    branchId: string,
+  ): Promise<void> {
+    const missing = await servicesNotOfferedAtBranch(
+      this.entries.manager,
+      tenantId,
+      [serviceId],
+      branchId,
+    );
+    if (missing.length > 0) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'One or more services are not offered at the selected branch',
+        publicContext: { branchId, serviceIds: missing },
+      });
+    }
+  }
+
   /** Zone a zone-less window bound is read in: the branch's, else Asia/Riyadh. */
   private async windowZone(
     tenantId: string,
@@ -236,6 +262,11 @@ export class WaitlistService {
           tenantId,
           dto.preferredBranchId,
           'Branch',
+        );
+        await this.assertOfferedAt(
+          tenantId,
+          entry.service.id,
+          dto.preferredBranchId,
         );
       }
       entry.preferred_branch = dto.preferredBranchId

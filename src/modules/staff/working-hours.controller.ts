@@ -191,6 +191,61 @@ other staff, no edits).
   }
 
   @ApiOperation({
+    summary: "A branch's week as booking applies it",
+    description: `
+**Protected — requires \`staff.read\` or \`staff.schedule.read\`. Clinic must be active.**
+
+Seven days, Sunday first. \`NOT_CONFIGURED\` on every day means the branch has no
+hours at all; once it has any, a day without an open window is \`CLOSED\`. Use
+this to DISPLAY opening hours; \`GET /working-hours\` returns the raw rows to edit.
+    `.trim(),
+  })
+  @ApiQuery({ name: 'branchId', required: true, description: 'Branch UUID' })
+  @ApiOkResponse({
+    description: 'One entry per weekday.',
+    schema: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          dayOfWeek: { type: 'number', example: 0 },
+          status: {
+            type: 'string',
+            enum: ['NOT_CONFIGURED', 'CLOSED', 'OPEN'],
+          },
+          hours: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                start: { type: 'string', example: '09:00' },
+                end: { type: 'string', example: '17:00' },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Caller lacks both `staff.read` and `staff.schedule.read`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'Branch not found in this clinic.',
+    schema: S_ERROR,
+  })
+  @Get('weekly')
+  @RequireAnyPermission(PERMISSION.STAFF_READ, PERMISSION.STAFF_SCHEDULE_READ)
+  weekly(@Query('branchId', ParseUUIDPipe) branchId: string) {
+    return this.schedules.weeklyBranchHours(
+      this.ctx.requireTenantId(),
+      branchId,
+    );
+  }
+
+  @ApiOperation({
     summary: 'Update a branch working-hours slot',
     description: `
 **Protected — requires \`staff.schedule.manage\`. Clinic must be active.**

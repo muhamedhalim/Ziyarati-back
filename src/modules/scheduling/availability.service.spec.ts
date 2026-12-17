@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { rosterEntry } from '../../../test/utils/staff-roster';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { AvailabilityService } from './availability.service';
@@ -352,9 +353,7 @@ describe('AvailabilityService.assertBookable', () => {
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue({
         open: true,
-        staff: [
-          { staffId: STAFF, windows: [{ start: '13:00', end: '17:00' }] },
-        ],
+        staff: [rosterEntry(STAFF, [{ start: '13:00', end: '17:00' }])],
       });
       enforceWorkingHours(false); // opted OUT — the gate still applies here
       await expect(assert()).rejects.toMatchObject({
@@ -569,9 +568,7 @@ describe('AvailabilityService.assertBookable', () => {
       slotService.findAvailableForDay.mockResolvedValue([]); // no one-off slots
       staffSchedule.getAvailability.mockResolvedValue({
         open: true,
-        staff: [
-          { staffId: STAFF, windows: [{ start: '09:00', end: '17:00' }] },
-        ],
+        staff: [rosterEntry(STAFF, [{ start: '09:00', end: '17:00' }])],
       });
       // 10:00–10:30 UTC falls inside the 09:00–17:00 recurring window.
       await expect(assert()).resolves.toBeUndefined();

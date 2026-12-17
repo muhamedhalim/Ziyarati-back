@@ -1,8 +1,10 @@
 import { PublicDiscoveryService } from './public-discovery.service';
 import {
   branchOpenWindowsForWeekday,
+  BranchHoursRow,
   minutesToHhmm,
 } from '../scheduling/branch-hours';
+import { ShiftRow, weeklyEffectiveShifts } from '../scheduling/staff-shifts';
 import { ErrorCode } from '../../common/errors';
 
 /**
@@ -55,7 +57,16 @@ function build(rows: {
   });
   const service = new PublicDiscoveryService(
     { query } as never,
-    {} as never, // availability — untouched by these reads
+    // `doctorSchedule` takes the week from the availability service; the same
+    // rule that service applies runs here on this test's rows.
+    {
+      weeklyShifts: jest.fn(async () =>
+        weeklyEffectiveShifts(
+          (rows.schedule ?? []) as unknown as ShiftRow[],
+          (rows.hours ?? []) as unknown as BranchHoursRow[],
+        ),
+      ),
+    } as never,
   );
   return { service, query };
 }
@@ -131,10 +142,30 @@ describe('PublicDiscoveryService.branchInfo', () => {
     const hours = [
       // Sunday 09:00–13:00 and 16:00–21:00; Thursday overnight 22:00–02:00;
       // Friday explicitly closed; the rest unlisted.
-      { day_of_week: 0, start_time: '09:00:00', end_time: '13:00:00', is_closed: false },
-      { day_of_week: 0, start_time: '16:00:00', end_time: '21:00:00', is_closed: false },
-      { day_of_week: 4, start_time: '22:00:00', end_time: '02:00:00', is_closed: false },
-      { day_of_week: 5, start_time: '00:00:00', end_time: '00:00:00', is_closed: true },
+      {
+        day_of_week: 0,
+        start_time: '09:00:00',
+        end_time: '13:00:00',
+        is_closed: false,
+      },
+      {
+        day_of_week: 0,
+        start_time: '16:00:00',
+        end_time: '21:00:00',
+        is_closed: false,
+      },
+      {
+        day_of_week: 4,
+        start_time: '22:00:00',
+        end_time: '02:00:00',
+        is_closed: false,
+      },
+      {
+        day_of_week: 5,
+        start_time: '00:00:00',
+        end_time: '00:00:00',
+        is_closed: true,
+      },
     ];
     const { service } = build({ branch: [BRANCH_ROW], hours });
 
@@ -153,7 +184,9 @@ describe('PublicDiscoveryService.branchInfo', () => {
     }
     // Friday is explicitly closed, so Thursday's overnight tail does not open it.
     expect(info.workingHours[5].status).toBe('CLOSED');
-    expect(info.workingHours[4].hours).toEqual([{ start: '22:00', end: '24:00' }]);
+    expect(info.workingHours[4].hours).toEqual([
+      { start: '22:00', end: '24:00' },
+    ]);
   });
 
   it('reports "not configured" rather than inventing hours', async () => {
