@@ -131,6 +131,15 @@ export interface CashFlowItems {
 /** Which rows of the cash box: one business date, or one register shift. */
 export type CashFlowWindow = { businessDate: string } | { shiftId: string };
 
+// Whole statements are assembled from constants only, so nothing decided at run
+// time is ever spliced into SQL text (see sql-interpolation-guard.spec.ts).
+const CASH_FLOW_SELECT_SQL = `SELECT "direction", "category", SUM("amount") AS amount, COUNT(*)::int AS n
+       FROM "treasury_movements"
+      WHERE "tenantId" = $1 AND "accountId" = $2`;
+const CASH_FLOW_GROUP_SQL = `GROUP BY "direction", "category"`;
+const CASH_FLOW_BY_DATE_SQL = `${CASH_FLOW_SELECT_SQL} AND "business_date" = $3::date ${CASH_FLOW_GROUP_SQL}`;
+const CASH_FLOW_BY_SHIFT_SQL = `${CASH_FLOW_SELECT_SQL} AND "shiftId" = $3::uuid ${CASH_FLOW_GROUP_SQL}`;
+
 const rank = (order: readonly string[], v: string) => {
   const i = order.indexOf(v);
   return i === -1 ? order.length : i;
@@ -147,15 +156,15 @@ export async function queryCashFlowItems(
   accountId: string,
   window: CashFlowWindow,
 ): Promise<CashFlowItems> {
-  const byDate = 'businessDate' in window;
-  const rows = (await m.query(
-    `SELECT "direction", "category", SUM("amount") AS amount, COUNT(*)::int AS n
-       FROM "treasury_movements"
-      WHERE "tenantId" = $1 AND "accountId" = $2
-        AND ${byDate ? `"business_date" = $3::date` : `"shiftId" = $3::uuid`}
-      GROUP BY "direction", "category"`,
-    [tenantId, accountId, byDate ? window.businessDate : window.shiftId],
-  )) as Array<{
+  const [sql, windowValue] =
+    'businessDate' in window
+      ? [CASH_FLOW_BY_DATE_SQL, window.businessDate]
+      : [CASH_FLOW_BY_SHIFT_SQL, window.shiftId];
+  const rows = (await m.query(sql, [
+    tenantId,
+    accountId,
+    windowValue,
+  ])) as Array<{
     direction: TreasuryDirection;
     category: TreasuryCategory;
     amount: string;
