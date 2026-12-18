@@ -775,6 +775,10 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
             staffId: booking.staffId!,
             startAt: booking.startAt!,
             serviceIds: booking.serviceIds,
+            // The booking sheet's category, when the services were chosen there.
+            ...(booking.mainCategoryId
+              ? { mainCategoryId: booking.mainCategoryId }
+              : {}),
             notes:
               [
                 this.str(args.notes),

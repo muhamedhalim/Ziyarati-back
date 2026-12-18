@@ -9,6 +9,7 @@ import {
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
 import { PublicDiscoveryService } from '../src/modules/public-discovery/public-discovery.service';
+import { linkClassification } from './utils/medical-profile';
 
 const API = '/api/v1';
 const WEDNESDAY = 3;
@@ -240,20 +241,34 @@ describe('Public booking — doctor-specific services', () => {
       expect(of(rows, svc.eyeExam)?.mainCategory?.id).toBe(cat.eye);
       expect(of(rows, svc.retina)?.mainCategory?.id).toBe(cat.eye);
       expect(of(rows, svc.filling)?.mainCategory?.id).toBe(cat.dental);
-      expect(of(rows, svc.general)?.mainCategory).toBeNull();
+      // No provider is configured for it (uncategorised, ticked for nobody): the sheet never
+      // offers it, since `select/service` would refuse it with NO_PROVIDER.
+      expect(of(rows, svc.general)).toBeUndefined();
       // Never listed twice, and nothing of the other branch.
       expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
       expect(of(rows, svc.elsewhere)).toBeUndefined();
+      // At the other branch it IS offered, but no doctor works there: the assistant's list
+      // flags it NO_PROVIDER, and the booking sheet does not offer it.
       expect(
-        of(await listed(await agentAtBranch(otherBranchId)), svc.elsewhere)
-          ?.mainCategory?.id,
-      ).toBe(cat.eye);
-      // Services of one category are contiguous, uncategorised ones last.
+        of(await listed(await agentAtBranch(otherBranchId)), svc.elsewhere),
+      ).toBeUndefined();
+      const flagged = await discovery.listBranchServices(
+        owner.tenantId,
+        otherBranchId,
+        { serviceIds: [svc.elsewhere] },
+      );
+      expect(flagged).toEqual([
+        expect.objectContaining({
+          id: svc.elsewhere,
+          bookable: false,
+          unbookableReason: 'NO_PROVIDER',
+        }),
+      ]);
+      // Services of one category are contiguous.
       const order = rows.map((r) => r.mainCategory?.id ?? null);
       expect(order.filter((c, i) => c !== order[i - 1])).toHaveLength(
         new Set(order).size,
       );
-      expect(order[order.length - 1]).toBeNull();
     });
 
     it('a selected doctor narrows the categories too', async () => {
@@ -292,6 +307,8 @@ describe('Public booking — doctor-specific services', () => {
         `UPDATE service_categories SET is_active = false WHERE id = $1`,
         [off],
       );
+      // A doctor of this branch covers the category, so its services are bookable here.
+      await linkClassification(e2e.dataSource, owner.tenantId, staff.eye, big);
       // Names sort AFTER every other service: the old 50-row cut dropped these.
       for (let i = 0; i < 60; i++) {
         await service(`Zz aesthetic ${String(i).padStart(2, '0')}`, big);

@@ -101,6 +101,28 @@ export function serviceCategoryJoinsSql(s = 's'): string {
          LEFT JOIN service_categories p ON p.id = c."parentId"`;
 }
 
+/**
+ * The main-category id under which services the clinic never categorised are
+ * offered (WhatsApp and the website booking sheet). Not a UUID on purpose: it
+ * can never collide with a real category, and the booking write is then made
+ * without a `mainCategoryId`.
+ */
+export const UNCATEGORIZED_CATEGORY_ID = 'uncategorized';
+
+/**
+ * The service `s` sits under the main category `category` (a parameter
+ * expression): in it, or in one of its subcategories — the same test
+ * `assertServicesInMainCategory` applies at the booking write. Needs the joins of
+ * {@link serviceCategoryJoinsSql}. For {@link UNCATEGORIZED_CATEGORY_ID} use
+ * {@link UNCATEGORIZED_SERVICE_SQL} instead.
+ */
+export function inMainCategorySql(category: string): string {
+  return `COALESCE(p.id, c.id) = ${category}`;
+}
+
+/** The service was never categorised (joins of {@link serviceCategoryJoinsSql}). */
+export const UNCATEGORIZED_SERVICE_SQL = `c.id IS NULL`;
+
 /** Neither the category nor its main category is soft-deleted (its name must never reach a patient). */
 export const LIVE_CATEGORY_SQL = `(c.id IS NULL OR c.deleted_at IS NULL)
           AND (p.id IS NULL OR p.deleted_at IS NULL)`;

@@ -206,6 +206,11 @@
   },
   {
     "method": "GET",
+    "path": "/public/booking/categories",
+    "reason": "Public booking: lists the main service categories holding at least one bookable service at the visitor's selected branch (derived from the same list as GET /public/booking/services). Authorised by the HttpOnly guest_token JWT cookie (minted server-side under the data-less guest-discovery tenant, no roles/permissions) plus the server-held booking selection; the caller supplies no tenant identity as an authorisation input and the clinic must pass the live ELIGIBLE_CLINIC predicate (APPROVED, active, public_booking_enabled). Read-only; requires a selected branch. Per-IP @Throttle; not JWT (the visitor has no account)."
+  },
+  {
+    "method": "GET",
     "path": "/public/booking/services",
     "reason": "Public booking: lists the services offered at the visitor's selected branch, at branch prices. Authorised by the HttpOnly guest_token JWT cookie (minted server-side under the data-less guest-discovery tenant, no roles/permissions) plus the server-held booking selection; the caller supplies no tenant identity as an authorisation input and the clinic must pass the live ELIGIBLE_CLINIC predicate (APPROVED, active, public_booking_enabled). Read-only; requires a selected branch. Per-IP @Throttle; not JWT (the visitor has no account)."
   },

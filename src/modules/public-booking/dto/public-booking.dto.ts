@@ -21,6 +21,9 @@ import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ValidPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotBefore } from '../../../common/validators/date-range';
+import { UNCATEGORIZED_CATEGORY_ID } from '../../services/branch-catalog';
+
+const CATEGORY_ID_DESCRIPTION = `A main category id from \`GET /public/booking/categories\`, or \`${UNCATEGORIZED_CATEGORY_ID}\` for the services the clinic never categorised.`;
 
 /**
  * `POST /public/booking/session` — both fields optional, so a body-less call (every existing
@@ -68,6 +71,15 @@ export class SelectServiceDto {
   @IsUUID('4', { each: true })
   @ArrayMaxSize(BULK_IDS_MAX)
   serviceIds!: string[];
+
+  /** The category step's choice: every service must sit under it (checked, then enforced at confirm). */
+  @ApiPropertyOptional({ description: CATEGORY_ID_DESCRIPTION })
+  @IsOptional()
+  @ValidateIf(
+    (o: SelectServiceDto) => o.categoryId !== UNCATEGORIZED_CATEGORY_ID,
+  )
+  @IsUUID()
+  categoryId?: string;
 }
 
 /**
@@ -119,6 +131,18 @@ export class PublicBookingListQueryDto {
   @IsOptional()
   @IsIn(['branch'])
   scope?: 'branch';
+}
+
+/** `GET /public/booking/services` — the list scope, and optionally one main category. */
+export class PublicBookingServicesQueryDto extends PublicBookingListQueryDto {
+  @ApiPropertyOptional({ description: CATEGORY_ID_DESCRIPTION })
+  @IsOptional()
+  @ValidateIf(
+    (o: PublicBookingServicesQueryDto) =>
+      o.categoryId !== UNCATEGORIZED_CATEGORY_ID,
+  )
+  @IsUUID()
+  categoryId?: string;
 }
 
 /** `POST /public/booking/confirm`. */

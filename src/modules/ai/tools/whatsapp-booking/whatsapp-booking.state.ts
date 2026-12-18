@@ -59,12 +59,8 @@ export const BOOKING_STEP_ORDER: readonly BookingStep[] = [
 
 export const BOOKING_STEP_COUNT = BOOKING_STEP_ORDER.length;
 
-/**
- * The category id under which services the clinic never categorised are
- * offered. Not a UUID on purpose: it can never collide with a real category,
- * and the booking write is then made without a `mainCategoryId`.
- */
-export const UNCATEGORIZED_CATEGORY_ID = 'uncategorized';
+/** Defined with the catalogue rule, which every booking channel shares. */
+export { UNCATEGORIZED_CATEGORY_ID } from '../../../services/branch-catalog';
 
 export function isBookingStep(value: unknown): value is BookingStep {
   return (
@@ -245,7 +241,8 @@ export function clearFromPatch(step: BookingStep): SessionPatch {
   if (index <= 0) return clearedAfter(BOOKING_STEP.CLINIC);
   const patch = clearedAfter(BOOKING_STEP_ORDER[index - 1]);
   if (step === BOOKING_STEP.LOCATION) patch.selectedCityId = SESSION_UNSET;
-  if (step === BOOKING_STEP.INSURANCE) patch.bookingHasInsurance = SESSION_UNSET;
+  if (step === BOOKING_STEP.INSURANCE)
+    patch.bookingHasInsurance = SESSION_UNSET;
   return patch;
 }
 
@@ -288,7 +285,11 @@ export function selectionPatch(
     case BOOKING_STEP.SERVICE:
       return { ...cleared, selectedServiceIds: [value] };
     case BOOKING_STEP.DOCTOR:
-      return { ...cleared, selectedDoctorId: value, selectedDoctorMode: SESSION_UNSET };
+      return {
+        ...cleared,
+        selectedDoctorId: value,
+        selectedDoctorMode: SESSION_UNSET,
+      };
     case BOOKING_STEP.SLOT:
       return { ...cleared, selectedStartAt: value };
   }

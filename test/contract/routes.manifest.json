@@ -441,6 +441,7 @@
     "GET /public/appointments/action/:param",
     "GET /public/appointments/action/:param/availability",
     "GET /public/booking/availability",
+    "GET /public/booking/categories",
     "GET /public/booking/doctors",
     "GET /public/booking/selection",
     "GET /public/booking/services",

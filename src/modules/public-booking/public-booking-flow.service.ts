@@ -43,6 +43,7 @@ import {
   type RequireContextOptions,
 } from './public-booking-context.service';
 import { resolveZone } from '../scheduling/timezone.util';
+import { UNCATEGORIZED_CATEGORY_ID } from '../services/branch-catalog';
 
 /**
  * What a list call is narrowed by. `'selection'` (the default): services by the selected doctor,
@@ -50,6 +51,16 @@ import { resolveZone } from '../scheduling/timezone.util';
  * patient chooses first.
  */
 export type PublicBookingListScope = 'selection' | 'branch';
+
+/** One main category of the booking sheet's category step. */
+export interface PublicBookingCategory {
+  /** A `service_categories` id, or {@link UNCATEGORIZED_CATEGORY_ID}. */
+  id: string;
+  /** `null` for {@link UNCATEGORIZED_CATEGORY_ID}: the client has the localized label. */
+  name: string | null;
+  /** Bookable services under it, for the same branch and doctor scope. */
+  serviceCount: number;
+}
 
 /** A guest principal shaped exactly like the WS gateway's own (never
  *  elevated — `roles`/`permissions` stay empty). */
@@ -193,13 +204,20 @@ export class PublicBookingFlowService {
    * the sheet asks for it when the service is chosen BEFORE the doctor, where picking a service
    * the doctor does not perform clears that doctor ({@link selectService}).
    *
-   * Each service carries its `mainCategory`, which the sheet asks for first.
+   * Only BOOKABLE services are listed (D8, the rule WhatsApp's catalogue applies): a service no
+   * doctor at this branch is configured for, or one with a variable price or no duration, cannot
+   * be selected ({@link selectService} refuses it with its `unbookableReason`), so offering it
+   * only led the patient into that refusal.
+   *
+   * `categoryId` narrows the list to one main category (see {@link listCategories}); each
+   * service carries its `mainCategory` and `subcategory` either way.
    */
   async listServices(
     guestTenantId: string,
     conversationId: string,
     principal: GuestPrincipal,
     scope: PublicBookingListScope = 'selection',
+    categoryId?: string,
   ) {
     const ctx = await this.requireContext(
       guestTenantId,
@@ -207,21 +225,85 @@ export class PublicBookingFlowService {
       principal,
       'branch',
     );
-    const staffId =
-      scope === 'selection' && ctx.doctorMode !== 'ANY'
-        ? ctx.staffId
-        : undefined;
     return this.discovery.listBranchServices(ctx.tenantId, ctx.branchId, {
       byCategory: true,
-      ...(staffId ? { staffId } : {}),
+      bookableOnly: true,
+      ...this.doctorScope(ctx, scope),
+      ...(categoryId ? { mainCategoryId: categoryId } : {}),
     });
   }
 
+  /**
+   * The booking sheet's category step: the clinic's MAIN categories that hold at least one
+   * service the patient could book here (same branch, same doctor scope, same bookability rule
+   * as {@link listServices}), in the clinic's order, uncategorised services last as
+   * {@link UNCATEGORIZED_CATEGORY_ID}. Derived from that one list, so a category is never shown
+   * that opens onto an empty or unbookable service list.
+   */
+  async listCategories(
+    guestTenantId: string,
+    conversationId: string,
+    principal: GuestPrincipal,
+    scope: PublicBookingListScope = 'selection',
+  ): Promise<PublicBookingCategory[]> {
+    const services = await this.listServices(
+      guestTenantId,
+      conversationId,
+      principal,
+      scope,
+    );
+    const groups = new Map<string, PublicBookingCategory>();
+    let uncategorised = 0;
+    for (const service of services) {
+      const main = service.mainCategory;
+      if (!main) {
+        uncategorised += 1;
+        continue;
+      }
+      const group = groups.get(main.id) ?? {
+        id: main.id,
+        name: main.name,
+        serviceCount: 0,
+      };
+      group.serviceCount += 1;
+      groups.set(main.id, group);
+    }
+    return [
+      ...groups.values(),
+      ...(uncategorised > 0
+        ? [
+            {
+              id: UNCATEGORIZED_CATEGORY_ID,
+              name: null,
+              serviceCount: uncategorised,
+            },
+          ]
+        : []),
+    ];
+  }
+
+  /** The doctor a list is narrowed to: the selected one, unless the whole branch is asked for. */
+  private doctorScope(
+    ctx: PublicBookingContext,
+    scope: PublicBookingListScope,
+  ): { staffId?: string } {
+    return scope === 'selection' && ctx.doctorMode !== 'ANY' && ctx.staffId
+      ? { staffId: ctx.staffId }
+      : {};
+  }
+
+  /**
+   * `categoryId` (the sheet's category step): every service must sit under that main category —
+   * checked here against the database, recorded with the services, and enforced again by the
+   * booking write at confirm (`mainCategoryId`). Without it (older clients, the assistant) any
+   * offered category is accepted and none is recorded.
+   */
   async selectService(
     guestTenantId: string,
     conversationId: string,
     principal: GuestPrincipal,
     serviceIds: string[],
+    categoryId?: string,
   ): Promise<void> {
     if (serviceIds.length === 0)
       throw this.unprocessable('At least one service is required.');
@@ -236,13 +318,25 @@ export class PublicBookingFlowService {
     const offered = await this.discovery.listBranchServices(
       ctx.tenantId,
       ctx.branchId,
-      { serviceIds },
+      { serviceIds, byCategory: true },
     );
     const offeredIds = new Set(offered.map((s) => s.id));
     if (serviceIds.some((id) => !offeredIds.has(id))) {
       throw this.unprocessable(
         'One or more of those services are not offered at the selected branch.',
       );
+    }
+    if (
+      categoryId &&
+      offered.some(
+        (s) => (s.mainCategory?.id ?? UNCATEGORIZED_CATEGORY_ID) !== categoryId,
+      )
+    ) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'One or more of those services do not belong to the selected category.',
+        publicContext: { reason: 'CATEGORY_MISMATCH', categoryId },
+      });
     }
     // D8: the bookability rule WhatsApp's catalogue already applies, so the
     // website stops here instead of failing at the doctor or booking step.
@@ -264,7 +358,7 @@ export class PublicBookingFlowService {
       await this.bookingContext.patchSelection(
         guestTenantId,
         conversationId,
-        servicesSelectedAnyDoctorPatch(serviceIds),
+        servicesSelectedAnyDoctorPatch(serviceIds, categoryId),
       );
       return;
     }
@@ -281,7 +375,7 @@ export class PublicBookingFlowService {
     await this.bookingContext.patchSelection(
       guestTenantId,
       conversationId,
-      servicesSelectedPatch(serviceIds, keepDoctor),
+      servicesSelectedPatch(serviceIds, keepDoctor, categoryId),
     );
   }
 
@@ -610,6 +704,7 @@ export class PublicBookingFlowService {
           staffId: ctx.staffId!,
           startAt: ctx.startAt!,
           serviceIds: ctx.serviceIds,
+          ...(ctx.mainCategoryId ? { mainCategoryId: ctx.mainCategoryId } : {}),
           notes: input.notes,
           source: AppointmentSource.PUBLIC_AI,
           hasInsurance,

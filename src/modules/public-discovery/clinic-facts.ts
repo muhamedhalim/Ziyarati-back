@@ -2,8 +2,11 @@ import { effectivePriceSql } from '../services/service-pricing';
 import { categorySelectedSql } from '../services/offerable-service.filter';
 import {
   branchPriceJoinSql,
+  inMainCategorySql,
   limitedToBranchesSql,
   LIVE_CATEGORY_SQL,
+  UNCATEGORIZED_CATEGORY_ID,
+  UNCATEGORIZED_SERVICE_SQL,
   UnbookableReason,
   unbookableReasonSql,
 } from '../services/branch-catalog';
@@ -92,6 +95,13 @@ export class ClinicFactsService {
    * never appear under two categories. This list is complete, not the first 50 by
    * name: a cut would silently empty whole categories. The assistants do not ask
    * for it, so their tool payload is unchanged.
+   *
+   * `bookableOnly` keeps only the rows `unbookableReasonSql` clears — the
+   * booking sheet offers nothing the selection would refuse (an unbookable row
+   * there was a 422 `NO_PROVIDER` waiting to happen). `mainCategoryId` keeps the
+   * services under one main category (its own and its subcategories'), or the
+   * uncategorised ones for {@link UNCATEGORIZED_CATEGORY_ID}; both are filters
+   * in SQL, never in the client.
    */
   async listBranchServices(
     tenantId: string,
@@ -100,6 +110,8 @@ export class ClinicFactsService {
       staffId?: string;
       serviceIds?: string[];
       byCategory?: boolean;
+      bookableOnly?: boolean;
+      mainCategoryId?: string;
     } = {},
   ): Promise<
     {
@@ -114,6 +126,8 @@ export class ClinicFactsService {
       unbookableReason: UnbookableReason | null;
       /** Only with `byCategory`. */
       mainCategory?: { id: string; name: string } | null;
+      /** Only with `byCategory`: the subcategory inside `mainCategory`, null when in the main itself. */
+      subcategory?: { id: string; name: string } | null;
     }[]
   > {
     const params: unknown[] = [tenantId, branchId];
@@ -140,6 +154,19 @@ export class ClinicFactsService {
       idScope = `
           AND s.id = ANY($${params.length}::uuid[])`;
     }
+    let categoryScope = '';
+    if (opts.mainCategoryId === UNCATEGORIZED_CATEGORY_ID) {
+      categoryScope = `
+          AND ${UNCATEGORIZED_SERVICE_SQL}`;
+    } else if (opts.mainCategoryId) {
+      params.push(opts.mainCategoryId);
+      categoryScope = `
+          AND ${inMainCategorySql(`$${params.length}::uuid`)}`;
+    }
+    const bookableScope = opts.bookableOnly
+      ? `
+          AND (${unbookableReasonSql('$1', '$2::uuid')}) IS NULL`
+      : '';
     const listLimit = opts.byCategory
       ? MAX_CATEGORISED_SERVICES
       : opts.serviceIds
@@ -152,7 +179,9 @@ export class ClinicFactsService {
               ${unbookableReasonSql('$1', '$2::uuid')} AS unbookable_reason,
               COALESCE(p.id, c.id) AS main_category_id,
               COALESCE(p.name, c.name) AS main_category_name,
-              COALESCE(p.sort_order, c.sort_order) AS main_category_sort
+              COALESCE(p.sort_order, c.sort_order) AS main_category_sort,
+              CASE WHEN p.id IS NOT NULL THEN c.id END AS subcategory_id,
+              CASE WHEN p.id IS NOT NULL THEN c.name END AS subcategory_name
          FROM services s
          ${branchPriceJoinSql('$2')}
          ${SERVICE_CATEGORY_JOINS}
@@ -161,10 +190,10 @@ export class ClinicFactsService {
           AND s.deleted_at IS NULL
           AND ${categorySelectedSql()}
           AND ${LIVE_CATEGORY_SQL}
-          AND ${BRANCH_OFFERS_SERVICE}${doctorScope}${idScope}
+          AND ${BRANCH_OFFERS_SERVICE}${doctorScope}${idScope}${categoryScope}${bookableScope}
         ORDER BY ${
           opts.byCategory
-            ? 'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, '
+            ? 'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, subcategory_name NULLS FIRST, '
             : ''
         }s.name LIMIT ${listLimit}`,
       params,
@@ -184,6 +213,12 @@ export class ClinicFactsService {
               ? {
                   id: r.main_category_id as string,
                   name: r.main_category_name as string,
+                }
+              : null,
+            subcategory: r.subcategory_id
+              ? {
+                  id: r.subcategory_id as string,
+                  name: r.subcategory_name as string,
                 }
               : null,
           }

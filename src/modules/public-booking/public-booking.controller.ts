@@ -31,6 +31,7 @@ import {
   ConfirmBookingDto,
   PublicBookingAvailabilityQueryDto,
   PublicBookingListQueryDto,
+  PublicBookingServicesQueryDto,
   SelectBranchDto,
   SelectClinicDto,
   SelectDoctorDto,
@@ -156,13 +157,32 @@ export class PublicBookingController {
     return { status: 'ok' };
   }
 
+  /** The category step: main categories holding at least one bookable service (same scope as `services`). */
+  @Public()
+  @Throttle(PUBLIC_AVAILABILITY_THROTTLE)
+  @Get('categories')
+  async categories(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Query() query?: PublicBookingListQueryDto,
+  ) {
+    const { conversationId, principal } = await this.sessions.resolve(req, res);
+    const categories = await this.flow.listCategories(
+      principal.tenantId,
+      conversationId,
+      principal,
+      query?.scope === 'branch' ? 'branch' : 'selection',
+    );
+    return { categories };
+  }
+
   @Public()
   @Throttle(PUBLIC_AVAILABILITY_THROTTLE)
   @Get('services')
   async services(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Query() query?: PublicBookingListQueryDto,
+    @Query() query?: PublicBookingServicesQueryDto,
   ) {
     const { conversationId, principal } = await this.sessions.resolve(req, res);
     const services = await this.flow.listServices(
@@ -170,6 +190,7 @@ export class PublicBookingController {
       conversationId,
       principal,
       query?.scope === 'branch' ? 'branch' : 'selection',
+      query?.categoryId,
     );
     return { services };
   }
@@ -190,6 +211,7 @@ export class PublicBookingController {
       conversationId,
       principal,
       dto.serviceIds,
+      dto.categoryId,
     );
     return { status: 'ok' };
   }

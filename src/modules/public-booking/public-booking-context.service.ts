@@ -37,6 +37,7 @@ import {
   configuredServicesSql,
 } from '../staff/provider-eligibility.sql';
 import { professionalTitleLabelSql } from '../../entities/Staff/professional-title.enum';
+import { UNCATEGORIZED_CATEGORY_ID } from '../services/branch-catalog';
 
 /** How far the caller needs the selection to have progressed. */
 export type BookingStep =
@@ -65,6 +66,12 @@ export interface PublicBookingContext {
   doctorMode?: 'ANY';
   startAt?: string;
   customerId?: string;
+  /**
+   * The MAIN category the services were chosen under (the booking sheet's category step), when it
+   * is a real one. Passed to the booking write as `mainCategoryId`, which refuses a service outside
+   * it (`assertServicesInMainCategory`), so the category is a rule and not only a screen.
+   */
+  mainCategoryId?: string;
   aiConversationId: string;
 }
 
@@ -783,6 +790,10 @@ export class PublicBookingContextService {
       ...(anyDoctor ? { doctorMode: 'ANY' as const } : {}),
       startAt: session.selectedStartAt,
       customerId: session.bookingCustomerId,
+      ...(session.selectedCategoryId &&
+      session.selectedCategoryId !== UNCATEGORIZED_CATEGORY_ID
+        ? { mainCategoryId: session.selectedCategoryId }
+        : {}),
       aiConversationId,
     };
   }

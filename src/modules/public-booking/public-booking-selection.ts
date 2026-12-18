@@ -23,6 +23,7 @@ export type SelectionPatch = Pick<
   | 'selectedDoctorMode'
   | 'selectedServiceIds'
   | 'selectedStartAt'
+  | 'selectedCategoryId'
 >;
 
 /** A new clinic invalidates every downstream choice; a single-branch clinic needs no branch pick. */
@@ -36,6 +37,7 @@ export function clinicSelectedPatch(
     selectedDoctorId: SESSION_UNSET,
     selectedDoctorMode: SESSION_UNSET,
     selectedServiceIds: SESSION_UNSET,
+    selectedCategoryId: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
   };
 }
@@ -51,18 +53,25 @@ export function branchSelectedPatch(
     selectedDoctorId: SESSION_UNSET,
     selectedDoctorMode: SESSION_UNSET,
     selectedServiceIds: SESSION_UNSET,
+    selectedCategoryId: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
   };
 }
 
-/** Records the service set only. */
+/**
+ * Records the service set, and the main category it was chosen under: the one the
+ * caller validated it against, or none (cleared) — so a category recorded for
+ * earlier services never constrains services chosen without one.
+ */
 export function servicesSelectedPatch(
   serviceIds: string[],
   /** `false` when the chosen doctor cannot perform the new services. */
   keepDoctor = true,
+  categoryId?: string,
 ): SelectionPatch {
   return {
     selectedServiceIds: serviceIds,
+    selectedCategoryId: categoryId ?? SESSION_UNSET,
     ...(keepDoctor
       ? {}
       : {
@@ -79,9 +88,11 @@ export function servicesSelectedPatch(
  */
 export function servicesSelectedAnyDoctorPatch(
   serviceIds: string[],
+  categoryId?: string,
 ): SelectionPatch {
   return {
     selectedServiceIds: serviceIds,
+    selectedCategoryId: categoryId ?? SESSION_UNSET,
     selectedDoctorId: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
   };
@@ -102,7 +113,12 @@ export function doctorSelectedPatch(
     selectedDoctorId: staffId,
     selectedDoctorMode: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
-    ...(keepServices ? {} : { selectedServiceIds: SESSION_UNSET }),
+    ...(keepServices
+      ? {}
+      : {
+          selectedServiceIds: SESSION_UNSET,
+          selectedCategoryId: SESSION_UNSET,
+        }),
   };
 }
 

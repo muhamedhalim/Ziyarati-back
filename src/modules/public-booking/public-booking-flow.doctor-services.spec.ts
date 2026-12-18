@@ -105,7 +105,7 @@ describe('doctor-specific services (GET /public/booking/services)', () => {
     expect(discovery.listBranchServices).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { byCategory: true, staffId: DOC_A },
+      { byCategory: true, bookableOnly: true, staffId: DOC_A },
     );
   });
 
@@ -130,7 +130,7 @@ describe('doctor-specific services (GET /public/booking/services)', () => {
     expect(discovery.listBranchServices).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { byCategory: true, staffId: 'doc-c' },
+      { byCategory: true, bookableOnly: true, staffId: 'doc-c' },
     );
   });
 
@@ -147,7 +147,11 @@ describe('doctor-specific services (GET /public/booking/services)', () => {
     await service.listServices(TENANT, CONV, PRINCIPAL, 'branch');
 
     for (const call of discovery.listBranchServices.mock.calls) {
-      expect(call).toEqual([TENANT, 'branch-1', { byCategory: true }]);
+      expect(call).toEqual([
+        TENANT,
+        'branch-1',
+        { byCategory: true, bookableOnly: true },
+      ]);
     }
   });
 
@@ -223,6 +227,7 @@ describe('doctor-first selection (POST /public/booking/select/doctor)', () => {
       selectedDoctorMode: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
+      selectedCategoryId: SESSION_UNSET,
     });
   });
 
@@ -251,6 +256,7 @@ describe('service after a doctor (POST /public/booking/select/service)', () => {
     );
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedServiceIds: [SVC_A],
+      selectedCategoryId: SESSION_UNSET,
     });
   });
 
@@ -262,6 +268,7 @@ describe('service after a doctor (POST /public/booking/select/service)', () => {
 
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedServiceIds: [SVC_B],
+      selectedCategoryId: SESSION_UNSET,
       selectedDoctorId: SESSION_UNSET,
       selectedDoctorMode: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,

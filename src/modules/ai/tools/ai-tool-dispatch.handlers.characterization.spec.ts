@@ -382,6 +382,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', {
         selectedClinicId: 'clinic-A', selectedBranchId: UUID,
         selectedDoctorId: SESSION_UNSET, selectedDoctorMode: SESSION_UNSET, selectedServiceIds: SESSION_UNSET, selectedStartAt: SESSION_UNSET,
+        selectedCategoryId: SESSION_UNSET,
       });
     });
 
@@ -404,7 +405,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
         success: false, rejectedServiceIds: [UUID2],
       });
       expect(await call('select_service', { serviceIds: [UUID] }, GUEST)).toEqual({ success: true, services: [{ id: UUID }] });
-      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', { selectedServiceIds: [UUID] });
+      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', { selectedServiceIds: [UUID], selectedCategoryId: SESSION_UNSET });
     });
 
     // D8: same bookability rule as the WhatsApp catalogue; D4 reason passed on.

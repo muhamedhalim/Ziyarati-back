@@ -19,6 +19,7 @@ describe('public booking selection patches', () => {
       selectedDoctorId: SESSION_UNSET,
       selectedDoctorMode: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
+      selectedCategoryId: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
     // `undefined` would be dropped by the session service and preserve stale state.
@@ -38,6 +39,7 @@ describe('public booking selection patches', () => {
       selectedDoctorId: SESSION_UNSET,
       selectedDoctorMode: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
+      selectedCategoryId: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
   });
@@ -53,6 +55,37 @@ describe('public booking selection patches', () => {
     });
     expect(servicesSelectedPatch(['s1'])).toEqual({
       selectedServiceIds: ['s1'],
+      selectedCategoryId: SESSION_UNSET,
+    });
+  });
+
+  describe('the main category the services were chosen under', () => {
+    it('is recorded with the services, and cleared when they come without one', () => {
+      expect(servicesSelectedPatch(['s1'], true, 'cat-1')).toEqual({
+        selectedServiceIds: ['s1'],
+        selectedCategoryId: 'cat-1',
+      });
+      // Never left behind to constrain services chosen elsewhere (the assistant).
+      expect(servicesSelectedPatch(['s1']).selectedCategoryId).toBe(
+        SESSION_UNSET,
+      );
+      expect(
+        servicesSelectedAnyDoctorPatch(['s1'], 'uncategorized')
+          .selectedCategoryId,
+      ).toBe('uncategorized');
+    });
+
+    it('goes with the services: cleared by a clinic, a branch, or a doctor who drops them', () => {
+      expect(clinicSelectedPatch('c1').selectedCategoryId).toBe(SESSION_UNSET);
+      expect(branchSelectedPatch('c1', 'b1').selectedCategoryId).toBe(
+        SESSION_UNSET,
+      );
+      expect(doctorSelectedPatch('d1', false).selectedCategoryId).toBe(
+        SESSION_UNSET,
+      );
+      expect(doctorSelectedPatch('d1')).not.toHaveProperty(
+        'selectedCategoryId',
+      );
     });
   });
 
@@ -75,6 +108,7 @@ describe('public booking selection patches', () => {
     it('new services keep the mode but drop the assigned doctor and time', () => {
       expect(servicesSelectedAnyDoctorPatch(['s2'])).toEqual({
         selectedServiceIds: ['s2'],
+        selectedCategoryId: SESSION_UNSET,
         selectedDoctorId: SESSION_UNSET,
         selectedStartAt: SESSION_UNSET,
       });

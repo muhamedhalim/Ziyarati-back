@@ -176,6 +176,7 @@ describe('marketplace assistant — doctor-specific services', () => {
       selectedDoctorMode: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
+      selectedCategoryId: SESSION_UNSET,
     });
   });
 

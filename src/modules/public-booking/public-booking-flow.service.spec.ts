@@ -111,6 +111,7 @@ describe('PublicBookingFlowService.selectClinic', () => {
       selectedDoctorId: SESSION_UNSET,
       selectedDoctorMode: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
+      selectedCategoryId: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
   });
@@ -168,6 +169,7 @@ describe('PublicBookingFlowService.selectBranch', () => {
       selectedDoctorId: SESSION_UNSET,
       selectedDoctorMode: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
+      selectedCategoryId: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
   });
@@ -220,7 +222,7 @@ describe('PublicBookingFlowService.selectService', () => {
     expect(discovery.listBranchServices).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { serviceIds: ['svc-1', 'svc-2'] },
+      { serviceIds: ['svc-1', 'svc-2'], byCategory: true },
     );
   });
 
@@ -239,6 +241,7 @@ describe('PublicBookingFlowService.selectService', () => {
 
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedServiceIds: ['svc-1', 'svc-2'],
+      selectedCategoryId: SESSION_UNSET,
       selectedDoctorId: undefined,
       selectedStartAt: undefined,
     });
@@ -302,12 +305,16 @@ describe('PublicBookingFlowService.selectService', () => {
   };
 
   it('keeps a doctor who can perform the new services', async () => {
-    expect(await select(['doc-1'])).toEqual({ selectedServiceIds: ['svc-2'] });
+    expect(await select(['doc-1'])).toEqual({
+      selectedServiceIds: ['svc-2'],
+      selectedCategoryId: SESSION_UNSET,
+    });
   });
 
   it('clears a doctor, and their time, who cannot', async () => {
     expect(await select(['doc-2'])).toEqual({
       selectedServiceIds: ['svc-2'],
+      selectedCategoryId: SESSION_UNSET,
       selectedDoctorId: SESSION_UNSET,
       selectedDoctorMode: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
@@ -735,6 +742,7 @@ describe('spec 022 (T040) — any available doctor', () => {
     expect(discovery.listBranchDoctors).not.toHaveBeenCalled();
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedServiceIds: ['svc-3'],
+      selectedCategoryId: SESSION_UNSET,
       selectedDoctorId: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
@@ -806,5 +814,161 @@ describe('spec 022 (T041) — one confirm core, legacy contract unchanged', () =
       customerId: 'cust-1',
       booking: { appointmentId: 'appt-1', hasInsurance: false },
     });
+  });
+});
+
+/**
+ * Step 2 of the booking sheet: main category first, then its services. The category is a backend
+ * rule — the lists are filtered in SQL, the selection is checked and recorded, and the booking
+ * write receives it — and no list offers a service the selection would refuse (NO_PROVIDER).
+ */
+describe('PublicBookingFlowService — main categories and bookability', () => {
+  const CTX = { tenantId: TENANT, branchId: 'branch-1', serviceIds: [] };
+  const DENTAL = { id: 'cat-dental', name: 'Dental' };
+  const SKIN = { id: 'cat-skin', name: 'Skin' };
+
+  it('lists only bookable services, narrowed to the asked category by the backend query', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue(CTX);
+    discovery.listBranchServices.mockResolvedValue([]);
+
+    await service.listServices(TENANT, CONV, PRINCIPAL, 'branch', DENTAL.id);
+    await service.listServices(TENANT, CONV, PRINCIPAL, 'branch');
+
+    expect(discovery.listBranchServices.mock.calls).toEqual([
+      [
+        TENANT,
+        'branch-1',
+        { byCategory: true, bookableOnly: true, mainCategoryId: DENTAL.id },
+      ],
+      [TENANT, 'branch-1', { byCategory: true, bookableOnly: true }],
+    ]);
+  });
+
+  it('lists the main categories of the bookable services, in the backend order, uncategorised last', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue({
+      ...CTX,
+      staffId: 'doc-1',
+    });
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'clean', mainCategory: DENTAL },
+      { id: 'white', mainCategory: DENTAL },
+      { id: 'visit', mainCategory: null },
+      { id: 'laser', mainCategory: SKIN },
+    ]);
+
+    expect(await service.listCategories(TENANT, CONV, PRINCIPAL)).toEqual([
+      { id: DENTAL.id, name: 'Dental', serviceCount: 2 },
+      { id: SKIN.id, name: 'Skin', serviceCount: 1 },
+      { id: 'uncategorized', name: null, serviceCount: 1 },
+    ]);
+    // Same scope as the services: the selected doctor's, bookable only.
+    expect(discovery.listBranchServices).toHaveBeenCalledWith(
+      TENANT,
+      'branch-1',
+      { byCategory: true, bookableOnly: true, staffId: 'doc-1' },
+    );
+  });
+
+  it('no bookable service: no category at all', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue(CTX);
+    discovery.listBranchServices.mockResolvedValue([]);
+
+    expect(await service.listCategories(TENANT, CONV, PRINCIPAL)).toEqual([]);
+  });
+
+  it('refuses a service outside the chosen category and records nothing', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue(CTX);
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'laser', mainCategory: SKIN, bookable: true },
+    ]);
+
+    await expect(
+      service.selectService(TENANT, CONV, PRINCIPAL, ['laser'], DENTAL.id),
+    ).rejects.toMatchObject({
+      code: 'UNPROCESSABLE_ENTITY',
+      publicContext: { reason: 'CATEGORY_MISMATCH' },
+    });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+  });
+
+  it('records the category with services that sit under it (uncategorised included)', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue(CTX);
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'clean', mainCategory: DENTAL, bookable: true },
+    ]);
+    await service.selectService(TENANT, CONV, PRINCIPAL, ['clean'], DENTAL.id);
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'visit', mainCategory: null, bookable: true },
+    ]);
+    await service.selectService(
+      TENANT,
+      CONV,
+      PRINCIPAL,
+      ['visit'],
+      'uncategorized',
+    );
+
+    expect(bookingContext.patchSelection.mock.calls.map((c) => c[2])).toEqual([
+      { selectedServiceIds: ['clean'], selectedCategoryId: DENTAL.id },
+      { selectedServiceIds: ['visit'], selectedCategoryId: 'uncategorized' },
+    ]);
+  });
+
+  it('NO_PROVIDER is still refused — the category never bypasses bookability', async () => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue(CTX);
+    discovery.listBranchServices.mockResolvedValue([
+      {
+        id: 'implant',
+        mainCategory: DENTAL,
+        bookable: false,
+        unbookableReason: 'NO_PROVIDER',
+      },
+    ]);
+
+    await expect(
+      service.selectService(TENANT, CONV, PRINCIPAL, ['implant'], DENTAL.id),
+    ).rejects.toMatchObject({
+      publicContext: {
+        unbookable: [{ serviceId: 'implant', reason: 'NO_PROVIDER' }],
+      },
+    });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+  });
+
+  it('passes the recorded category to the booking write, which enforces it', async () => {
+    const { service, bookingContext, customers, appointments, paymentLinks } =
+      build();
+    bookingContext.requireContext.mockResolvedValue({
+      tenantId: TENANT,
+      branchId: 'branch-1',
+      staffId: 'doc-1',
+      startAt: '2026-09-01T09:00:00.000Z',
+      serviceIds: ['clean'],
+      mainCategoryId: DENTAL.id,
+    });
+    customers.findOrCreateForBooking.mockResolvedValue({ id: 'cust-1' });
+    appointments.create.mockResolvedValue({
+      id: 'appt-1',
+      start_at: new Date(),
+      end_at: new Date(),
+    });
+    paymentLinks.createIfDue.mockResolvedValue(undefined);
+
+    await service.confirm(TENANT, CONV, PRINCIPAL, {
+      fullName: 'Visitor',
+      phone: '+966500000000',
+    });
+
+    expect(appointments.create).toHaveBeenCalledWith(
+      TENANT,
+      'bot-1',
+      expect.objectContaining({ mainCategoryId: DENTAL.id }),
+    );
   });
 });
