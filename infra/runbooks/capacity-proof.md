@@ -8,7 +8,7 @@ database. **Nothing here runs against production.** The k6 suite refuses an unli
 
 | Claim | Evidence today |
 |---|---|
-| API scales on CPU 60 %, worker on CPU 70 %, min 2/1, max 6/3 | configured and deployed; **never seen to scale out** (`infra/docs/SCALING.md`) |
+| API scales on CPU 60 %, worker on CPU 70 %, min 2/1, max 6/3 | configured and deployed; **never seen to scale out** (`infra/docs/archive/SCALING.md`, 2026-10; current settings in `infra/docs/ARCHITECTURE.md` §2.2) |
 | Pool budget `6 x 2 x (10+2) + 3 x 2 x (10+1) + 10 = 220` fits `max_connections = 300` | arithmetic checked at plan time; the 14-day maximum was **27** connections |
 | 220 connections fit the instance memory | **not true as a worst case** (see section 2) |
 
@@ -71,5 +71,5 @@ there is little headroom.
 
 ## 5. Record
 
-File the result as `docs/infrastructure/capacity-run-YYYY-MM-DD.md` with the table from step 5, the decision taken
-from section 2 and the Terraform change (if any). Update `infra/docs/SCALING.md` line "never exercised".
+File the result as `infra/runbooks/capacity-run-YYYY-MM-DD.md` with the table from step 5, the decision taken
+from section 2 and the Terraform change (if any). Update the scaling row in `infra/docs/ARCHITECTURE.md` §2.2 with the measured result.

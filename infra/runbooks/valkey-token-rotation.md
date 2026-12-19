@@ -72,7 +72,7 @@ Verify: `AuthTokenLastModifiedDate` updated again; a connection using the old to
 
 - [ ] Repo made private (task T-002) or history rewritten; the old token is treated as burned either way.
 - [ ] Delete local `tfplan*` files under `infra/terraform/environments/production/`.
-- [ ] Update `docs/quality/2026-11-08-remediation-verification-audit.md` item I-10 with the new `AuthTokenLastModifiedDate`.
+- [ ] Update `docs/archive/quality/2026-11-08-remediation-verification-audit.md` item I-10 with the new `AuthTokenLastModifiedDate` (archived 2026-12-19; git-ignored, local copy).
 - [ ] Record the date/time and operator in the incident log (`INCIDENT-RESPONSE.md` section 3, priority P2: secret exposure, no evidence of use).
 
 ## Rollback

@@ -39,3 +39,58 @@ UPDATE_COMPLIANCE_DOCS=1 npx jest compliance-docs
 ## What to collect per processor (plan section 18)
 
 Purpose and data categories · storage and processing region · DPA · SDAIA SCC or counsel's written alternative · transfer risk assessment where counsel requires one · subprocessor list · retention and deletion terms · breach-notification process · support-access terms · certifications · residency options. Legal questions this feeds: L10, L11 (`Ziyarati-back/infra/docs/DATA-RESIDENCY.md (Part E)`).
+
+## Processor agreements: what is missing and who decides
+
+This section was merged from the former `DPA-REQUIREMENTS.md` (audit item R1-8, 2026-11-11) on 2026-12-19, with its status re-checked against `subprocessor-register.ts` and `compliance/production-gate.yaml`. **No DPA, SCC, transfer risk assessment, subprocessor list or breach-notification document for any provider is held in this repository, and this section does not say that one exists.** It is not legal advice; legal conclusions are for counsel.
+
+**Critical processors for the production gate** (`dpa-critical-processors`, `scc-or-alternative`, `transfer-inventory-complete`):
+- OpenAI, Meta (WhatsApp), Tap, Vercel, AWS, and Amazon SES as the email provider.
+- For each one the five documents are missing: DPA, SCC or counsel's alternative, transfer risk assessment, subprocessor list, and breach process.
+- The operational controls already in code are listed in the generated table above.
+
+**Open register questions (2026-12-19):**
+- Amazon SES is the production email provider but still has no row of its own; it is covered only under `aws`. `transfer-inventory-complete` cannot honestly be satisfied until SES is added or explicitly explained under AWS.
+- Railway, Cloudflare R2 and Resend are now `legacy`. Each needs **deletion evidence**, not a DPA.
+
+### What to collect from each critical processor
+
+Mark each cell with a document reference and a date, or leave it blank. Never fill a cell from a vendor's web page.
+
+| Requirement | OpenAI | Meta | Tap | Vercel | AWS | SES (AWS) |
+|---|---|---|---|---|---|---|
+| Signed DPA, with Ziyarati's role (processor or controller) stated | | | | | | |
+| Instructions, purpose limitation, confidentiality of personnel | | | | | | |
+| Subprocessor list, and a change-notice or objection right | | | | | | |
+| Storage and processing regions; whether Saudi data leaves the Kingdom | | | | | | |
+| SDAIA SCCs or counsel's written alternative (`legal`) | | | | | | |
+| Transfer risk assessment where counsel requires one (`legal`) | | | | | | |
+| Breach notification: to Ziyarati within what time, by what channel, with what content | | | | | | |
+| Retention and deletion terms; deletion evidence at termination; training-on-data terms (AI vendors) | | | | | | |
+| Support-access terms: who at the vendor can see data, and under what control | | | | | | |
+| Audit or certification evidence the vendor will provide | | | | | | |
+| Assistance with data-subject requests | | | | | | |
+| Term, termination, data return | | | | | | |
+
+### Operational requirements beside the contracts
+
+1. **Clinic-side agreements.** Ziyarati's own terms with each clinic: scope, instructions, sub-processor list, breach-notification duty and timing, deletion on exit. They are not in the repository; counsel supplies them.
+2. **Processor breach intake.** A monitored mailbox and a route to the incident commander ([INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md)).
+3. **Deletion and export.** These exist in code for tenants and data subjects (`npm run tenant:offboard`, the `data-governance` module). The vendors' side is contractual.
+4. **Retention schedule approved by counsel.** The proposed durations are in [RETENTION-POLICY.md](RETENTION-POLICY.md). Legal sign-off is outstanding.
+5. **Residency.** `eu-central-1` is an owner risk acceptance (decision D-1), **not** a legal approval. The gate item `legal-hosting-approval` is open.
+6. **Review cycle** (proposed). Review each DPA at least once a year and on any processor change.
+
+### Items that need a person, not code
+
+All of the gate items below are `open`, deferred until **2027-05-10**, with the owner `UNASSIGNED` (`compliance/production-gate.yaml`).
+
+| Item | Needs | Gate item |
+|---|---|---|
+| Legal approval of the hosting location | Counsel | `legal-hosting-approval` |
+| DPAs signed with each critical processor | Owner and vendor | `dpa-critical-processors` |
+| SCCs or an alternative, and risk assessments | Counsel | `scc-or-alternative` |
+| Transfer inventory review of flows F1–F18, including SES | Owner | `transfer-inventory-complete` |
+| Names, deadlines and a tested alert route in the incident runbook, plus one tabletop exercise | Owner and counsel | `incident-response-runbook` |
+
+A gate item is closed by a reviewed change that sets `status: satisfied` with `evidence`, `approved_by` and `date` (`compliance/README.md`). `compliance-docs.spec.ts` refuses to close the three processor items while the register still lists their evidence as missing.

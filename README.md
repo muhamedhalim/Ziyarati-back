@@ -528,20 +528,22 @@ All REST routes are under **`/api/v1`**. For the authoritative, complete list, u
 
 The partner-facing integration guide is in [`docs/PARTNER_INTEGRATION_GUIDE.md`](docs/PARTNER_INTEGRATION_GUIDE.md).
 
-### Further reading (tracked in `docs/`)
+### Further reading
+
+**Start at [`docs/README.md`](docs/README.md).** It is the map of all backend and infrastructure documentation, with verification labels, a reading path for new engineers, the runbook index and a table for old document names.
 
 | Document | Topic |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Code-derived architecture and module catalogue |
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Production runtime topology, migrations, required environment |
-| [`docs/SECURITY_DATASTORE_PRODUCTION.md`](docs/SECURITY_DATASTORE_PRODUCTION.md) | Production PostgreSQL/Redis authentication requirements |
-| [`docs/FINANCIAL-RULES.md`](docs/FINANCIAL-RULES.md) | Finance metric and calculation rules |
-| [`docs/timezone-saudi-standard.md`](docs/timezone-saudi-standard.md) | Asia/Riyadh as the business clock |
-| [`docs/PRIVACY-REQUESTS-LOCK-POLICY.md`](docs/PRIVACY-REQUESTS-LOCK-POLICY.md) | Privacy requests while a clinic is locked |
-| [`docs/PAID-ACTIVATION-RUNBOOK.md`](docs/PAID-ACTIVATION-RUNBOOK.md) | FREE → PAID activation runbook |
-| [`docs/runbooks/finance-scripts.md`](docs/runbooks/finance-scripts.md) | Finance scripts and release runbook |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Processes, request pipeline, tenancy, queues, realtime, durability contract |
+| [`docs/BACKEND_REFERENCE.md`](docs/BACKEND_REFERENCE.md) | The 67 modules by domain |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Entities, migrations, database invariants, pgvector |
+| [`docs/API_AND_INTEGRATIONS.md`](docs/API_AND_INTEGRATIONS.md) | API surfaces, webhooks, external providers |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Application security |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Configuration, migrations, observability, operator CLIs, troubleshooting |
+| [`docs/TECHNICAL_DECISIONS.md`](docs/TECHNICAL_DECISIONS.md) | Current architectural decisions |
+| [`infra/docs/`](infra/docs/) | AWS architecture, security, CI/CD and deployment, DR, data residency |
 
-Audit reports and evidence under `docs/` are deliberately git-ignored (see `.gitignore`).
+Superseded audit reports under `docs/` are archived and git-ignored (see `.gitignore` and `docs/README.md#archive`).
 
 ---
 
@@ -638,7 +640,7 @@ Ziyarati-back/
 │   ├── terraform/              # AWS infrastructure as code (see infra/terraform/README.md)
 │   ├── scripts/                # deploy, gate and power scripts used by CI (ecs-deploy.sh, …)
 │   ├── runbooks/               # operational runbooks
-│   └── docs/                   # architecture, security, DR, cost, deployment documents
+│   └── docs/                   # AWS architecture, security, CI/CD, DR, residency (index: docs/README.md)
 ├── compliance/                 # production release gate (production-gate.yaml) and evidence
 ├── deploy/                     # local TLS material generator and Postgres-TLS image (prod-shaped compose)
 ├── observability/              # observability assets
@@ -676,7 +678,7 @@ flowchart LR
 
 **Staging** has no CI deploy job: `deploy-aws.yml` is production-only by design. Staging is started, deployed and stopped by an operator; follow the on-demand staging guide in [`infra/terraform/README.md`](infra/terraform/README.md#on-demand-staging-environment---complete-deployment-guide).
 
-Details: [`infra/docs/DEPLOYMENT.md`](infra/docs/DEPLOYMENT.md) (pipeline) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (runtime topology, migrations, required production environment).
+Details: [`infra/docs/DEPLOYMENT.md`](infra/docs/DEPLOYMENT.md) (pipeline, rollback) and [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (runtime configuration, migrations, required production environment).
 
 ---
 

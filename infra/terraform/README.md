@@ -6,9 +6,9 @@ This directory defines the AWS infrastructure that runs the ZiyaraTech backend: 
 
 Related documents (all in this repository):
 
-- [`../README.md`](../README.md): index of infrastructure documents and open go-live decisions
+- [`../../docs/README.md`](../../docs/README.md): map of all documentation; [`../README.md`](../README.md): infrastructure folders and open decisions
 - [`../docs/TERRAFORM.md`](../docs/TERRAFORM.md): layout rationale, state, conventions, test catalogue
-- [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md), [`../docs/SECURITY.md`](../docs/SECURITY.md), [`../docs/AWS-SECURITY.md`](../docs/AWS-SECURITY.md)
+- [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md), [`../docs/SECURITY.md`](../docs/SECURITY.md) (§8 maps each boundary control to its module)
 - [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md), [`../docs/DISASTER-RECOVERY.md`](../docs/DISASTER-RECOVERY.md), [`../docs/STAGING-ON-DEMAND.md`](../docs/STAGING-ON-DEMAND.md)
 - [`../runbooks/`](../runbooks/): operator runbooks (state bootstrap, DB access, MFA, org guardrails, on-call, …)
 

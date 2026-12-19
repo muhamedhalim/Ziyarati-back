@@ -45,7 +45,7 @@
 - **Utilisation is far below capacity**: API CPU average 0.66 %, memory max 266 MB, peak 4.6 req/s; worker CPU
   average 3 % (Terraform comments citing the forensics report). Real-traffic sizing remains **Not Verified**.
 - **In-task clustering is deliberately off** (`API_CLUSTER_WORKERS = "1"`); scaling is by tasks.
-  Background: [`Ziyarati-back/docs/PERFORMANCE.md`](../../docs/PERFORMANCE.md) Part G.
+  Background: [`Ziyarati-back/docs/PERFORMANCE.md`](../../../docs/archive/performance-cost/PERFORMANCE.md) Part G.
 - Queue-depth-based worker scaling is not implemented (worker scales on CPU).
 
 ### A.2 Open items

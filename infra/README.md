@@ -1,41 +1,26 @@
 # ZiyaraTech AWS infrastructure
 
-Backend on AWS (ECS Fargate, RDS PostgreSQL, ElastiCache Valkey, S3, SES), with the frontend staying on Vercel.
+The backend runs on AWS in `eu-central-1`: ECS Fargate, RDS PostgreSQL 17, ElastiCache Valkey, S3, SES, Secrets Manager and KMS, behind an ALB and WAF. The frontend is deployed separately on Vercel. Everything here is defined in Terraform.
 
-Last revised 2026-10-15. The documents under `docs/` were consolidated on that date (one file per topic);
-each begins with a **Part A: Current state and verification** that separates what is live, what is only
-committed, and what is not verified.
+**Documentation map:** [../docs/README.md](../docs/README.md#infrastructure-infradocs) lists every infrastructure document, the runbooks and the verification labels. Revised 2026-12-19.
 
-## Read
-
-| Read | For |
+| Folder | Contents |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | design (Phase 1 / 2 / target, DB + Redis, connection budget) **and** the AWS service decision matrix; Part A compares the design with what is deployed |
-| [docs/INFRASTRUCTURE-AUDITS.md](docs/INFRASTRUCTURE-AUDITS.md) | pre-migration current-state audit, Well-Architected review, live AWS audit, audit evidence |
-| [docs/SECURITY.md](docs/SECURITY.md) | IAM, secrets, WAF, tenant isolation, privacy, verification checklist |
-| [docs/AWS-SECURITY.md](docs/AWS-SECURITY.md) | map from each boundary control to its module, test and runbook |
-| [docs/DATA-RESIDENCY.md](docs/DATA-RESIDENCY.md) | residency position, region strategy, data flows, PDPL status register, transfer-impact worksheet |
-| [docs/DATA-CLASSIFICATION.md](docs/DATA-CLASSIFICATION.md), [docs/RETENTION-POLICY.md](docs/RETENTION-POLICY.md), [docs/SUBPROCESSORS.md](docs/SUBPROCESSORS.md) | tables **generated from code** and checked by `compliance-docs.spec.ts` (do not merge or hand-edit the generated blocks) |
-| [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md) | RPO/RTO targets and restore runbooks |
-| [docs/INCIDENT-RESPONSE.md](docs/INCIDENT-RESPONSE.md) | personal-data breach and security incident scaffold |
-| [docs/SCALING.md](docs/SCALING.md) | metric → threshold → action roadmap and the live autoscaling review |
-| [docs/COST.md](docs/COST.md) | cost model, measured estimate, forensics, optimization plan/results, RDS right-sizing |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | CI/CD pipelines, task-definition ownership, rollback, and the CI/CD workflow audit |
-| [terraform/README.md](terraform/README.md) | Terraform entry point: roots, modules, variables, state, outputs, commands, security controls |
-| [docs/TERRAFORM.md](docs/TERRAFORM.md) | layout, state, workflow, tests |
-| [runbooks/railway-to-aws-migration.md](runbooks/railway-to-aws-migration.md) | Railway / R2 / Resend → AWS: plan, DNS cutover, superseded data-migration runbook |
-| [runbooks/org-guardrails-rollout.md](runbooks/org-guardrails-rollout.md) | organisation SCP rollout procedure (cited by `compliance/production-gate.yaml`) |
-| [runbooks/tap-payments-rollout.md](runbooks/tap-payments-rollout.md) | Tap payments production rollout procedure |
+| [terraform/](terraform/) | Infrastructure as code. Entry point: [terraform/README.md](terraform/README.md) (roots, modules, commands, on-demand staging guide). |
+| [scripts/](scripts/) | Deploy, gate, power and verification scripts used by CI and operators, with offline tests in `scripts/tests/` |
+| [runbooks/](runbooks/) | Operator procedures and dated drill records (index in [../docs/README.md](../docs/README.md#runbooks)) |
+| [docs/](docs/) | Infrastructure reference: [ARCHITECTURE](docs/ARCHITECTURE.md), [SECURITY](docs/SECURITY.md), [DEPLOYMENT](docs/DEPLOYMENT.md), [TERRAFORM](docs/TERRAFORM.md), DR, data residency, and the record of applies ([APPLY-LOG](docs/APPLY-LOG.md)). Superseded reports are in [docs/archive/](docs/archive/). |
 
-Files whose paths other tooling depends on were kept: `docs/SECURITY.md` and `docs/DISASTER-RECOVERY.md`
-(named as evidence in `infra/scripts/tests/production-gate.test.cjs`), `docs/ARCHITECTURE.md`,
-`docs/DEPLOYMENT.md`, `docs/TERRAFORM.md` (cited in workflow headers), the three generated-table documents, and the
-runbooks named by the production gate.
+Some paths are fixed because tooling cites them. `docs/SECURITY.md` and `docs/DISASTER-RECOVERY.md` are named as evidence by `scripts/tests/production-gate.test.cjs`. `docs/ARCHITECTURE.md`, `docs/SECURITY.md` and `docs/DEPLOYMENT.md` are cited by the production tfvars, the workflows and the deploy scripts. `docs/DATA-CLASSIFICATION.md`, `docs/RETENTION-POLICY.md` and `docs/SUBPROCESSORS.md` hold tables that `compliance-docs.spec.ts` checks. Do not rename these files.
 
-## Decisions needed before production go-live
+## Open decisions and gates
 
-- **D-1:** data residency and DR region (stack runs in `eu-central-1` by the owner's 2026-10-08 decision; the legal question is open — see `docs/DATA-RESIDENCY.md`)
-- **D-2:** a separate staging domain
-- **D-3:** AWS Organizations accounts
+The decisions themselves, with their evidence, are recorded in [../docs/TECHNICAL_DECISIONS.md](../docs/TECHNICAL_DECISIONS.md).
 
-**Payments go-live gate:** REL-002/003/005/009/011 from the 2026-09 reliability audit is still open.
+| Item | State (2026-12-19) |
+|---|---|
+| D-1: region and data residency | `eu-central-1` is approved by the owner (TD-12). The legal approval of the hosting location is an open gate item: see [docs/DATA-RESIDENCY.md](docs/DATA-RESIDENCY.md) and `compliance/production-gate.yaml`. |
+| DR region | Exactly one is planned; none is configured (`dr_backup_region = ""`, TD-15). See [docs/DR-REGION-DESIGN.md](docs/DR-REGION-DESIGN.md). |
+| Staging | On demand, in the same AWS account as production (TD-16). See [docs/STAGING-ON-DEMAND.md](docs/STAGING-ON-DEMAND.md). |
+| AWS Organizations and SCPs | The SCPs are written and tested, but **not applied**: the account is not in an Organization. See [runbooks/org-guardrails-rollout.md](runbooks/org-guardrails-rollout.md). |
+| Tap recurring and booking payments | Off in the production tfvars (TD-11). Follow [runbooks/tap-payments-rollout.md](runbooks/tap-payments-rollout.md) before you enable them. |

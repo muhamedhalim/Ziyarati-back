@@ -76,7 +76,7 @@
   no interface VPC endpoints; not in an AWS Organization (org guardrails not applicable yet).
 - Fixed since Part C was written (verified present in the tree, not in the live account): app throttler IP
   keying (`TRUST_PROXY_HOPS = "1"` fixed in the platform module), structured logs with redaction
-  ([`Ziyarati-back/LOGGING.md`](../../LOGGING.md)).
+  ([`Ziyarati-back/LOGGING.md`](../../../docs/archive/logging/LOGGING.md)).
 
 ### A.3 Open items
 
@@ -504,7 +504,7 @@ Run on a real **staging** account before production; each box is a gate in §9.
 
 > **Former file:** `AWS-INFRASTRUCTURE-AUDIT.md`
 
-Audit date: **2026-10-15**. Account `<account-id>` (not in an AWS Organization; no account alias), region `eu-central-1`, environment `production`. Read-only audit as IAM user `ziyarati-terraform`. Labels: **[C]** confirmed from AWS/Terraform output, **[E]** derived, **[H]** hypothesis, **[U]** unverified. Related: [Ziyarati-back/infra/docs/SCALING.md (Part C)](./SCALING.md), [Ziyarati-back/infra/docs/COST.md (Part D)](./COST.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TERRAFORM.md](TERRAFORM.md).
+Audit date: **2026-10-15**. Account `<account-id>` (not in an AWS Organization; no account alias), region `eu-central-1`, environment `production`. Read-only audit as IAM user `ziyarati-terraform`. Labels: **[C]** confirmed from AWS/Terraform output, **[E]** derived, **[H]** hypothesis, **[U]** unverified. Related: [Ziyarati-back/infra/docs/SCALING.md (Part C)](./SCALING.md), [Ziyarati-back/infra/docs/COST.md (Part D)](./COST.md), [ARCHITECTURE.md](../ARCHITECTURE.md), [TERRAFORM.md](../TERRAFORM.md).
 
 ### 1. What runs where
 
@@ -551,11 +551,11 @@ All of the following were enumerated through the AWS API and map to `infra/terra
 
 **Not found**: any console-created resource outside Terraform. Every resource family in §2 appears in the plan's refreshed state or is mapped to a module. The only *unmanaged* residue is the default VPC (172.31.0.0/16) and the `eu-north-1` test artefacts that are gone.
 
-**Material drift in effect, not in code**: both SNS e-mail subscriptions on the live alerts topics point to `mohamedhalemm40@gmail.com` while tfvars says `alerts@ziyaratech.com` (plan wants to create the latter), and the us-east-1 `zt-production-alerts-external` topic has **no** subscribers **[C]**.
+**Material drift in effect, not in code**: both SNS e-mail subscriptions on the live alerts topics point to `<alert-email>` while tfvars says `alerts@ziyaratech.com` (plan wants to create the latter), and the us-east-1 `zt-production-alerts-external` topic has **no** subscribers **[C]**.
 
 ### 4. CI/CD review
 
-Files: `.github/workflows/terraform.yml`, `deploy-aws.yml`, `ai-audit.yml`. Remote: `https://github.com/muhamedhalim/Ziyarati-back.git`. IAM roles and OIDC provider named in the workflows exist in the account **[C]**. GitHub-side settings (environments, required reviewers, repository variables) cannot be read from here **[U]**.
+Files: `.github/workflows/terraform.yml`, `deploy-aws.yml`, `ai-audit.yml`. Remote: `https://github.com/<owner>/<repo>.git`. IAM roles and OIDC provider named in the workflows exist in the account **[C]**. GitHub-side settings (environments, required reviewers, repository variables) cannot be read from here **[U]**.
 
 | Question | Answer |
 |---|---|

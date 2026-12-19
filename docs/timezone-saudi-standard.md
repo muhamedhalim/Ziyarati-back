@@ -1,13 +1,13 @@
 # Saudi time (Asia/Riyadh) — the platform's single business clock
 
-Status: implemented 2026-12-09, uncommitted, not deployed.
+Status: implemented 2026-12-09 and committed (`aafd435e`). Production deployment and the review rows of migration `1730191500000` on production data were not verified on 2026-12-19. Decision record: [TECHNICAL_DECISIONS.md TD-07](TECHNICAL_DECISIONS.md#td-07-asiariyadh-is-the-single-business-clock).
 
 ## Rule
 
 | Concern | Rule |
 |---|---|
 | Storage | Appointment instants are `timestamptz` (UTC internally). This is a storage format only. |
-| Business zone | `PLATFORM_TIME_ZONE = 'Asia/Riyadh'` in `src/modules/scheduling/timezone.util.ts`. Every wall-clock decision (working hours, "today", slot grids, confirmations, reminders) names this zone explicitly. |
+| Business zone | `PLATFORM_TIME_ZONE = 'Asia/Riyadh'` in `src/common/time/timezone.util.ts` (the old path `src/modules/scheduling/timezone.util.ts` is a deprecated re-export). Every wall-clock decision (working hours, "today", slot grids, confirmations, reminders) names this zone explicitly. |
 | Input | `Z`/offset ISO = exact instant, parsed as-is. Zone-less `YYYY-MM-DDTHH:mm` = Saudi wall clock (`parseInstantInZone`). An already-converted instant is never converted again. |
 | Output to people | `describeInstant()` (backend), `app/lib/time.ts` (marketplace), `app/lib/timezone.ts` (dashboard). People never see "UTC" or an IANA id; the label is "Saudi time (GMT+3)". |
 | Clinic / branch zone | Only `Asia/Riyadh` can be written (`@IsPlatformTimeZone()` on the DTOs, the clinic Excel import, `BranchService.create`). |

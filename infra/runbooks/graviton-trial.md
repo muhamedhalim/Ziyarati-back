@@ -30,4 +30,4 @@ Only after step 2 is green for a week: change `cpu_architecture` and the RDS cla
 
 ## 4. Record
 
-File the comparison (price, p95, CPU, any failing module) as `docs/infrastructure/graviton-trial-YYYY-MM-DD.md`.
+File the comparison (price, p95, CPU, any failing module) as `infra/runbooks/graviton-trial-YYYY-MM-DD.md`.

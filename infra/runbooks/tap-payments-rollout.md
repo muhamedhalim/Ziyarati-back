@@ -4,7 +4,7 @@ Companion to `specs/017-tap-payments/phase-8-production-rollout.md` (the evidenc
 
 **State when written (2026-10-04):** the code for Phases 1–7 is merged on `master`; **nothing is switched on anywhere**. Production runs on Railway today (the AWS target in `infra/` is not applied); the frontend is on Vercel. `PAYMENT_PROVIDER` is unset, and no Tap secret exists in any hosted environment.
 
-> **Stale since 2026-10-18 — verify before acting.** The infrastructure audit notes (`infra/docs/DATA-RESIDENCY.md`, `INFRASTRUCTURE-AUDITS.md`) record a running ECS task definition (`zt-production-api:16`) with `PAYMENT_PROVIDER=tap` and `TAP_ENV=live`, and `environments/production/terraform.tfvars` sets both, while `TAP_MERCHANT_ID` and the live key are still commented out. Read the **actual** environment of the running api and worker tasks (names only) and run the preflight (§4) before trusting the paragraph above. With `PAYMENT_PROVIDER=tap` and no merchant id, subscription checkout is simply not offered and paid plans are refused in production — safe, but visible.
+> **Stale since 2026-10-18 — verify before acting.** The infrastructure audit notes (`infra/docs/DATA-RESIDENCY.md`, `archive/INFRASTRUCTURE-AUDITS.md`) record a running ECS task definition (`zt-production-api:16`) with `PAYMENT_PROVIDER=tap` and `TAP_ENV=live`, and `environments/production/terraform.tfvars` sets both, while `TAP_MERCHANT_ID` and the live key are still commented out. Read the **actual** environment of the running api and worker tasks (names only) and run the preflight (§4) before trusting the paragraph above. With `PAYMENT_PROVIDER=tap` and no merchant id, subscription checkout is simply not offered and paid plans are refused in production — safe, but visible.
 
 ---
 

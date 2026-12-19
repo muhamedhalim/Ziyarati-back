@@ -477,7 +477,7 @@ Cost Explorer's own forecast is **$101.03** for October **[C]**; it is built fro
 |---|---|---|
 | Budget `zt-production-monthly` | $650/month; alerts at 80 % **actual** ($520) and 100 % **forecast** | Budget includes credits, so *actual* stays $0 until the credits end. At $420–430/month the 80 % alert ($520) **never fires**; only the forecast alert would. The limit is ~55 % above the current run rate. Budget e-mail recipient type is `EMAIL`; address not read (see Evidence). |
 | Cost Anomaly Detection | monitor `zt-production-services` (SERVICE), daily digest, $20 threshold, `alerts@ziyaratech.com` CONFIRMED | Absolute $20 threshold is above the whole daily bill ($13.9) — it can only catch a >2× day. |
-| SNS alert topics | `zt-production-alerts` and `-infra-events` have **one** confirmed e-mail subscriber: `mohamedhalemm40@gmail.com` | Terraform expects `alerts@ziyaratech.com`; `terraform plan` shows those subscriptions as "will be created". `zt-production-alerts-external` (us-east-1, Route 53 health-check alarm) has **no subscribers** — the external health alarm notifies nobody. |
+| SNS alert topics | `zt-production-alerts` and `-infra-events` have **one** confirmed e-mail subscriber: `<alert-email>` | Terraform expects `alerts@ziyaratech.com`; `terraform plan` shows those subscriptions as "will be created". `zt-production-alerts-external` (us-east-1, Route 53 health-check alarm) has **no subscribers** — the external health alarm notifies nobody. |
 | CloudWatch alarms | 52 alarms, 50 OK, 2 in ALARM | The 2 are autoscaling `AlarmLow` target-tracking alarms (expected when load < target). |
 | Cost allocation tags | `Project`, `Environment`, `Component` on resources | Cost Explorer tag grouping not verified. |
 
@@ -494,7 +494,7 @@ Cost Explorer's own forecast is **$101.03** for October **[C]**; it is built fro
 
 > **Former file:** `AWS-COST-OPTIMIZATION-PLAN.md`
 
-Audit date: **2026-10-15**. **Proposal only — nothing in this plan has been applied.** Each change goes through the existing reviewed Terraform workflow ([TERRAFORM.md](TERRAFORM.md)) and needs your approval first. Savings are against the measured run rate of **$13.88/day ≈ $423/month** gross ([Ziyarati-back/infra/docs/COST.md (Part D)](#contents)). Prices are AWS list prices read from the Pricing API for `EU (Frankfurt)` on 2026-10-15 or unit rates derived from the October bill; savings are **[E]** estimates, not guarantees.
+Audit date: **2026-10-15**. **Proposal only — nothing in this plan has been applied.** Each change goes through the existing reviewed Terraform workflow ([TERRAFORM.md](../TERRAFORM.md)) and needs your approval first. Savings are against the measured run rate of **$13.88/day ≈ $423/month** gross ([Ziyarati-back/infra/docs/COST.md (Part D)](#contents)). Prices are AWS list prices read from the Pricing API for `EU (Frankfurt)` on 2026-10-15 or unit rates derived from the October bill; savings are **[E]** estimates, not guarantees.
 
 Related: [Ziyarati-back/infra/docs/COST.md (Part C)](#contents), [Ziyarati-back/infra/docs/SCALING.md (Part C)](./SCALING.md), [Ziyarati-back/infra/docs/COST.md (Part B)](#contents), [Ziyarati-back/infra/docs/SCALING.md (Part B)](./SCALING.md).
 

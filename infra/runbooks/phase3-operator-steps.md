@@ -88,7 +88,7 @@ Choose one and record it:
 - **Enable Multi-AZ.** Set `multi_az = true` in `environments/production/terraform.tfvars` (`db` object, today `false`,
   owner-approved cost cut 2026-10-16). Apply in a maintenance window (`apply_immediately` stays `false`; the change
   happens in the next window). Check: `aws rds describe-db-instances` shows `MultiAZ=true`. Cost is roughly double the
-  instance line; confirm against `COST.md` first. Consider `db.t3.medium` if CPU credits are exhausted.
+  instance line; confirm against `infra/docs/archive/COST.md` (dated) and `infra/docs/ARCHITECTURE.md` §3 first. Consider `db.t3.medium` if CPU credits are exhausted.
 - **Accept the risk.** Add a dated, signed acceptance (owner, expiry no later than 6 months) to the gate file, citing the
   measured 16.5 minute restore and that the application cut-over is untested until section 1 step 4 is done.
 

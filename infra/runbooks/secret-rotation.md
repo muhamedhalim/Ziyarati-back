@@ -63,4 +63,4 @@ The 019 audit found that `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` and `CREDENTI
 - [ ] Old keys are revoked at Tap, OpenAI and Meta.
 - [ ] Local `.env` and `.env.production.local` contain no live or production value; delete the `*tfplan*` files.
 - [ ] Add a 90-day calendar entry; optionally enable Secrets Manager rotation for `database-url` once a rotation Lambda exists.
-- [ ] Update `docs/quality/2026-11-08-remediation-verification-audit.md` items I-11 and I-12.
+- [ ] Update `docs/archive/quality/2026-11-08-remediation-verification-audit.md` items I-11 and I-12 (archived 2026-12-19; git-ignored, local copy).

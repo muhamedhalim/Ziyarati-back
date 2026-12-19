@@ -64,7 +64,7 @@
 - Region: Part B assumed `me-central-1`; the stack is in `eu-central-1` (D-1, 2026-10-08).
 - Two gates of Part C remained red when written: SES production access / domain verification, and SNS alert
   subscription confirmation. The 2026-10-15 AWS audit shows alert subscriptions still pointing at a personal
-  mailbox ([INFRASTRUCTURE-AUDITS.md](../docs/INFRASTRUCTURE-AUDITS.md) Part D).
+  mailbox ([INFRASTRUCTURE-AUDITS.md](../docs/archive/INFRASTRUCTURE-AUDITS.md) Part D).
 
 ### A.2 Open items
 

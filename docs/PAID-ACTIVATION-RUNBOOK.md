@@ -1,5 +1,8 @@
 # FREE → PAID activation runbook (SUB-01 … SUB-21)
 
+> **Historical runbook (kept at this path because source code cites its "Open commercial settings" section).** The platform is locked to PAID ([TECHNICAL_DECISIONS.md TD-08](TECHNICAL_DECISIONS.md#td-08-platform-billing-locked-to-paid)).
+> Treat the steps below as a record. Only the commercial-settings guidance still applies.
+
 > **Superseded in part, 2026-12-04: the platform is now locked to PAID** (`LOCKED_BILLING_MODE`,
 > `platform-billing.constants.ts`). From the build that carries the lock:
 > - the effective billing mode is always PAID, whatever `system_settings['billing.mode']` holds;

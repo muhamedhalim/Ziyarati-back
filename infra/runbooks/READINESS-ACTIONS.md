@@ -56,7 +56,7 @@ aws iam get-account-summary --query 'SummaryMap.{rootMFA:AccountMFAEnabled,rootK
 aws organizations describe-organization   # expect AWSOrganizationsNotInUseException
 cd infra/terraform/environments/production && terraform plan -lock=false -refresh-only   # drift
 ```
-Record the running image SHA in `infra/docs/DEPLOYMENT.md` ("last known good") and tell me.
+Record the running image SHA (the deploy now writes it to the SSM parameter `/ziyaratech/production/last-good-sha`; see `infra/docs/DEPLOYMENT.md` §3) and tell me.
 
 ### 3.1 Apply the code from this branch (one reviewed plan)
 1. `git push origin master` (after you review `git log origin/master..master`).

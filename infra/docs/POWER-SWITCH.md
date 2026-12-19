@@ -82,7 +82,7 @@ The restore snapshot (desired/min/max/task definition per service) is created on
 * **Do not run `terraform apply` while stopped**: it would reset autoscaling to 2..6 / 1..3 and ECS would start tasks against a stopped DB. Run `zt-start` first.
 * The SSM state parameter is outside Terraform by design (no new infra module). Delete it with `aws ssm delete-parameter --name /ziyaratech/production/power-state` only if you want to forget a stale state.
 
-## Cost (estimates from the 2026-10-16 live config and the measured rates in `COST.md`; not re-measured)
+## Cost (estimates from the 2026-10-16 live config and the measured rates in `archive/COST.md`; not re-measured)
 
 | Component | While stopped | Approx. $/month if stopped 24x7 |
 |---|---|---|
@@ -99,7 +99,7 @@ So a stopped stack still costs roughly **$110â€“130/month**, versus about $200â€
 
 ### Not implemented on purpose (needs your explicit approval and a Terraform change)
 
-* **NAT removal (~$41/mo)**: deleting it by CLI leaves Terraform holding a dead NAT id and blackholed routes; recreating gives a new id and a second NAT on the next apply. Safe only as a Terraform variable (`nat_enabled`) with the route updated first (see the 2026-10-16 NAT incident in `RIGHT-SIZING-2026-10-16.md`).
+* **NAT removal (~$41/mo)**: deleting it by CLI leaves Terraform holding a dead NAT id and blackholed routes; recreating gives a new id and a second NAT on the next apply. Safe only as a Terraform variable (`nat_enabled`) with the route updated first (see the 2026-10-16 NAT incident in `archive/RIGHT-SIZING-2026-10-16.md`).
 * **ALB removal (~$18/mo)**: recreating changes the ALB DNS name, so the `api.ziyaratech.com` record must change; breaks the "no DNS changes" rule.
 * **Valkey removal (~$21/mo)**: ElastiCache has no stop. Delete+restore loses queued BullMQ jobs/session cache unless snapshotted, and again needs Terraform state handling.
 

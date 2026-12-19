@@ -1,132 +1,188 @@
-# Security architecture (I, §14–16, §30, §35, §47)
+# AWS security controls
 
-## 1. Phased controls
+This document covers the infrastructure-side controls of the ZiyaraTech platform on AWS: accounts and guardrails, IAM, secrets, WAF, isolation, the data boundary, detection, and what is proven. Application-level security (authentication, RBAC, CSRF, tenant isolation in code, encryption of fields) is in [../../docs/SECURITY.md](../../docs/SECURITY.md).
 
-| Phase 1 — mandatory | Phase 2 — hardening (month 4+) | Phase 3 — maturity |
+Section numbers are stable because Terraform cites them:
+- §2: `modules/ecs/iam.tf`
+- §3: `modules/secrets/main.tf`
+- §4: `modules/waf/main.tf`
+- §5: staging tfvars
+- §6: decision D-1 in the production and staging tfvars, `modules/platform/variables.tf` and `modules/s3-uploads/main.tf`
+
+**Status labels for infrastructure facts** (see [../../docs/README.md](../../docs/README.md#verification-labels)):
+- **TF-defined [VERIFIED]**: read from `infra/terraform` at `cfaa1ffe` on 2026-12-19.
+- **Deployed [NOT VERIFIED]**: no AWS call was made for this document. The newest recorded apply is in [APPLY-LOG.md](APPLY-LOG.md), last row 2026-11-24.
+- **Runtime-verified**: only where a dated record exists, and that record is cited.
+- **[PLANNED]**: written but not applied, or design only.
+
+## 1. Control overview
+
+| Area | Control | State |
 |---|---|---|
-| Separate staging/prod accounts; SSO (Identity Center), no IAM users | SCPs: deny region outside allow-list, deny CloudTrail/GuardDuty disable, deny leaving the org | Delegated security account (log archive) |
-| GitHub OIDC deploy roles, no static keys | Secrets rotation (JWT refresh secret, Redis AUTH) | IAM auth for RDS/ElastiCache |
-| ECS task roles, least privilege per role (API ≠ worker) | Security Hub FSBP + AWS Config | Macie on the uploads bucket |
-| KMS CMK per env: RDS, S3, ElastiCache, logs, secrets, SNS/SQS | GuardDuty ECS Runtime + S3 Malware Protection | Pen test against the AWS stack |
-| Secrets Manager injection; nothing in image/git | CloudTrail S3 data events on uploads (write + read) | Split app DB roles: migrator (DDL) vs runtime (DML) |
-| CloudTrail multi-region, log validation, KMS | VPC Flow Logs (REJECT) | Backup Vault Lock (compliance mode) |
-| GuardDuty; IAM Access Analyzer (external) | WAF Bot Control if abuse observed | — |
-| WAF on ALB (managed rules → COUNT then BLOCK) | ALB mTLS or a Vercel shared secret for REST origin lock | — |
-| TLS everywhere: ALB TLS1.2+/1.3, `rds.force_ssl=1`, `rediss://`, S3 TLS-only policy | — | — |
-| Data tier without internet route; SGs chained by reference | — | — |
-| ECR scan on push, immutable tags | Inspector enhanced scanning | — |
+| Account | One AWS account holds production **and** the on-demand staging stack (owner decision 2026-11-10; `environments/staging/terraform.tfvars`). | TF-defined |
+| Organisation | Three SCPs (region boundary, data-copy guard, audit guard) in `modules/org-guardrails` / `environments/org-guardrails` | **[PLANNED]**: written and tested, **not applied** (module header; `infra/runbooks/org-guardrails-rollout.md`) |
+| Region | `approved_regions = ["eu-central-1"]`. Plans fail closed for any other region (`modules/platform/variables.tf`, `infra/scripts/region-gate.sh`). | TF-defined |
+| Encryption | Per-environment CMK `alias/<name>-data` for RDS, S3, ElastiCache, logs, secrets and SNS/SQS. A separate CMK `alias/<name>-patient-identifiers` for application field encryption (`modules/kms`). A DR key exists only when a DR region is set. | TF-defined |
+| Transport | ALB TLS 1.2/1.3, with port 80 redirecting; `rds.force_ssl`; Valkey `transit_encryption_mode = "required"`; S3 TLS-only policy | TF-defined |
+| Edge | WAF on the ALB (§4); the `EDGE_PROXY_TOKEN` shared secret between Vercel and the API | TF-defined; block mode applied 2026-11-24 |
+| Detection | CloudTrail (two trails), GuardDuty with runtime monitoring, Security Hub (Foundational standard), AWS Config, Inspector (ECR), IAM Access Analyzer, VPC flow logs, Route 53 DNS Firewall (`ALERT`), security log alarms (§7) | TF-defined (`enable_detection_services`, `enable_runtime_monitoring`) |
+| Malware | GuardDuty Malware Protection for S3 on the uploads bucket. The app uses a file only when it is clean (`MALWARE_SCAN_MODE=require-clean`). | TF-defined (`enable_malware_scan`) |
+| Backups | AWS Backup with an air-gapped vault option, restore testing and freshness alarms. The cross-region copy is off (`dr_backup_region = ""`). | TF-defined; see [ARCHITECTURE.md §9](ARCHITECTURE.md#9-backup-and-recovery-tf-defined-restore-results-not-verified) |
 
-## 2. IAM design
+## 2. IAM design [TF-defined]
+
+No task role has `*` actions (`modules/ecs/iam.tf`). There are no IAM users for people and no static keys.
 
 | Principal | Allowed | Explicitly not |
 |---|---|---|
-| **ECS execution role** (per env) | pull from this env's ECR repo; write its log groups; `secretsmanager:GetSecretValue` on the 3 env secrets; `kms:Decrypt` on the env key | anything at runtime |
-| **API task role** | `s3:PutObject/GetObject/DeleteObject` on `<bucket>/*` (keys are `<tenantId>/<docType>/<uuid>.<ext>`, not under an `uploads/` prefix), `s3:ListBucket` on the bucket (for correct 404 semantics); `kms:GenerateDataKey/Decrypt` on the env key via S3 only (`kms:ViaService`); `ses:SendEmail` on the identity + config set (`EMAIL_SYNC` fallback) | SQS, secrets (injected by the execution role) |
-| **Worker task role** | same S3 + SES; `sqs:ReceiveMessage/DeleteMessage/GetQueueAttributes/ChangeMessageVisibility` on the SES feedback queue | — |
-| **Migrate task role** | none (DB via URL) | — |
-| **GitHub deploy role** (app) | ECR push to 1 repo; `ecs:RegisterTaskDefinition`, `UpdateService`, `RunTask`, `Describe*` on this env's cluster; `iam:PassRole` for the 3 task/exec roles only | infra changes |
-| **GitHub terraform-plan role** | `ReadOnlyAccess` + state bucket **read-only** (plans run `-lock=false`), explicit **deny** on object/log content reads. Trust: `refs/heads/master` of this repo only (pull requests get offline checks, never the role; F-36) | apply |
-| **GitHub terraform-apply role** | admin within the env account, **only from the `infra-<env>` GitHub Environment with required reviewers** | cross-account |
-| Humans | Identity Center permission sets: `ReadOnly`, `Operator` (ECS exec, RDS describe, logs), `Admin` (break-glass, MFA) | long-lived keys |
+| ECS execution role | Pull from this environment's ECR repository, write its log groups, `secretsmanager:GetSecretValue` on the environment's app secrets, `kms:Decrypt` | Anything at runtime |
+| Ops execution role | The same, for the break-glass `psql` task only. It is separate so that the app deploy role can never create a task definition that injects the RDS master password. | Use by the app services |
+| API task role | S3 object read/write on the uploads bucket (keys `<tenantId>/…`), `kms:GenerateDataKey`/`Decrypt`, `ses:SendEmail`, logs, ECS Exec only when enabled | Permanent version purge (worker only, when `restrict_api_version_purge = true`) |
+| Worker task role | The same, plus `s3:DeleteObjectVersion` / `ListBucketVersions` for patient erasure, plus SQS receive/delete on the SES feedback queue | — |
+| Migrate task role | Nothing; it reaches the database through `DATABASE_URL` | — |
+| GitHub deploy role (`modules/github-deploy`) | ECR push to one repository; register task definitions, update services and run tasks on this environment's cluster; `iam:PassRole` for its task roles; Inspector read for the image-scan gate | Infrastructure changes |
+| Terraform plan role (`bootstrap`) | `ReadOnlyAccess`, the state bucket read-only, an explicit deny on reading object and log content, and the one managed secret the plan needs | Writes |
+| Terraform apply role (`bootstrap`) | Administration within the account, only through the reviewed `terraform.yml` apply path | — |
+| Operator role (`bootstrap`) | Human operator sessions with MFA (`infra/scripts/operator-session.*`), with guardrail policy | Long-lived keys |
 
-The trust policies pin `token.actions.githubusercontent.com:sub` to `repo:muhamedhalim/Ziyarati-back:environment:<env>`, so a PR from a fork or a different branch can't assume a role.
+Every GitHub OIDC trust is pinned to `repo:<owner>/<repo>:environment:<env>`. A pull request from a fork or another branch cannot assume a role. The trust is set by `var.github_repository` and `var.github_environment`.
 
-## 3. Secrets
+## 3. Secrets [TF-defined]
 
-| Secret (Secrets Manager) | Keys | Written by | In TF state? |
+Terraform creates the secret containers (`modules/secrets`). The values are written outside Terraform with `aws secretsmanager put-secret-value`, so they never enter state or git. The one exception is the Valkey AUTH token.
+
+| Secret | Contents | Written by | In Terraform state |
 |---|---|---|---|
-| `zt/<env>/database-url` | plain string `postgresql://ziyarati_app:<url-encoded>@<rds-endpoint>:5432/ziyarati`. **No `sslmode=` parameter:** node-pg lets connection-string params override the explicit `ssl` object, which would drop the RDS CA the app supplies from `DB_SSL_CA` | operator, after creating the app role (MIGRATION §2) | **No** |
-| `zt/<env>/redis-url` | `rediss://:<token>@<primary>:6379/0` | Terraform | **Yes**: the AUTH token must be passed to ElastiCache. Mitigation: state bucket is KMS-encrypted, versioned, TLS-only and readable only by the terraform roles |
-| `zt/<env>/app` | JSON: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `CREDENTIALS_ENCRYPTION_KEY`, `METRICS_TOKEN`, `OPENAI_API_KEY`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`, `TAP_LIVE_SECRET_KEY` (production) / `TAP_TEST_SECRET_KEY` (staging) — only the active environment's key, `EMAIL_UNSUBSCRIBE_SECRET`, … | operator (`aws secretsmanager put-secret-value`) | **No** (TF creates the container only) |
-| RDS master | RDS-managed (`manage_master_user_password`) | AWS | **No** |
+| `zt/<env>/database-url` | Connection URL of the schema-owner role. No `sslmode` parameter, because it would override the CA the app supplies. | Operator | No |
+| `zt/<env>/database-url-runtime` | URL of the `ziyarati_runtime` role, which has no DDL rights. It is used by the API and worker only when `db_runtime_role_enabled = true` (default `false`). | Operator | No |
+| `zt/<env>/redis-url` | `rediss://` URL with the AUTH token | Terraform | **Yes**. ElastiCache needs the token. Mitigation: the state bucket is KMS-encrypted, versioned, TLS-only and readable only by the Terraform roles. |
+| `zt/<env>/app` | JSON of the app secrets listed in `app_secret_keys` (production tfvars). ECS injects each key as `"<arn>:<KEY>::"`. | Operator | No |
+| RDS master | RDS-managed (`manage_master_user_password`) | AWS | No |
 
-- ECS resolves `secretArn:KEY::` at task start. A **missing key fails the task start**. That's intentional: fail-closed, and consistent with the app's own fail-fast.
-- `CREDENTIALS_ENCRYPTION_KEY` **must be copied from Railway, not regenerated**. A new value makes every stored tenant provider credential undecryptable.
-- Never in: git, image (`.dockerignore` excludes `.env*`), frontend, TF variables committed to git, CloudWatch (see §6).
+- A missing key fails the task at start. This is intentional: it fails closed.
+- `CREDENTIALS_ENCRYPTION_KEY` is never regenerated in place. Rotate it with `npm run credentials:reencrypt` and the `_PREVIOUS` key.
+- Rotation runbooks: `infra/runbooks/secret-rotation.md`, `valkey-token-rotation.md`.
 
-## 4. WAF (§16)
+## 4. WAF [TF-defined; block applied 2026-11-24 per APPLY-LOG]
 
-Attached to the ALB. The traffic mix decides the rules:
-- **REST** arrives from **Vercel egress IPs**, with the client IP in `X-Forwarded-For` (Vercel overwrites client-supplied XFF).
-- **WebSocket and webhooks** arrive from real client/provider IPs.
+The web ACL is attached to the ALB (`modules/waf`). The traffic mix decides the rules:
+- REST arrives from Vercel egress, with the client address in `X-Forwarded-For`.
+- WebSocket traffic and webhooks arrive from real client and provider addresses.
 
-| Pri | Rule | Scope | Mode (launch → after 14 days clean) | Why |
-|---|---|---|---|---|
-| 0 | Allow-list: `GET/POST /api/v1/whatsapp/webhooks/*`, `POST /api/v1/payments/webhooks/*` | — | label + **skip managed rules** | Meta/Tap payloads (large JSON, free text) trip SQLi/XSS/size signatures; they're HMAC/secret-verified in-app instead |
-| 1 | `AWSManagedRulesAmazonIpReputationList` | all | COUNT → BLOCK | known-bad sources |
-| 2 | `AWSManagedRulesKnownBadInputsRuleSet` | non-webhook | **BLOCK** | Log4j/SSRF-pattern/host-header exploits; very low FP |
-| 3 | `AWSManagedRulesCommonRuleSet` | non-webhook | COUNT → BLOCK, with **`SizeRestrictions_BODY` permanently COUNT** | the ALB inspects only 8 KB of body, so this rule would block every upload (10 MB) and long AI prompts. Body size is enforced by the app (multer 10 MB / guest 5 MB) |
-| 4 | Rate: **auth** `/api/v1/auth/*` | forwarded IP (XFF, fallback MATCH) | 100 / 5 min → BLOCK | credential stuffing; the app also has per-account lockout |
-| 5 | Rate: **public booking + guest AI** `/api/v1/public/*`, `/socket.io/*` | forwarded IP / source IP | 300 / 5 min | anonymous, costs money (AI) |
-| 6 | Rate: global | forwarded IP | 3000 / 5 min | backstop, far above normal use |
-| 7 | Rate: webhooks | source IP | 3000 / 5 min | Meta bursts; per-provider IP |
+| Rule | Scope | Production mode |
+|---|---|---|
+| Webhook allow path (`/api/v1/whatsapp/webhooks/*`, `/api/v1/payments/webhooks/*`, …) | Skips managed rules, because provider payloads trip SQLi/XSS/size signatures. These requests are verified in the app (HMAC). | — |
+| `aws-ip-reputation`, `aws-known-bad-inputs`, `aws-common` (with `SizeRestrictions_BODY` kept at COUNT, because the ALB inspects only 8 KB) | Non-webhook | BLOCK (`waf_mode = "block"`) |
+| `aws-sqli`, `aws-linux` (multipart/form-data scoped out after a false positive on 2026-11-24) | Non-webhook | BLOCK (`waf_extended_rule_groups_block`) |
+| `aws-anonymous-ip` | All | Anonymous-proxy list BLOCK; hosting-provider list COUNT |
+| `aws-bot-control` | — | Off (`waf_bot_control = false`; paid add-on) |
+| `rate-auth` (100 per 5 min), `rate-public` (300), `rate-socketio` (600), `rate-global-forwarded` (3000) | Forwarded client IP | **BLOCK** (`waf_rate_rules_block_only`) |
+| `rate-auth-source-ip`, `rate-public-source-ip`, `rate-source-ip-flood`, `rate-webhook-monitor` | Socket source IP | COUNT |
 
-- **Rate rules never key on the socket source IP for REST.** That would put all users behind a handful of Vercel IPs into one bucket.
-- **Limitation:** someone calling the ALB directly can spoof XFF to *spread* their own counts. That enables evasion, not harm to others. Origin-lock (Vercel → ALB shared secret) is Phase 2.
-- **Logging:** WAF logs to `aws-waf-logs-zt-<env>` keep **only BLOCK/COUNT** events, redact the `authorization` and `cookie` headers, and are retained 30 days.
-- **Fail-open:** if WAF has an issue the ALB keeps serving. WAF doesn't replace in-app throttling.
+- REST rate rules never key on the socket source IP. That would put every user behind a few Vercel addresses into one bucket.
+- The ALB runs X-Forwarded-For in `append` mode, and the app trusts one hop (`TRUST_PROXY_HOPS=1`) only together with `EDGE_PROXY_TOKEN`.
+- **Logging.** WAF logs (`aws-waf-logs-<name>`) keep BLOCK/COUNT events only, with the `authorization` and `cookie` headers redacted.
+- **Alarms.** `warning-waf-*` alarms watch the rate rules, and `waf-webhook-flood` watches webhook abuse.
+- **Fail-open.** WAF fails open: if it has an issue, the ALB keeps serving, and the in-app throttles still apply.
 
-## 5. Multi-tenant isolation (§15)
+The history of the block decisions is in the production tfvars comments and in [../../docs/RATE-LIMITING-DOS-AUDIT.md](../../docs/RATE-LIMITING-DOS-AUDIT.md).
 
-Infrastructure is **pooled** (shared DB, bucket, Redis). The isolation boundary is the application, and the audit confirmed it's in place: `TenantContextService` (AsyncLocalStorage per request), `TenantContextInterceptor`, `ActiveTenantGuard`, tenant-scoped repositories, and `tenant_id` FKs (43 schema guards boot-checked).
+## 5. Multi-tenant isolation and staging
 
-| Surface | Current control | Residual risk | Action |
-|---|---|---|---|
-| DB rows | tenant-scoped queries, FKs, schema-guard catalog | 15 tenant columns lacked FKs (P0.7; migrations written) | apply the P0.7 migrations before or at cutover |
-| S3 objects | server-built `<tenantId>/` prefix + `assertKeyBelongsToTenant` on every read/delete; presigned GET 5 min | a leaked presigned URL is bearer access for ≤5 min | keep TTL short; don't log presigned URLs |
-| Redis keys | BullMQ payloads carry `tenantId`; `TenantContextRunner` + `WorkerAuthorizationService` re-authorize jobs | Redis AUTH token = read of all tenants' queued payloads | private subnets + TLS + AUTH; token only in Secrets Manager |
-| Cache keys | analytics cache keyed by tenant | — | — |
-| Logs | request id, tenant id; `failedReason` may include addresses (F-9) | a CloudWatch reader sees cross-tenant data | log access = `Operator` set only; 30-day retention |
-| Metrics | no tenant labels (cardinality) | — | tenant usage from DB tables (`ai_execution_metrics`, usage) |
-| Backups | whole-DB snapshots | restore = all tenants | restore only into the prod account; no prod data in staging |
-| Admin/support access | super-admin RBAC, platform-admin audit | — | human AWS access via SSO + CloudTrail |
-| Staging | **separate account + separate registrable domain** | prod cookies to staging hosts if under the same parent domain | see ARCHITECTURE §2.3 |
+The infrastructure is **pooled**: one database, one bucket and one Valkey for all clinics. The isolation boundary is the application ([../../docs/SECURITY.md §4](../../docs/SECURITY.md#4-tenant-isolation)). Database row-level security is not implemented.
 
-## 6. Data privacy (§35)
+| Surface | Control | Residual risk |
+|---|---|---|
+| Database rows | Tenant-predicated queries, composite tenant foreign keys, schema guards | A query bug is not caught by the database (no RLS) |
+| S3 objects | The server builds the `<tenantId>/` prefix and checks it on every read and delete; presigned GET URLs are short-lived | A leaked presigned URL works until it expires |
+| Valkey | Jobs carry `tenantId` and are re-authorized in the worker; private subnets, TLS, AUTH | The AUTH token gives read access to every clinic's queued payloads |
+| Logs | Application scrubbing plus the CloudWatch Logs data-protection policy (`modules/log-protection`) | A CloudWatch reader sees operational data across clinics |
+| Backups | Whole-database snapshots | A restore restores every clinic; restore only into production |
 
-- **Encryption at rest:** RDS, snapshots, S3, ElastiCache, CloudWatch Logs, SQS and Secrets Manager all use the env CMK. ALB/CloudTrail log buckets use SSE-S3 (the ALB log delivery requirement) or KMS.
-- **In transit:** TLS end to end, including Postgres (verify-full against the RDS CA) and Redis (`rediss`).
-- **Logs:**
-  - `TYPEORM_LOGGING=true` is refused in production by the app.
-  - RDS logs have `log_parameter_max_length=0`.
-  - ALB access logs may contain query strings (e.g. search terms): private bucket, 30-day expiry.
-  - WAF logs redact cookies/authorization.
-  - AI prompts are not logged by the platform.
-- **Retention:**
-  - CloudWatch 30 days (prod), 14 (staging); ALB/WAF logs 30 days; CloudTrail 365 days.
-  - S3 noncurrent versions 30 days.
-  - RDS PITR 14 days.
-  - **Clinical record retention is a legal decision** (KSA MoH/PDPL). No lifecycle expiry on current objects until it's defined.
-- **Residency (decision D-1, blocking):** `me-central-1` is outside KSA, as is Railway today. Confirm with counsel before go-live that hosting health data in the UAE, and (if enabled) DR copies in the selected DR region, meets PDPL/sector rules. Re-evaluate when the KSA region is GA. This is not legal advice. The boundary, its controls and the open decisions are in `DATA-RESIDENCY.md`, `AWS-SECURITY.md` and `Ziyarati-back/infra/docs/DATA-RESIDENCY.md (Part E)`; the release gate is `compliance/production-gate.yaml`.
-- **Deletion:** there is no tenant-delete code path today (P0.7). Offboarding needs a defined runbook: DB rows + `s3 rm --recursive s3://…/<tenantId>/` + versions + backups age out after 14 days.
+**Staging** uses **synthetic data only**. Never restore production data into it. It shares the AWS account with production, but has its own VPC, cluster, database and secrets (`zt-staging-*`). It lives on a subdomain of the production domain, so production cookies scoped to the parent domain reach staging hosts. The mitigations are:
+- staging cookies are host-only;
+- test in a browser profile that is not signed in to production;
+- `staging-isolation.spec.ts` pins both rules.
 
-## 7. Security cost vs risk (§30)
+## 6. Data privacy, region and data boundary (decision D-1)
 
-| Control | Security value | Ops value | Cost | Phase | Trigger if deferred |
-|---|---|---|---|---|---|
-| CloudTrail | forensic record of every AWS API call | change history | ~$1–3 | 1 | — |
-| GuardDuty | detects leaked keys, crypto-mining, recon | low noise | $5–25 | 1 | — |
-| KMS CMK | key policy + decrypt audit, crypto-shred | — | ~$1 + requests | 1 | — |
-| WAF | blocks exploit traffic before compute | rate limits | $12–20 | 1 | — |
-| Security Hub + Config | continuous misconfiguration detection | compliance evidence | $20–40 | 2 | month 4 / questionnaire |
-| GuardDuty Malware (S3) | malicious guest uploads | — | $5–20 | 2 | guest uploads in production |
-| Macie | PII discovery in S3 | — | $$ per GB scanned | 3 | data classification requirement |
-| Shield Advanced | DDoS cost protection + DRT | — | $3,000 | ✗ | sustained L7 DDoS |
+**Region (D-1).**
+- The owner confirmed eu-central-1 as the single hosting region on 2026-10-08, and for staging on 2026-11-10.
+- Every plan for another region fails closed.
+- **Whether hosting health data outside KSA meets PDPL and sector rules is a legal question that remains open.** Analysis and transfer conditions: [DATA-RESIDENCY.md](DATA-RESIDENCY.md).
+- A DR copy region is a separate approval: [DR-REGION-DESIGN.md](DR-REGION-DESIGN.md).
 
-## 8. Pre-completion verification checklist (§47)
+**Encryption.**
+- At rest: RDS and its snapshots, S3, ElastiCache, CloudWatch Logs, SQS and Secrets Manager use the environment CMK. National-id fields are additionally field-encrypted in the app under the patient-identifiers key.
+- In transit: TLS end to end, including Postgres (verify-full against the RDS CA) and Valkey (`rediss://`).
 
-Items marked **[TF-test]** are asserted by `terraform test` (mocked provider; see TERRAFORM.md). Items marked **[runtime]** can only be proven against a real account, and they are **not yet proven**.
+**Logs.**
+- The app refuses `TYPEORM_LOGGING=true` in production.
+- RDS uses `log_parameter_max_length = 0`.
+- WAF logs redact cookies and the authorization header.
+- AI prompts are not logged.
+- The CloudWatch Logs data-protection policy masks e-mail addresses, Saudi mobile numbers, national-id patterns, JWTs and presigned signatures.
 
-- [ ] No AWS credentials in git: `git grep -nE "AKIA[0-9A-Z]{16}|aws_secret_access_key"` → none **[done in this change]**
-- [ ] No secrets in Docker image: `.dockerignore` excludes `.env*`; image contains no `.env` **[runtime: `docker run --rm img ls -a /app`]**
-- [ ] RDS `publicly_accessible=false`, data subnets without IGW route **[TF-test]**
-- [ ] Redis only in data subnets, SG from app SGs only **[TF-test]**
-- [ ] S3 BPA ×4, BucketOwnerEnforced, TLS-only policy **[TF-test]**
-- [ ] No `0.0.0.0/0` ingress except ALB 80/443 **[TF-test]**
-- [ ] TLS: ALB 443 policy TLS1.3/1.2; 80 → redirect; `rds.force_ssl=1`; Redis transit encryption **[TF-test]**
-- [ ] IAM least privilege: no `*` actions on task roles **[TF-test]**
-- [ ] Tenant isolation preserved: no app code path changed except the provider adapters **[this change]**
-- [ ] Logs free of PHI: sample 1 h of prod logs after cutover **[runtime]**
-- [ ] Webhook signatures verified: Meta HMAC, Tap HMAC, SES via IAM/SQS **[code]**
-- [ ] Payment webhooks idempotent: event-id dedupe + UNIQUE **[code]**; REL-002/005 still open **[payments gate]**
-- [ ] SES credentials not exposed: none exist (task role) **[code]**
+**Retention** [TF-defined]:
+
+| Data | Retention |
+|---|---|
+| Application log groups | 30 days (`log_retention_days` default) |
+| CloudTrail | 365 days |
+| RDS point-in-time recovery and AWS Backup | 35 days |
+| Valkey snapshots | 7 days |
+| Application data (by policy) | [RETENTION-POLICY.md](RETENTION-POLICY.md) |
+
+**Clinical-record retention is a legal decision.** The uploads bucket has no expiry on current objects until that decision is made (`modules/s3-uploads/main.tf`).
+
+**Deletion and off-boarding.**
+- `npm run tenant:offboard` and the data-subject erasure in `data-governance` delete rows and S3 objects. The worker holds the version-purge permission (§2).
+- Backups age out on their retention schedule.
+
+## 7. Detection and alerting [TF-defined]
+
+`modules/account-baseline` creates:
+- a CloudTrail organisation-style trail with log-file validation, KMS and S3 data events on uploads, plus a security trail feeding CloudWatch metric filters (the `sec-*` alarms);
+- GuardDuty with ECS runtime monitoring; findings of severity 7 or more page;
+- Security Hub with the AWS Foundational standard;
+- AWS Config;
+- Inspector enhanced scanning for ECR;
+- IAM Access Analyzer;
+- account-level S3 public-access block, EBS encryption by default, and the IAM password policy.
+
+EventBridge security rules mail on changes to KMS, the trail, the backup vault, RDS deletion or deletion protection, S3 bucket policy, secret deletion and security-group ingress.
+
+Network detection: VPC flow logs (REJECT, plus ACCEPT on the data subnets), a data-subnet network ACL, and a DNS Firewall for tunnelling, DGA and managed threat lists, in `ALERT` mode (`modules/network/defense_in_depth.tf`).
+
+Alert routing (email severity, the paging topic) is described in [ARCHITECTURE.md §10](ARCHITECTURE.md#10-monitoring-and-alerting).
+
+## 8. Control map (where each boundary control lives)
+
+| Control | Module or file | Test |
+|---|---|---|
+| Region allow-list; region must be a member | `modules/platform/variables.tf`, environment `variables.tf` | `platform.tftest.hcl` |
+| Backup copy only to approved destinations | `platform` `approved_dr_destinations` | `platform.tftest.hcl` |
+| No region literals and no replication, multi-region, CloudFront or Bedrock constructs in source | `infra/scripts/region-gate.sh` | CI `static` |
+| Single-region KMS keys | `modules/kms`, `modules/backup` | `kms.tftest.hcl`, `backup.tftest.hcl` |
+| S3: public access blocked, TLS-only, CMK, versioning, replication denied | `modules/s3-uploads` | `s3.tftest.hcl` |
+| RDS: CMK, not public, TLS forced | `modules/rds` | `rds.tftest.hcl` |
+| Valkey: transit and at-rest encryption, Multi-AZ failover, no global datastore | `modules/elasticache` | `elasticache.tftest.hcl` |
+| Secrets: no replicas | `modules/secrets` | `secrets.tftest.hcl` |
+| Organisation SCPs [PLANNED] | `modules/org-guardrails` | `policies.tftest.hcl`, `org-guardrails.tftest.hcl`, `scp-semantics.test.cjs` |
+| CloudWatch Logs data protection | `modules/log-protection` | module tests |
+| AWS API calls over PrivateLink instead of NAT (**off**: `enable_interface_endpoints = false`) | `modules/network/interface_endpoints.tf` | `network.tftest.hcl` |
+| Least-privilege task roles (API ≠ worker) | `modules/ecs/iam.tf` | `ecs.tftest.hcl` |
+| Production release gate | `compliance/production-gate.yaml`, `infra/scripts/production-gate.cjs` | `production-gate.test.cjs` |
+| Destructive-plan guard | `infra/scripts/tf-plan-guard.cjs` | its tests; see [APPLY-LOG.md](APPLY-LOG.md) |
+
+## 9. Not proven, or open
+
+| Item | State |
+|---|---|
+| SCPs applied to the organisation | Not applied |
+| Break-glass role with MFA | Runbook item, not provisioned |
+| External penetration test | Scope drafted, not approved (`archive/PENTEST-SCOPE-2026-11.md`) |
+| `enable_ses` toggle (residency plan T19) | Not implemented; the SES module is always created |
+| Default tags `DataClass` / `Residency` (T18) | Partial: `DataClassification` and `Region` are present |
+| Task start under SCPs, a real RDS PITR restore, SES sending under the endpoint policy | Provable only in a real account. Restore testing is defined (`enable_backup_restore_testing`); its results are not recorded here. |
+| Live state equals Terraform | Use the nightly drift job (`terraform.yml`) and a reviewed `terraform plan`. This document does not assert it. |

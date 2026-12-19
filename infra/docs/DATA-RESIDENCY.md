@@ -39,7 +39,7 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
   period, breach-notification deadline) is open. **No DPA, SCC, transfer-risk assessment or subprocessor list for
   any provider is held in this repository.**
 
-### A.2 Verified facts (live account, 2026-10-15)
+### A.2 Verified facts (live account, 2026-10-15; not re-checked since; later Terraform changes are in ARCHITECTURE.md)
 
 | Area | Fact | How verified |
 |---|---|---|
@@ -85,17 +85,17 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
 | SES delivery to a real inbox | Not verified in this review |
 | `me-south-1` | Not inventoried: every endpoint timed out from the operator machine |
 
-### A.5 Code and register drift (documentation cannot fix these)
+### A.5 Code and register drift (re-checked 2026-12-19 against the code)
 
-- `src/modules/data-governance/subprocessor-register.ts` (source of the generated `SUBPROCESSORS.md` table) still
-  lists **Railway, Cloudflare R2 and Resend as `active`** and **AWS as `planned`**. That contradicts A.2.
-  `SUBPROCESSORS.md` therefore also still says so until the register is changed.
-- The code still contains the R2 and Resend paths, and **`STORAGE_PROVIDER` defaults to `r2`** in
-  `src/config/env.validation.ts`. Production is safe only because the task definition sets `s3`; a deployment that
-  omits the variable would select R2. Variables `R2_*` remain in the schema.
-- Comments in `src/` and `.env.example` still describe Railway. These are documentation-level and do not change behaviour.
-- The running RDS and ElastiCache sizes differ from `terraform.tfvars` (see the pending plan). Region and encryption
-  facts above are unaffected.
+The drift recorded on 2026-10-15 has been fixed in code:
+- `src/modules/data-governance/subprocessor-register.ts` now lists Railway, Cloudflare R2 and Resend as `legacy` and AWS as `active`. The generated `SUBPROCESSORS.md` table follows.
+- `STORAGE_PROVIDER` accepts only `s3`, and no `R2_*` variable remains in `src/config/env.validation.ts`.
+- Env validation **refuses** a leftover Resend secret; SES is the only email transport.
+
+Still open:
+- Amazon SES has no register row of its own (see `SUBPROCESSORS.md`).
+- Deletion evidence for the legacy providers is still missing (A.4).
+- Running resource sizes may differ from `terraform.tfvars` until the next reviewed apply. The current Terraform values are in [ARCHITECTURE.md](ARCHITECTURE.md), and the last apply is recorded in [APPLY-LOG.md](APPLY-LOG.md).
 
 ### A.6 Related files kept separate
 
@@ -323,7 +323,7 @@ the official text.
 | Data minimisation | AI minimiser, vision gate, WhatsApp/e-mail policy, job-payload redaction, log scrubbing | Part D F6–F15 | Batch guard covers the chat endpoint only; queued payloads already in Redis; DLQ `originalData` kept un-minimised for replay and expires on a stamped deadline |
 | Transfers | Register, egress allow-list test, per-flow feature flags | `SUBPROCESSORS.md` | **No DPA, SCC or risk assessment for any processor** (Part F). The platform itself is a transfer to Frankfurt (L2) |
 | Access control | Tenant isolation, RBAC, platform-admin audit | application | D4 read-audit status `CV` |
-| Security | Encryption at rest and in transit, WAF, GuardDuty, CloudTrail, private subnets (**deployed**, A.2) | `AWS-SECURITY.md` | SCPs not applied (no Organization); penetration test not done |
+| Security | Encryption at rest and in transit, WAF, GuardDuty, CloudTrail, private subnets (**deployed**, A.2) | `SECURITY.md` §8 (control map) | SCPs not applied (no Organization); penetration test not done |
 | Data-subject rights | Request intake, export, erase, restrict, close; evidence record | `privacy/requests` | Statutory time limits and identity-verification rules (`OV`) |
 | Retention and deletion | Retention engine with no built-in values; patient erase; tenant offboarding | `RETENTION-POLICY.md` | L12; backups, Redis and processor copies are not reached by deletion; **deletion from former hosts not evidenced** |
 | Breach handling | Runbook scaffold | `INCIDENT-RESPONSE.md` | Notification deadline and recipients (`OV`/`LC`); contacts; an exercise |

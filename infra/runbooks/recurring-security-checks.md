@@ -1,6 +1,6 @@
 # Recurring security checks (T-402)
 
-Owner: the named security owner in `compliance/production-gate.yaml`. Record each run (date, who, result) in `docs/security/check-log.md`.
+Owner: the named security owner in `compliance/production-gate.yaml`. Record each run (date, who, result) in `infra/runbooks/security-check-log.md` (create it on the first run; `docs/security/` was archived on 2026-12-19).
 Every command below is read-only unless it says otherwise. Production is only ever read from here.
 
 ## Automated (no action unless a check goes red)

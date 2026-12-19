@@ -7,7 +7,7 @@
 > | Kind | What it covers | Where |
 > |---|---|---|
 > | Documented implementation | the design, cost model and lifecycle | §1–§9 |
-> | Verified configuration | Terraform root, `staging-power.sh` and its offline tests, `staging-power.yml` | checked against the code on 2026-12-10 (static only) |
+> | Verified configuration | Terraform root, `staging-power.sh` and its offline tests, `staging-power.yml` | checked against the code on 2026-12-10 and re-checked 2026-12-19 (static only: same account as production, schedule every 6 h, `STAGING_MAX_HOURS` default 8) |
 > | Operational status (running or stopped **now**) | **not recorded in this document** | ask AWS: `bash infra/scripts/staging-power.sh status` (read-only) |
 >
 > Staging is designed to be **stopped when idle**, with an 8-hour auto-stop, but that guard runs from GitHub only once
@@ -174,7 +174,7 @@ Multi-AZ and DR assessments.
 
 **Plan review (read-only, local state, no remote write).** `terraform plan`: **226 to add, 0 to change, 0 to destroy**, 15 data reads. Every name is `zt-staging-*` or `ziyaratech-staging/backend`; the only account id is <account-id>; no production resource is referenced. Created: VPC, subnets, 1 NAT, ALB + WAF, RDS `db.t4g.micro` single-AZ encrypted private (7-day backups, no deletion protection), Valkey 1 node, ECS cluster with API and worker, 3 S3 buckets, 1 KMS key, 3 secrets, ECR, SES identity, 8 IAM roles. First plan produced 68 CloudWatch alarms ($6.80/month), a Route 53 health check and account-wide duplicate security alerts; staging now sets `minimal_alarms`, no external health check and no account-wide event rules, leaving 4 alarms. Default behaviour of the shared modules is unchanged (monitoring tests 8/8, platform 22/22).
 
-**IAM review.** The 8 roles are task, execution, migrate, ops-execution, backup, RDS-monitoring and `zt-staging-github-deploy`. The deploy role trusts only `repo:muhamedhalim/Ziyarati-back:environment:staging` through the existing OIDC provider and can push to the staging ECR repository, register task definitions, update the staging cluster and pass only the staging task roles. Applying needs an identity that can create all of the above; today that is the `ziyarati-terraform` admin user. A least-privilege apply role (`STAGING_TF_ROLE_ARN`) is still to be designed and is not required for the first apply from your shell.
+**IAM review.** The 8 roles are task, execution, migrate, ops-execution, backup, RDS-monitoring and `zt-staging-github-deploy`. The deploy role trusts only `repo:<owner>/<repo>:environment:staging` through the existing OIDC provider and can push to the staging ECR repository, register task definitions, update the staging cluster and pass only the staging task roles. Applying needs an identity that can create all of the above; today that is the `ziyarati-terraform` admin user. A least-privilege apply role (`STAGING_TF_ROLE_ARN`) is still to be designed and is not required for the first apply from your shell.
 
 **Cost (list price, rounded).** Stopped: RDS storage 2.7 + KMS keys 2.0 + secrets 1.6 + S3/ECR/logs 0.8 + alarms 0.4 + Route 53 zone 0.5 = **about $8/month**. Running: about $0.215/hour. 10 hours ≈ **$10**, 40 hours ≈ **$17**. The $20 ceiling is reached at roughly 55 running hours per month; the 8-hour guard caps one forgotten session at about $1.70.
 

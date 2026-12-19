@@ -3,6 +3,8 @@
 **Status (2026-11-23, SIA-19):** code complete, unit-tested, and the purge path is deployed (production runs the worker processor). `restrict_api_version_purge = true` is now **set in production tfvars** and wired through `environments/production/main.tf`, but **not applied**. The apply is the owner's, inside a window, with steps 3, 6 and 7 below run around it. `storage-purge.boundary.spec.ts` proves no API code path calls `purgeObject` / `purgeTenantPrefix`. Rollback: `false` + apply.
 Do not switch it on until every box below is ticked with evidence.
 
+> **Status refresh 2026-12-19.** `restrict_api_version_purge = true` is in the production tfvars, and [APPLY-LOG.md](APPLY-LOG.md) records "API version-purge restriction" in the production apply of **2026-11-24** (07:26–07:34). The "not applied" status line above is therefore superseded. Whether the checklist steps around the apply were run, and with what evidence, is not recorded here. The live API task-role policy was not re-read on 2026-12-19.
+
 ## What changed
 
 | Flow | Before | Now |

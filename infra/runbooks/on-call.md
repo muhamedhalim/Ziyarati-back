@@ -68,7 +68,7 @@ Follow-ups: <ticket / date>
 
 **Tabletop (30 min, no AWS changes).** Walk through: (1) the 5xx alarm fires at 02:00 and the only operator is asleep:
 who sees it, how, what do they do; (2) a clinic reports another clinic's data on screen; (3) the database is gone.
-Record gaps in the incident log template and fix the contacts table. File the record under `docs/infrastructure/`.
+Record gaps in the incident log template and fix the contacts table. File the record as `infra/runbooks/on-call-drill-YYYY-MM-DD.md`.
 
 **Staging game day.** Start staging (`infra/scripts/staging-power.sh`), then in this order, one at a time, recording
 detection time and recovery time: stop one API task; force a Valkey failover; kill the worker; block the canary

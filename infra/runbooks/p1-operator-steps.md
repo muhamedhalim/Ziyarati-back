@@ -32,7 +32,7 @@ evidence SEC-06 asks for.
 - `aws backup list-recovery-points-by-backup-vault --backup-vault-name zt-production-isolated` shows a point after the next 00:30 UTC run.
 - `aws rds describe-db-instances --db-instance-identifier zt-production-pg --query 'DBInstances[0].MultiAZ'` is `true`.
 - `aws ecs describe-tasks` after the next deploy shows tasks in at least two Availability Zones (REL-02).
-- Run the alert fire test (`docs/infrastructure/ZIYARATECH_INFRASTRUCTURE_IMPLEMENTATION_PLAN.md`, OPS-04 section) with
+- Run the alert fire test (`docs/archive/infrastructure/ZIYARATECH_INFRASTRUCTURE_IMPLEMENTATION_PLAN.md`, OPS-04 section; local archive) with
   `aws cloudwatch set-alarm-state` on one alarm of each family and record who received it.
 - WAF rate rules (P1-9): follow `waf-rate-rules-review.md`; do not flip `waf_rate_rules_block` before the 14-day review.
 

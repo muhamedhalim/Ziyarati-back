@@ -190,5 +190,5 @@ makes a duplicate delivery harmless). That fix is application code and needs the
 
 ## R3. PostgreSQL 18
 
-Not a switch: see `infra/docs/POSTGRESQL-18-UPGRADE.md` §7 (staging rehearsal) — blocked first on the instance-class
+Not a switch: see `infra/docs/archive/POSTGRESQL-18-UPGRADE.md` §7 (staging rehearsal) — blocked first on the instance-class
 check in §2 of that document.

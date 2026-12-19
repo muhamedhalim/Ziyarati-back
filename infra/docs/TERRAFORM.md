@@ -1,5 +1,7 @@
 # Terraform (N, §21–24)
 
+> Layout re-checked against `infra/terraform` on 2026-12-19. Current infrastructure values are in [ARCHITECTURE.md](ARCHITECTURE.md); the record of real applies is [APPLY-LOG.md](APPLY-LOG.md).
+
 ## 1. Layout
 
 ```
@@ -18,16 +20,21 @@ infra/terraform/
     elasticache/              # Valkey 8, cluster-mode disabled, noeviction, TLS + AUTH
     s3-uploads/               # private, SSE-KMS, versioned, TLS-only, account-only
     ses/                      # identity/DKIM/MAIL FROM, config set, SNS → SQS (+DLQ)
-    secrets/                  # database-url, redis-url, app (JSON) containers
+    secrets/                  # database-url, database-url-runtime, redis-url, app (JSON) containers
     ecs/                      # cluster, roles, task defs (api/worker/migrate/psql), services, autoscaling
     monitoring/               # alarm catalogue, log metric filters, dashboard, Route 53 health check
-    account-baseline/         # CloudTrail, GuardDuty(+EventBridge), Access Analyzer, Budgets, Anomaly
-    backup/                   # optional cross-region RDS copy (decision D-1)
+    account-baseline/         # CloudTrail, GuardDuty(+runtime, EventBridge), Security Hub, Config, Inspector,
+                              # Access Analyzer, Budgets, security log alarms
+    backup/                   # AWS Backup: RDS + S3 plans, vault lock, air-gapped vault, restore testing,
+                              # optional DR-region copy (off: dr_backup_region = "")
+    db-access/                # SSM bastion for operator database access (no public endpoint)
+    log-protection/           # CloudWatch Logs data-protection policy (masks PII patterns)
     github-deploy/            # keyless CI deploy role
     org-guardrails/           # SCPs for the data boundary (residency plan T14) — applied ONCE from the
                               # management account, never from a workload root; policies/ is provider-free
   environments/
-    staging/                  # thin root: providers, backend, tfvars
+    staging/                  # thin root: providers, backend, tfvars (on-demand; see STAGING-ON-DEMAND.md)
+    staging-state/            # state bucket for the staging root
     production/
     org-guardrails/           # management-account root for the SCPs (all-empty tfvars until the rollout)
   testing/aws/aws.tfmock.hcl  # shared mock data for `terraform test`

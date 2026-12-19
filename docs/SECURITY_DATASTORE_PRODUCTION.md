@@ -1,6 +1,6 @@
 # Production datastore authentication (ZT-H03)
 
-**Status**: operational documentation. No code change. No credential, connection string,
+**Status**: operational procedure (verification steps), refreshed 2026-12-19 (see §2). No credential, connection string,
 hostname or other deployment value is recorded here — this document describes what to verify,
 never what the values are.
 
@@ -30,10 +30,15 @@ Production PostgreSQL and Redis MUST use:
 - **Encrypted transport** — TLS/SSL for both PostgreSQL and Redis connections in any production
   or production-adjacent environment.
 
-This document does not — and must not — assert what the actual production values are. No
-deployment configuration exists in either repository (confirmed during 008's Phase 0 review and
-re-confirmed here), so there is nothing to inspect from inside the codebase; the verification
-below is something an operator runs against the real deployed instances.
+This document does not, and must not, assert what the actual production values are.
+
+**Update 2026-12-19.** When this document was written, no deployment configuration existed in either repository. Since then the AWS deployment has been defined in `infra/terraform`, so the requirements above are now **TF-defined** [VERIFIED in code]:
+- RDS sets `rds.force_ssl` (`modules/rds/main.tf`), and the master password is RDS-managed.
+- Valkey requires TLS (`transit_encryption_mode = "required"`) and an AUTH token (`modules/elasticache/main.tf`).
+- The connection strings live in Secrets Manager (`zt/<env>/database-url`, `zt/<env>/redis-url`) and are never in git.
+- At boot in production, the application refuses to start unless exactly one of `DB_SSL_CA` and `DB_SSL_CA_CERT` is set (`src/config/env.validation.ts`). Database TLS therefore always validates the server certificate.
+
+Whether the running instances match is still a runtime question. The procedure below is how an operator proves it ([NOT VERIFIED] on 2026-12-19). The wider picture is in [SECURITY.md](SECURITY.md) and [../infra/docs/SECURITY.md](../infra/docs/SECURITY.md).
 
 ## 3. Verification procedure
 
