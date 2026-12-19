@@ -21,7 +21,11 @@ import {
   toE164,
 } from '../../common/utils/phone.util';
 import { containsPattern } from '../../common/utils/like.util';
-import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
+import {
+  StaffScopeService,
+  type PatientReadScope,
+} from '../../core/staff-scope/staff-scope.service';
+import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
@@ -891,7 +895,14 @@ export class CustomerService {
    * `offset` (R-10). `getManyAndCount()` still hydrates full `Customer`
    * entities, so the response shape is unchanged.
    */
-  async list(tenantId: string, query: QueryCustomersDto) {
+  async list(
+    tenantId: string,
+    query: QueryCustomersDto,
+    scope: PatientReadScope = { confined: false },
+  ) {
+    if (scope.confined && !scope.staffId) {
+      return { data: [], total: 0, page: query.page, limit: query.limit };
+    }
     const tenantFk = this.fk(this.customers, 'tenant');
     const qb = this.customers
       .createQueryBuilder('c')
@@ -903,9 +914,43 @@ export class CustomerService {
     if (query.isActive !== undefined) {
       qb.andWhere('c.is_active = :isActive', { isActive: query.isActive });
     }
+    if (scope.confined) {
+      const own = this.ownPatientFilter('c.id', tenantId, scope.staffId!);
+      qb.andWhere(own.sql, own.params);
+    }
 
     const [data, total] = await qb.getManyAndCount();
     return { data, total, page: query.page, limit: query.limit };
+  }
+
+  /**
+   * The ONE SQL rule for "a patient `staffId` has an appointment with" — the
+   * read-side twin of `StaffScopeService.hasAppointmentWithCustomer` (any
+   * status, soft-deleted appointments excluded), applied in-query so list
+   * totals and pagination are computed over the confined set, never filtered
+   * after the fact. Column names come from entity metadata (R-11).
+   */
+  private ownPatientFilter(
+    customerIdExpr: string,
+    tenantId: string,
+    staffId: string,
+  ): { sql: string; params: Record<string, string> } {
+    const meta = this.customers.manager.connection.getMetadata(Appointment);
+    const col = (property: string) => {
+      const name = meta.findRelationWithPropertyPath(property)?.joinColumns[0]
+        ?.databaseName;
+      if (!name) throw new Error(`Appointment.${property} has no join column`);
+      return name;
+    };
+    return {
+      sql:
+        `EXISTS (SELECT 1 FROM "${meta.tableName}" own_a` +
+        ` WHERE own_a."${col('customer')}" = ${customerIdExpr}` +
+        ` AND own_a."${col('tenant')}" = :ownScopeTenantId` +
+        ` AND own_a."${col('staff')}" = :ownScopeStaffId` +
+        ` AND own_a."deleted_at" IS NULL)`,
+      params: { ownScopeTenantId: tenantId, ownScopeStaffId: staffId },
+    };
   }
 
   /** Resolves `property`'s join-column database name from entity metadata —
@@ -927,18 +972,39 @@ export class CustomerService {
    * never logs (route template + `query_keys` names only, LSA-06). Every OR branch spreads `base`, so tenant,
    * active and tag filters apply to a national_id match exactly as to the others.
    */
-  async search(tenantId: string, dto: SearchCustomersDto) {
+  async search(
+    tenantId: string,
+    dto: SearchCustomersDto,
+    scope: PatientReadScope = { confined: false },
+  ) {
+    if (scope.confined && !scope.staffId) {
+      return { data: [], total: 0, page: dto.page, limit: dto.limit };
+    }
     const base: FindOptionsWhere<Customer> = { tenant: { id: tenantId } };
     if (dto.isActive !== undefined) base.is_active = dto.isActive;
     // Tag filter = ANY of the ids. Done as an `id IN (subquery)` rather than a
     // `where` on the joined `tags` relation: the latter also prunes the JOINED
     // rows, so a matched customer came back carrying only the filtered tag(s)
-    // instead of its full tag list.
-    if (dto.tagIds?.length) {
+    // instead of its full tag list. The own-patient confinement rides on the
+    // SAME `id` condition, so every OR branch below inherits it via `base`.
+    const own = scope.confined
+      ? this.ownPatientFilter('{alias}', tenantId, scope.staffId!)
+      : null;
+    if (dto.tagIds?.length || own) {
       base.id = Raw(
         (alias) =>
-          `${alias} IN (SELECT "customerId" FROM customer_tag_relations WHERE "tagId" IN (:...filterTagIds))`,
-        { filterTagIds: dto.tagIds },
+          [
+            ...(dto.tagIds?.length
+              ? [
+                  `${alias} IN (SELECT "customerId" FROM customer_tag_relations WHERE "tagId" IN (:...filterTagIds))`,
+                ]
+              : []),
+            ...(own ? [own.sql.split('{alias}').join(alias)] : []),
+          ].join(' AND '),
+        {
+          ...(dto.tagIds?.length ? { filterTagIds: dto.tagIds } : {}),
+          ...(own?.params ?? {}),
+        },
       );
     }
 
@@ -1099,6 +1165,20 @@ export class CustomerService {
       { id: customerId, tenant: { id: tenantId } },
       { has_health_insurance: hasInsurance },
     );
+  }
+
+  /**
+   * The READ twin of {@link findOneOrThrow} for every sub-resource read
+   * addressed by a patient id (addresses, files, notes, profile, tags): also
+   * applies the ambient principal's own-patient confinement
+   * (`StaffScopeService.assertMayReadPatient`), so a doctor gets the same 404
+   * for another doctor's patient as for a missing one. Writes keep using
+   * `findOneOrThrow` — they are governed by their own permissions/ownership.
+   */
+  async findReadableOrThrow(tenantId: string, id: string): Promise<Customer> {
+    const customer = await this.findOneOrThrow(tenantId, id);
+    await this.staffScope.assertMayReadPatient(tenantId, id);
+    return customer;
   }
 
   /** Bare ownership/existence check — reused by the sub-resource services. */

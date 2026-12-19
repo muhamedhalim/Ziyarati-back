@@ -7,7 +7,12 @@ import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { AppRedisService } from '../../queue/app-redis.service';
 import { TenantContextService } from '../tenant-context/tenant-context.service';
 import { ErrorCode } from '../../common/errors';
-import { PERMISSION, ROLE, ROLE_PERMISSIONS } from '../../rbac/rbac.constants';
+import {
+  PERMISSION,
+  ROLE,
+  ROLE_PERMISSIONS,
+  isPatientReadScopedToOwnStaff,
+} from '../../rbac/rbac.constants';
 import {
   createMockRepository,
   MockRepository,
@@ -339,6 +344,126 @@ describe('StaffScopeService', () => {
       expect(appointments.exists).toHaveBeenCalledWith({
         where: expect.objectContaining({ tenant: { id: 't9' } }),
       });
+    });
+  });
+  // ── Own-patient READ confinement (doctor's Patients page) ───────────────
+
+  describe('isPatientReadScopedToOwnStaff — who is confined', () => {
+    it.each([
+      [ROLE.DOCTOR, true],
+      [ROLE.NURSE, false],
+      [ROLE.OWNER, false],
+      [ROLE.MANAGER, false],
+      [ROLE.BRANCH_MANAGER, false],
+      [ROLE.RECEPTIONIST, false],
+    ])('%s → confined: %s', (role, expected) => {
+      expect(isPatientReadScopedToOwnStaff(perms(role))).toBe(expected);
+    });
+
+    it('a super_admin (role bypass, no literal read_own) is never confined', () => {
+      expect(isPatientReadScopedToOwnStaff([])).toBe(false);
+    });
+
+    it('a custom role with read_own AND crm.customers.manage is not confined (it creates patients with no appointment yet)', () => {
+      expect(
+        isPatientReadScopedToOwnStaff([
+          PERMISSION.APPOINTMENTS_READ_OWN,
+          PERMISSION.CRM_CUSTOMERS_READ,
+          PERMISSION.CRM_CUSTOMERS_MANAGE,
+        ]),
+      ).toBe(false);
+    });
+
+    it('a custom role with crm.customers.read but no appointment slug is not confined (unchanged)', () => {
+      expect(
+        isPatientReadScopedToOwnStaff([PERMISSION.CRM_CUSTOMERS_READ]),
+      ).toBe(false);
+    });
+  });
+
+  describe('resolvePatientReadScope', () => {
+    it("confines a doctor to THEIR OWN StaffProfile", async () => {
+      actAs(perms(ROLE.DOCTOR));
+      staffProfiles.findOne.mockResolvedValueOnce({ id: STAFF_ID });
+      await expect(service.resolvePatientReadScope(TENANT)).resolves.toEqual({
+        confined: true,
+        staffId: STAFF_ID,
+      });
+    });
+
+    it('confines a doctor with no StaffProfile to NOTHING (staffId null — never "unscoped")', async () => {
+      actAs(perms(ROLE.DOCTOR));
+      staffProfiles.findOne.mockResolvedValueOnce(null);
+      await expect(service.resolvePatientReadScope(TENANT)).resolves.toEqual({
+        confined: true,
+        staffId: null,
+      });
+    });
+
+    it.each([ROLE.OWNER, ROLE.NURSE, ROLE.RECEPTIONIST])(
+      '%s is not confined, and no profile lookup is made',
+      async (role) => {
+        actAs(perms(role));
+        await expect(
+          service.resolvePatientReadScope(TENANT),
+        ).resolves.toEqual({ confined: false });
+        expect(staffProfiles.findOne).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a request with no principal is not confined', async () => {
+      actAs(null);
+      await expect(service.resolvePatientReadScope(TENANT)).resolves.toEqual({
+        confined: false,
+      });
+    });
+  });
+
+  describe('assertMayReadPatient', () => {
+    it("lets a doctor read a patient they have an appointment with (queried by tenant + own staff + patient)", async () => {
+      actAs(perms(ROLE.DOCTOR));
+      staffProfiles.findOne.mockResolvedValueOnce({ id: STAFF_ID });
+      appointments.exists.mockResolvedValueOnce(true);
+      await expect(
+        service.assertMayReadPatient(TENANT, 'cust-own'),
+      ).resolves.toBeUndefined();
+      expect(appointments.exists).toHaveBeenCalledWith({
+        where: {
+          tenant: { id: TENANT },
+          staff: { id: STAFF_ID },
+          customer: { id: 'cust-own' },
+        },
+      });
+    });
+
+    it("refuses ANOTHER doctor's patient with the same NOT_FOUND a missing patient gets", async () => {
+      actAs(perms(ROLE.DOCTOR));
+      staffProfiles.findOne.mockResolvedValueOnce({ id: STAFF_ID });
+      appointments.exists.mockResolvedValueOnce(false);
+      await expect(
+        service.assertMayReadPatient(TENANT, 'cust-other'),
+      ).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+        message: 'Customer not found',
+      });
+    });
+
+    it('fails CLOSED for a doctor with no StaffProfile, without querying appointments', async () => {
+      actAs(perms(ROLE.DOCTOR));
+      staffProfiles.findOne.mockResolvedValueOnce(null);
+      await expect(
+        service.assertMayReadPatient(TENANT, 'cust-any'),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      expect(appointments.exists).not.toHaveBeenCalled();
+    });
+
+    it('lets unconfined roles through without any query', async () => {
+      actAs(perms(ROLE.NURSE));
+      await expect(
+        service.assertMayReadPatient(TENANT, 'cust-any'),
+      ).resolves.toBeUndefined();
+      expect(staffProfiles.findOne).not.toHaveBeenCalled();
+      expect(appointments.exists).not.toHaveBeenCalled();
     });
   });
 });

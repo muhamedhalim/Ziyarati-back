@@ -89,6 +89,7 @@ describe('read-audit of D4 reads outside the clinical module (P14)', () => {
         ctx(user),
         { record } as never,
         {} as never, // CustomerAiRepliesService — not exercised by the read-audit assertions
+        { assertMayReadPatient: jest.fn().mockResolvedValue(undefined) } as never,
       );
 
     it('is recorded only when the caller was given the health intake', async () => {
@@ -99,6 +100,46 @@ describe('read-audit of D4 reads outside the clinical module (P14)', () => {
     it('is NOT recorded for a caller who was not shown clinical fields', async () => {
       await make(staff).getDetails(CUSTOMER);
       expect(record).not.toHaveBeenCalled();
+    });
+
+    it("a doctor's read of a patient outside their own is refused BEFORE any data is loaded or an access is logged", async () => {
+      const customers = { getDetails: jest.fn() };
+      const notFound = Object.assign(new Error('Customer not found'), {
+        code: 'NOT_FOUND',
+      });
+      const c = new CustomerController(
+        customers as never,
+        ctx(clinician),
+        { record } as never,
+        {} as never,
+        { assertMayReadPatient: jest.fn().mockRejectedValue(notFound) } as never,
+      );
+      await expect(c.getDetails(CUSTOMER)).rejects.toBe(notFound);
+      expect(customers.getDetails).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('list and search pass the caller’s patient scope to the service', async () => {
+      const scope = { confined: true, staffId: 's-1' };
+      const customers = {
+        list: jest.fn().mockResolvedValue({ data: [] }),
+        search: jest.fn().mockResolvedValue({ data: [] }),
+      };
+      const staffScope = {
+        resolvePatientReadScope: jest.fn().mockResolvedValue(scope),
+      };
+      const c = new CustomerController(
+        customers as never,
+        ctx(clinician),
+        { record } as never,
+        {} as never,
+        staffScope as never,
+      );
+      await c.list({ page: 1, limit: 10 } as never);
+      await c.search({ page: 1, limit: 10 } as never);
+      expect(staffScope.resolvePatientReadScope).toHaveBeenCalledWith(TENANT);
+      expect(customers.list).toHaveBeenCalledWith(TENANT, expect.anything(), scope);
+      expect(customers.search).toHaveBeenCalledWith(TENANT, expect.anything(), scope);
     });
 
     it('a super admin is treated as having clinical access, as the permission guard does', async () => {

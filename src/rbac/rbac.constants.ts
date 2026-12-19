@@ -862,6 +862,38 @@ export function isStatusWriteScopedToOwnStaff(
 }
 
 /**
+ * THE definition of "this principal may READ only its OWN patients" — the
+ * patient-record sibling of {@link isScopedToOwnStaff}. A patient is "own"
+ * when the caller's StaffProfile has at least one appointment with them (the
+ * relationship `StaffScopeService` derives; a doctor cannot mint it).
+ *
+ * The rule: holds `appointments.read_own` and NEITHER tenant-wide
+ * `appointments.read` nor `crm.customers.manage`. Fail-closed for the doctor,
+ * unchanged for everyone else:
+ *   - doctor (`read_own` + `crm.customers.read`)            → scoped
+ *   - nurse (tenant-wide `appointments.read`)                → NOT scoped
+ *   - owner/manager/branch_manager/receptionist (`read`/`manage`) → NOT scoped
+ *   - super_admin (role bypass, no literal `read_own`)       → NOT scoped
+ *   - a custom role with `crm.customers.read` but no appointment slug → NOT
+ *     scoped (it has no appointments to derive "own" from; narrowing it is a
+ *     product decision, not this predicate's to make)
+ *   - a custom role with `read_own` + `crm.customers.manage` → NOT scoped (it
+ *     creates patients, who have no appointment yet).
+ *
+ * Consumed only through `StaffScopeService.resolvePatientReadScope` /
+ * `assertMayReadPatient` — never a hand-copied check.
+ */
+export function isPatientReadScopedToOwnStaff(
+  permissions: readonly string[],
+): boolean {
+  return (
+    permissions.includes(PERMISSION.APPOINTMENTS_READ_OWN) &&
+    !permissions.includes(PERMISSION.APPOINTMENTS_READ) &&
+    !permissions.includes(PERMISSION.CRM_CUSTOMERS_MANAGE)
+  );
+}
+
+/**
  * The only appointment statuses a caller for whom
  * {@link isStatusWriteScopedToOwnStaff} holds may set — the clinical
  * lifecycle a treating provider drives. Excludes `CONFIRMED` on purpose:
@@ -2618,6 +2650,11 @@ export const ROLE_PERMISSIONS: Record<
   //     this read), and FR-H011 records every clinical read to
   //     `clinical_access_logs` — so browsing IS possible but is no longer
   //     unaccountable. CRM_CUSTOMERS_MANAGE is still NOT granted.
+  //     SUPERSEDED (2026-12-19): browsing is no longer tenant-wide. A doctor
+  //     reads only patients they have an appointment with —
+  //     `isPatientReadScopedToOwnStaff`, enforced server-side by
+  //     `StaffScopeService` on the patient list/search/detail, every patient
+  //     sub-resource read and the clinical timeline/summary (404 otherwise).
   //   - CLINICAL_RECORDS_READ / CLINICAL_RECORDS_MANAGE (T105, FR-H010b) —
   //     the actual clinical-content boundary: structured entries and
   //     CustomerProfile's clinical fields, one gate for both (FR-H010a).

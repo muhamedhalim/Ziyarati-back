@@ -45,6 +45,7 @@ import { RequireAnyPermission } from '../auth/decorators/require-any-permission.
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
@@ -95,6 +96,7 @@ export class ClinicalController {
     private readonly visits: ClinicalVisitService,
     private readonly accessLog: ClinicalAccessLogService,
     private readonly ctx: TenantContextService,
+    private readonly staffScope: StaffScopeService,
   ) {}
 
   private requireActorId(): string {
@@ -134,6 +136,8 @@ export class ClinicalController {
     @Query() query: QueryClinicalTimelineDto,
   ) {
     const tenantId = this.ctx.requireTenantId();
+    // Doctor: own patients only (404 otherwise, like a missing patient).
+    await this.staffScope.assertMayReadPatient(tenantId, customerId);
     const page = await this.timeline.getTimeline(
       tenantId,
       customerId,
@@ -162,6 +166,7 @@ export class ClinicalController {
   @RequirePermissions(PERMISSION.CLINICAL_RECORDS_READ)
   async getSummary(@Param('customerId', ParseUUIDPipe) customerId: string) {
     const tenantId = this.ctx.requireTenantId();
+    await this.staffScope.assertMayReadPatient(tenantId, customerId);
     const summary = await this.timeline.getSummary(tenantId, customerId);
     await this.accessLog.record(
       tenantId,

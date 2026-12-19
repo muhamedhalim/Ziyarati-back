@@ -67,7 +67,7 @@ export class CustomerTagRelationService {
     tenantId: string,
     customerId: string,
   ): Promise<CustomerTagRelation[]> {
-    await this.customers.findOneOrThrow(tenantId, customerId);
+    await this.customers.findReadableOrThrow(tenantId, customerId);
     return this.relations.find({
       where: { customer: { id: customerId } },
       relations: { tag: true },

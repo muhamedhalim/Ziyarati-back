@@ -1120,28 +1120,120 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
       expect((await customerRow(custA)).deleted_at).toBeFalsy();
     });
 
-    it('READS stay clinic-wide (unchanged, FR-H010c): the doctor can open another doctor’s patient, plus the notes/tags/files care context', async () => {
+    it("READS are confined to the doctor's OWN patients: list and search return only patients with an appointment with them", async () => {
       const t = auth(doctorA.token);
-      await request(server())
-        .get(`${API}/crm/customers/${custB}`)
-        .set(...t)
-        .expect(200);
-      await request(server())
+      const list = await request(server())
         .get(`${API}/crm/customers`)
+        .query({ limit: 100 })
         .set(...t)
         .expect(200);
-      await request(server())
-        .get(`${API}/crm/customers/${custA}/notes`)
+      const ids = list.body.data.map((c: { id: string }) => c.id);
+      expect(ids).toEqual([custA]);
+      expect(list.body.total).toBe(1);
+      // Never another doctor's patient, an unlinked patient, a patient whose
+      // only link was soft-deleted, or another clinic's patient.
+      for (const other of [custB, custNone, custSoftDeleted, foreignCust]) {
+        expect(ids).not.toContain(other);
+      }
+
+      // Search matches by name ("Doc …" fixtures) — still confined, and the
+      // tag filter / OR branches cannot widen it.
+      const search = await request(server())
+        .get(`${API}/crm/customers/search`)
+        .query({ q: 'Doc', limit: 100 })
         .set(...t)
         .expect(200);
-      await request(server())
-        .get(`${API}/crm/customers/${custA}/tags`)
-        .set(...t)
+      expect(search.body.data.map((c: { id: string }) => c.id)).toEqual([custA]);
+      expect(search.body.total).toBe(1);
+
+      // Doctor B sees only B's patient — the isolation is symmetric.
+      const listB = await request(server())
+        .get(`${API}/crm/customers`)
+        .query({ limit: 100 })
+        .set(...auth(doctorB.token))
         .expect(200);
-      await request(server())
-        .get(`${API}/crm/customers/${custA}/files`)
+      expect(listB.body.data.map((c: { id: string }) => c.id)).toEqual([custB]);
+    });
+
+    it("another doctor's patient (and an unlinked one) is 404 on the record AND every read sub-resource, like a missing id", async () => {
+      const t = auth(doctorA.token);
+      for (const cust of [custB, custNone, custSoftDeleted]) {
+        for (const path of [
+          '',
+          '/profile',
+          '/addresses',
+          '/notes',
+          '/tags',
+          '/files',
+          `/files/${randomUUID()}`,
+        ]) {
+          const res = await request(server())
+            .get(`${API}/crm/customers/${cust}${path}`)
+            .set(...t);
+          // The scope gate's own refusal (not a downstream "file/profile
+          // not found"), identical to a missing patient.
+          expect({ cust, path, status: res.status, message: res.body.message }).toEqual({
+            cust,
+            path,
+            status: 404,
+            message: 'Customer not found',
+          });
+        }
+        for (const path of ['timeline', 'summary']) {
+          await request(server())
+            .get(`${API}/clinical/patients/${cust}/${path}`)
+            .set(...t)
+            .expect(404);
+        }
+      }
+      // ...and no clinical read of a non-own patient was logged as an access.
+      const logged = await e2e.dataSource.query(
+        `SELECT COUNT(*)::int AS c FROM clinical_access_logs WHERE "customerId" = ANY($1)`,
+        [[custB, custNone, custSoftDeleted]],
+      );
+      expect(logged[0].c).toBe(0);
+    });
+
+    it('OWN patient: the record, its care context and its clinical timeline/summary stay readable', async () => {
+      const t = auth(doctorA.token);
+      for (const path of ['', '/addresses', '/notes', '/tags', '/files']) {
+        await request(server())
+          .get(`${API}/crm/customers/${custA}${path}`)
+          .set(...t)
+          .expect(200);
+      }
+      // No profile row exists yet: the pre-existing "not set" 404 — i.e. the
+      // scope gate PASSED (a refused read says "Customer not found" instead).
+      const profile = await request(server())
+        .get(`${API}/crm/customers/${custA}/profile`)
         .set(...t)
-        .expect(200);
+        .expect(404);
+      expect(profile.body.message).toBe('Profile not set for this customer');
+      for (const path of ['timeline', 'summary']) {
+        await request(server())
+          .get(`${API}/clinical/patients/${custA}/${path}`)
+          .set(...t)
+          .expect(200);
+      }
+    });
+
+    it('unconfined roles still read EVERY patient of the clinic (no regression): owner, receptionist, nurse', async () => {
+      for (const token of [owner.token, receptionistToken, nurse.token]) {
+        const list = await request(server())
+          .get(`${API}/crm/customers`)
+          .query({ limit: 100 })
+          .set(...auth(token))
+          .expect(200);
+        const ids = list.body.data.map((c: { id: string }) => c.id);
+        for (const cust of [custA, custB, custNone, custSoftDeleted]) {
+          expect(ids).toContain(cust);
+        }
+        expect(ids).not.toContain(foreignCust);
+        await request(server())
+          .get(`${API}/crm/customers/${custB}`)
+          .set(...auth(token))
+          .expect(200);
+      }
     });
 
     it('a foreign clinic’s patient is unreadable: 404', async () => {

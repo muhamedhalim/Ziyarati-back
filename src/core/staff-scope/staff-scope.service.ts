@@ -6,8 +6,21 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { AppRedisService } from '../../queue/app-redis.service';
 import { AppError, ErrorCode } from '../../common/errors';
-import { isStatusWriteScopedToOwnStaff } from '../../rbac/rbac.constants';
+import {
+  isPatientReadScopedToOwnStaff,
+  isStatusWriteScopedToOwnStaff,
+} from '../../rbac/rbac.constants';
 import { TenantContextService } from '../tenant-context/tenant-context.service';
+
+/**
+ * Which patients the ambient principal may read.
+ *  - `confined: false` — every patient of the tenant (unchanged behaviour).
+ *  - `confined: true`  — only patients `staffId` has an appointment with;
+ *    `staffId: null` (no StaffProfile in this tenant) means NONE, never "all".
+ */
+export type PatientReadScope =
+  | { confined: false }
+  | { confined: true; staffId: string | null };
 
 /**
  * Bounds staleness of the own-StaffProfile cache, mirroring
@@ -160,10 +173,58 @@ export class StaffScopeService {
   ): Promise<boolean> {
     const ownStaffId = await this.resolveOwnStaffId(tenantId, userId);
     if (!ownStaffId) return false;
+    return this.staffHasAppointmentWith(tenantId, ownStaffId, customerId);
+  }
+
+  /**
+   * THE read-side patient scope of the ambient principal
+   * (`isPatientReadScopedToOwnStaff`). A request with no principal (worker
+   * job, AI/booking flows) is never confined — those paths do their own
+   * scoping and are not reachable with a doctor's token.
+   */
+  async resolvePatientReadScope(tenantId: string): Promise<PatientReadScope> {
+    const user = this.context.getUser();
+    if (!user || !isPatientReadScopedToOwnStaff(user.permissions)) {
+      return { confined: false };
+    }
+    return {
+      confined: true,
+      staffId: await this.resolveOwnStaffId(tenantId, user.id),
+    };
+  }
+
+  /**
+   * THE read gate for one patient record (and every sub-resource addressed by
+   * it). A confined principal asking for a patient it has no appointment with
+   * gets the SAME `NOT_FOUND "Customer not found"` a missing/foreign id gets,
+   * so another doctor's patient is indistinguishable from a non-existent one.
+   * Unconfined principals pass without a query.
+   */
+  async assertMayReadPatient(
+    tenantId: string,
+    customerId: string,
+  ): Promise<void> {
+    const scope = await this.resolvePatientReadScope(tenantId);
+    if (!scope.confined) return;
+    const owns =
+      !!scope.staffId &&
+      (await this.staffHasAppointmentWith(tenantId, scope.staffId, customerId));
+    if (!owns) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Customer not found',
+      });
+    }
+  }
+
+  private staffHasAppointmentWith(
+    tenantId: string,
+    staffId: string,
+    customerId: string,
+  ): Promise<boolean> {
     return this.appointments.exists({
       where: {
         tenant: { id: tenantId },
-        staff: { id: ownStaffId },
+        staff: { id: staffId },
         customer: { id: customerId },
       },
     });

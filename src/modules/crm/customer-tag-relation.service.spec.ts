@@ -13,12 +13,15 @@ const TENANT = 't1';
 describe('CustomerTagRelationService', () => {
   let service: CustomerTagRelationService;
   let relations: MockRepository;
-  let customers: { findOneOrThrow: jest.Mock };
+  let customers: { findOneOrThrow: jest.Mock; findReadableOrThrow: jest.Mock };
   let tags: { findOneOrThrow: jest.Mock };
 
   beforeEach(async () => {
     relations = createMockRepository();
-    customers = { findOneOrThrow: jest.fn().mockResolvedValue({ id: 'c1' }) };
+    customers = {
+      findOneOrThrow: jest.fn().mockResolvedValue({ id: 'c1' }),
+      findReadableOrThrow: jest.fn().mockResolvedValue({ id: 'c1' }),
+    };
     tags = { findOneOrThrow: jest.fn().mockResolvedValue({ id: 'tag1' }) };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [

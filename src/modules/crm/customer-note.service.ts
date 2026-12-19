@@ -77,7 +77,7 @@ export class CustomerNoteService {
     customerId: string,
     query: PaginationQueryDto,
   ) {
-    await this.customers.findOneOrThrow(tenantId, customerId);
+    await this.customers.findReadableOrThrow(tenantId, customerId);
     const [data, total] = await this.notes.findAndCount({
       where: { customer: { id: customerId }, tenant: { id: tenantId } },
       relations: { user: true },

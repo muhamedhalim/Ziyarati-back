@@ -42,6 +42,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
+import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import { RequireActiveSubscription } from '../entitlements/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../entitlements/decorators/require-feature.decorator';
 import { FeatureKey } from '../entitlements/feature-registry';
@@ -75,6 +76,8 @@ export class CustomerController {
     // Residency plan P14 — reads of D4 data are accounted for (who, which patient, when).
     private readonly accessLog: ClinicalAccessLogService,
     private readonly aiReplies: CustomerAiRepliesService,
+    // Own-patient confinement of list/search/detail reads (doctor).
+    private readonly staffScope: StaffScopeService,
   ) {}
 
   @ApiOperation({
@@ -106,7 +109,7 @@ export class CustomerController {
   @ApiOperation({
     summary: 'List customers',
     description:
-      '**Protected — `crm.customers.read`. Clinic active.** Tenant-scoped, newest first, optional active filter + pagination.',
+      '**Protected — `crm.customers.read`. Clinic active.** Tenant-scoped, newest first, optional active filter + pagination. A caller holding `appointments.read_own` without `appointments.read`/`crm.customers.manage` (doctor) sees only patients they have an appointment with.',
   })
   @ApiOkResponse({ description: 'Paginated customers.' })
   @ApiUnauthorizedResponse({
@@ -120,14 +123,19 @@ export class CustomerController {
   @AllowForPlanReconciliation('customers', 'storageBytes')
   @Get()
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_READ)
-  list(@Query() query: QueryCustomersDto) {
-    return this.customers.list(this.ctx.requireTenantId(), query);
+  async list(@Query() query: QueryCustomersDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.customers.list(
+      tenantId,
+      query,
+      await this.staffScope.resolvePatientReadScope(tenantId),
+    );
   }
 
   @ApiOperation({
     summary: 'Search customers',
     description:
-      '**Protected — `crm.customers.read`. Clinic active.** Partial match on name/email/phone/national ID + optional tag filter, tenant-scoped.',
+      '**Protected — `crm.customers.read`. Clinic active.** Partial match on name/email/phone/national ID + optional tag filter, tenant-scoped. Doctor: own patients only (as for the list).',
   })
   @ApiOkResponse({ description: 'Paginated search results.' })
   @ApiUnauthorizedResponse({
@@ -141,14 +149,19 @@ export class CustomerController {
   @AllowForPlanReconciliation('customers', 'storageBytes')
   @Get('search')
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_READ)
-  search(@Query() query: SearchCustomersDto) {
-    return this.customers.search(this.ctx.requireTenantId(), query);
+  async search(@Query() query: SearchCustomersDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.customers.search(
+      tenantId,
+      query,
+      await this.staffScope.resolvePatientReadScope(tenantId),
+    );
   }
 
   @ApiOperation({
     summary: 'Get customer details',
     description:
-      "**Protected — `crm.customers.read`. Clinic active.** Includes profile, addresses and assigned tags. Another tenant's customer returns 404.",
+      "**Protected — `crm.customers.read`. Clinic active.** Includes profile, addresses and assigned tags. Another tenant's customer returns 404; so does, for a doctor, a patient they have no appointment with.",
   })
   @ApiParam({
     name: 'id',
@@ -187,6 +200,9 @@ export class CustomerController {
       Boolean(user?.roles.includes(ROLE.SUPER_ADMIN)) ||
       Boolean(user?.permissions.includes(PERMISSION.CLINICAL_RECORDS_READ));
     const tenantId = this.ctx.requireTenantId();
+    // A doctor reads only patients they have an appointment with — another
+    // doctor's patient is the same 404 as a missing one.
+    await this.staffScope.assertMayReadPatient(tenantId, id);
     const details = await this.customers.getDetails(
       tenantId,
       id,

@@ -15,7 +15,7 @@ const CUSTOMER = 'c1';
 describe('CustomerFileService', () => {
   let service: CustomerFileService;
   let files: MockRepository;
-  let customers: { findOneOrThrow: jest.Mock };
+  let customers: { findOneOrThrow: jest.Mock; findReadableOrThrow: jest.Mock };
   let storage: {
     upload: jest.Mock;
     getSignedDownloadUrl: jest.Mock;
@@ -42,7 +42,10 @@ describe('CustomerFileService', () => {
     (files as any).manager = {
       transaction: jest.fn(async (cb: (m: unknown) => Promise<unknown>) => cb(txManager)),
     };
-    customers = { findOneOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }) };
+    customers = {
+      findOneOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }),
+      findReadableOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }),
+    };
     storage = {
       upload: jest.fn().mockResolvedValue({
         storageKey: `${TENANT}/customer-file/x.pdf`,
@@ -140,6 +143,20 @@ describe('CustomerFileService', () => {
   });
 
   describe('getMetadata', () => {
+    it("checks the patient is readable by the caller (doctor own-patient scope) before loading the file", async () => {
+      const refused = Object.assign(new Error('Customer not found'), { code: ErrorCode.NOT_FOUND });
+      customers.findReadableOrThrow.mockRejectedValueOnce(refused);
+      await expect(service.getMetadata(TENANT, CUSTOMER, 'f1')).rejects.toBe(refused);
+      expect(customers.findReadableOrThrow).toHaveBeenCalledWith(TENANT, CUSTOMER);
+      expect(files.findOne).not.toHaveBeenCalled();
+    });
+
+    it('the file list goes through the same read gate', async () => {
+      const refused = Object.assign(new Error('Customer not found'), { code: ErrorCode.NOT_FOUND });
+      customers.findReadableOrThrow.mockRejectedValueOnce(refused);
+      await expect(service.list(TENANT, CUSTOMER, { page: 1, limit: 10 } as any)).rejects.toBe(refused);
+    });
+
     it('throws for an unknown file', async () => {
       files.findOne.mockResolvedValueOnce(null);
       await expect(service.getMetadata(TENANT, CUSTOMER, 'x')).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });

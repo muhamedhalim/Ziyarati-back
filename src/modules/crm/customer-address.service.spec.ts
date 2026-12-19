@@ -13,11 +13,14 @@ const CUSTOMER = 'c1';
 describe('CustomerAddressService', () => {
   let service: CustomerAddressService;
   let addresses: MockRepository;
-  let customers: { findOneOrThrow: jest.Mock };
+  let customers: { findOneOrThrow: jest.Mock; findReadableOrThrow: jest.Mock };
 
   beforeEach(async () => {
     addresses = createMockRepository();
-    customers = { findOneOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }) };
+    customers = {
+      findOneOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }),
+      findReadableOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }),
+    };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         CustomerAddressService,

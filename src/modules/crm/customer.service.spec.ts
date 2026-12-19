@@ -1250,6 +1250,100 @@ describe('CustomerService', () => {
       const arg = customers.findAndCount.mock.calls[0][0];
       expect(Array.isArray(arg.where)).toBe(false);
     });
+
+    // ── Own-patient confinement (doctor) ──────────────────────────────────
+    describe('confined to own patients', () => {
+      const STAFF = 'staff-own';
+      const confined = { confined: true as const, staffId: STAFF };
+      beforeEach(() => {
+        // Appointment FK columns, resolved from entity metadata like the
+        // tenant FK above (real names: appointments."customerId"/"tenantId"/"staffId").
+        (customers as unknown as { manager: { connection: unknown } }).manager.connection = {
+          getMetadata: () => ({
+            tableName: 'appointments',
+            findRelationWithPropertyPath: (path: string) => ({
+              joinColumns: [{ databaseName: `${path}Id` }],
+            }),
+          }),
+        };
+      });
+
+      it('list narrows IN THE QUERY to patients with an appointment with the own staff (so total + pages are confined too)', async () => {
+        const qb = mockList([{ id: 'own' }], 1);
+        await service.list(TENANT, { page: 1, limit: 10 } as any, confined);
+        const own = qb.andWhere.mock.calls.find(([sql]) =>
+          /EXISTS/.test(String(sql)),
+        );
+        expect(own).toBeDefined();
+        const [sql, params] = own!;
+        expect(sql).toContain('FROM "appointments" own_a');
+        expect(sql).toContain('own_a."customerId" = c.id');
+        expect(sql).toContain('own_a."tenantId" = :ownScopeTenantId');
+        expect(sql).toContain('own_a."staffId" = :ownScopeStaffId');
+        // A soft-deleted appointment grants nothing (the raw sub-select is not auto-filtered).
+        expect(sql).toContain('own_a."deleted_at" IS NULL');
+        expect(params).toEqual({
+          ownScopeTenantId: TENANT,
+          ownScopeStaffId: STAFF,
+        });
+      });
+
+      it('list/search for a confined caller with NO StaffProfile return an empty page without querying', async () => {
+        const none = { confined: true as const, staffId: null };
+        await expect(
+          service.list(TENANT, { page: 1, limit: 10 } as any, none),
+        ).resolves.toEqual({ data: [], total: 0, page: 1, limit: 10 });
+        await expect(
+          service.search(TENANT, { page: 1, limit: 10, q: 'a' } as any, none),
+        ).resolves.toEqual({ data: [], total: 0, page: 1, limit: 10 });
+        expect(customers.createQueryBuilder).not.toHaveBeenCalled();
+        expect(customers.findAndCount).not.toHaveBeenCalled();
+      });
+
+      it('search applies the confinement to EVERY OR branch, combined with the tag filter', async () => {
+        customers.findAndCount.mockResolvedValueOnce([[], 0]);
+        await service.search(
+          TENANT,
+          { page: 1, limit: 10, q: '29801', tagIds: ['tag1'] } as any,
+          confined,
+        );
+        const where = customers.findAndCount.mock.calls[0][0].where as any[];
+        expect(where.length).toBeGreaterThan(1);
+        for (const branch of where) {
+          const sql = branch.id.getSql('"C"."id"');
+          expect(sql).toContain('customer_tag_relations');
+          expect(sql).toContain('own_a."customerId" = "C"."id"');
+          expect(sql).toContain(' AND ');
+          expect(branch.id.objectLiteralParameters).toEqual({
+            filterTagIds: ['tag1'],
+            ownScopeTenantId: TENANT,
+            ownScopeStaffId: STAFF,
+          });
+        }
+      });
+
+      it('search without a tag filter still confines', async () => {
+        customers.findAndCount.mockResolvedValueOnce([[], 0]);
+        await service.search(TENANT, { page: 1, limit: 10 } as any, confined);
+        const where = customers.findAndCount.mock.calls[0][0].where as any;
+        const sql = where.id.getSql('"C"."id"');
+        expect(sql).not.toContain('customer_tag_relations');
+        expect(sql).toMatch(/^EXISTS \(SELECT 1 FROM "appointments" own_a/);
+      });
+
+      it('unconfined callers get no own-patient clause at all (unchanged behaviour)', async () => {
+        const qb = mockList([], 0);
+        await service.list(TENANT, { page: 1, limit: 10 } as any, {
+          confined: false,
+        });
+        expect(
+          qb.andWhere.mock.calls.some(([sql]) => /EXISTS/.test(String(sql))),
+        ).toBe(false);
+        customers.findAndCount.mockResolvedValueOnce([[], 0]);
+        await service.search(TENANT, { page: 1, limit: 10 } as any);
+        expect(customers.findAndCount.mock.calls[0][0].where.id).toBeUndefined();
+      });
+    });
   });
 
   // Spec 022 (T054): the patient's own marketing choice from their ZiyaraBooking account.

@@ -44,7 +44,7 @@ export class CustomerProfileService {
     customerId: string,
     hasClinicalAccess: boolean,
   ): Promise<CustomerProfile> {
-    await this.customers.findOneOrThrow(tenantId, customerId);
+    await this.customers.findReadableOrThrow(tenantId, customerId);
     const profile = await this.profiles.findOne({
       where: { customer: { id: customerId }, tenant: { id: tenantId } },
     });

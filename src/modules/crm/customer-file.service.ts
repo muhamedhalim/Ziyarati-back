@@ -125,7 +125,7 @@ export class CustomerFileService {
     customerId: string,
     query: PaginationQueryDto,
   ) {
-    await this.customers.findOneOrThrow(tenantId, customerId);
+    await this.customers.findReadableOrThrow(tenantId, customerId);
     const [data, total] = await this.files.findAndCount({
       where: { customer: { id: customerId }, tenant: { id: tenantId } },
       relations: { uploaded_by: true },
@@ -143,6 +143,8 @@ export class CustomerFileService {
     customerId: string,
     fileId: string,
   ): Promise<CustomerFile> {
+    // Own-patient confinement for a doctor (a no-op for everyone else).
+    await this.customers.findReadableOrThrow(tenantId, customerId);
     const file = await this.findOwned(tenantId, customerId, fileId);
     return this.withResolvedUrl(file, tenantId);
   }

@@ -66,7 +66,7 @@ export class CustomerAddressService {
   }
 
   async list(tenantId: string, customerId: string): Promise<CustomerAddress[]> {
-    await this.customers.findOneOrThrow(tenantId, customerId);
+    await this.customers.findReadableOrThrow(tenantId, customerId);
     return this.addresses.find({
       where: { customer: { id: customerId }, tenant: { id: tenantId } },
       order: { is_default: 'DESC' },

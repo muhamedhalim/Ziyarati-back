@@ -39,6 +39,10 @@ import { User } from '../src/entities/Auth&RBAC/User';
 import { UserRole } from '../src/entities/Auth&RBAC/UserRole';
 import { Permission } from '../src/entities/Auth&RBAC/Permission';
 import { PERMISSION } from '../src/rbac/rbac.constants';
+import { Branch } from '../src/entities/SaaS-Core/Branch';
+import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { Appointment } from '../src/entities/Calendar&Appointments/Appointment';
+import { AppointmentSource, AppointmentStatus } from '../src/entities/enums';
 
 const API = '/api/v1';
 
@@ -194,12 +198,52 @@ describe('Clinical records — authorization matrix (T102, HTTP e2e)', () => {
     );
   }, 60_000);
 
+  /**
+   * A doctor reads only patients they have an appointment with (own-patient
+   * confinement). Establishes that relationship the way production does —
+   * a StaffProfile for the doctor's user and an appointment with the patient.
+   */
+  const linkDoctorToPatient = async (userId: string, patientId: string) => {
+    const ds = e2e.dataSource;
+    const branch = await ds.getRepository(Branch).save(
+      ds.getRepository(Branch).create({
+        tenant: { id: owner.tenantId } as any,
+        name: `T102 ${randomUUID().slice(0, 6)}`,
+        is_active: true,
+      }),
+    );
+    const staff = await ds.getRepository(StaffProfile).save(
+      ds.getRepository(StaffProfile).create({
+        public_slug: `stf-${randomUUID().slice(0, 10)}`,
+        tenant: { id: owner.tenantId } as any,
+        user: { id: userId } as any,
+      }),
+    );
+    const start = new Date('2027-05-10T10:00:00Z');
+    await ds.getRepository(Appointment).save(
+      ds.getRepository(Appointment).create({
+        tenant: { id: owner.tenantId } as any,
+        branch: { id: branch.id } as any,
+        customer: { id: patientId } as any,
+        staff: { id: staff.id } as any,
+        status: AppointmentStatus.CONFIRMED,
+        source: AppointmentSource.MANUAL,
+        currency: 'SAR',
+        start_at: start,
+        end_at: new Date(start.getTime() + 30 * 60_000),
+      }),
+    );
+  };
+
   afterAll(async () => {
     const q = (sql: string) => e2e.dataSource.query(sql, [owner.tenantId]);
     await q(`DELETE FROM clinical_access_logs WHERE "tenantId" = $1`);
     await q(`DELETE FROM clinical_entry_revisions WHERE "tenantId" = $1`);
     await q(`DELETE FROM clinical_entries WHERE "tenantId" = $1`);
     await q(`DELETE FROM clinical_encounters WHERE "tenantId" = $1`);
+    await q(`DELETE FROM appointments WHERE "tenantId" = $1`);
+    await q(`DELETE FROM staff_profiles WHERE "tenantId" = $1`);
+    await q(`DELETE FROM branches WHERE "tenantId" = $1`);
     await q(`DELETE FROM customer_profiles WHERE "tenantId" = $1`);
     await q(`DELETE FROM customers WHERE "tenantId" = $1`);
     await q(
@@ -309,6 +353,7 @@ describe('Clinical records — authorization matrix (T102, HTTP e2e)', () => {
         'doctor',
         'doctor',
       );
+      await linkDoctorToPatient(doctor.userId, customerId);
       const res = await request(e2e.app.getHttpServer())
         .get(`${API}/crm/customers/${customerId}`)
         .set(...authHeader(doctor.token));
@@ -323,6 +368,7 @@ describe('Clinical records — authorization matrix (T102, HTTP e2e)', () => {
         'doctor',
         'doctor-timeline',
       );
+      await linkDoctorToPatient(doctor.userId, customerId);
       const auth = authHeader(doctor.token);
       const server = e2e.app.getHttpServer();
 
@@ -335,6 +381,25 @@ describe('Clinical records — authorization matrix (T102, HTTP e2e)', () => {
         .get(`${API}/clinical/patients/${customerId}/summary`)
         .set(...auth);
       expect(summary.status).toBe(200);
+    });
+
+    it('a doctor with NO appointment with the patient gets 404 on the record, timeline and summary', async () => {
+      const doctor = await mintTokenForSystemRole(
+        e2e,
+        owner.tenantId,
+        'doctor',
+        'doctor-unlinked',
+      );
+      const auth = authHeader(doctor.token);
+      const server = e2e.app.getHttpServer();
+      for (const path of [
+        `/crm/customers/${customerId}`,
+        `/clinical/patients/${customerId}/timeline`,
+        `/clinical/patients/${customerId}/summary`,
+      ]) {
+        const res = await request(server).get(`${API}${path}`).set(...auth);
+        expect({ path, status: res.status }).toEqual({ path, status: 404 });
+      }
     });
   });
 

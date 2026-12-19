@@ -21,6 +21,7 @@ describe('CustomerController — PATCH :id/ai-replies', () => {
     ctx as never,
     {} as never,
     aiReplies as never,
+    {} as never, // StaffScopeService — not exercised here
   );
 
   afterEach(() => jest.clearAllMocks());
