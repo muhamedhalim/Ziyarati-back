@@ -198,6 +198,20 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
     expect(svc.prices).toHaveLength(2);
   });
 
+  it('carries the main category and subcategory of each service, null when uncategorised', async () => {
+    const { service } = build({
+      tenant: [TENANT],
+      branches: [BRANCH_A],
+      services: [
+        { ...SERVICE_PRICED, main_category_id: 'cat-1', main_category_name: 'Dental', subcategory_id: 'sub-1', subcategory_name: 'Ortho' },
+        SERVICE_UNPRICED,
+      ],
+    });
+    const { items } = (await service.marketplaceClinicDetail('noor-dental')).services;
+    expect(items[0]).toMatchObject({ mainCategory: { id: 'cat-1', name: 'Dental' }, subcategory: { id: 'sub-1', name: 'Ortho' } });
+    expect(items[1]).toMatchObject({ mainCategory: null, subcategory: null });
+  });
+
   it('prices a service WITH branch-specific rows only at those branches (explicit configuration wins)', async () => {
     const { service } = build({
       tenant: [TENANT],

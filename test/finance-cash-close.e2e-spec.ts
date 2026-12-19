@@ -931,6 +931,8 @@ describe('Daily cash close — HTTP e2e (spec 018 T086–T090)', () => {
       ]);
       expect(by.bank_transfer).toMatchObject({ amount: 200, count: 1 });
       expect(by.online).toMatchObject({ amount: 0, count: 0 });
+      // The grand total: the split invoice (100 cash + 200 transfer) counts once, refunds do not reduce it.
+      expect(p.collectedTotal).toBe(1250);
       // The cash line IS the collection part of cash in.
       expect(by.cash.amount).toBe(p.cashIn);
       // Every outflow by reason, adding up to cash out; the card refund (40) and card expense (90) are absent.
@@ -1007,6 +1009,64 @@ describe('Daily cash close — HTTP e2e (spec 018 T086–T090)', () => {
       expect(again.cashOutItems).toEqual(once.cashOutItems);
     });
 
+    it('a card payment on an invoice with no branch is counted by the branch that took it, and the payments page agrees with the closes', async () => {
+      const branchless = async (amount: number, body: object) => {
+        const inv = (
+          await post(as(), '/invoices', { items: [{ description: 'Counter sale', quantity: 1, unitPrice: amount }] }).expect(201)
+        ).body;
+        const id = (inv.data ?? inv).id as string;
+        await post(as(), `/invoices/${id}/finalize`, {}).expect(200);
+        await post(as(), `/invoices/${id}/payments`, body, k()).expect(200);
+        return id;
+      };
+      const methods = (p: { collections: Array<{ method: string; amount: number }> }) =>
+        Object.fromEntries(p.collections.map((c) => [c.method, c.amount]));
+      const before = await look();
+
+      await branchless(60, { method: 'card', cardType: 'mada', amount: '60.00', branchId: branch });
+      // Mixed: the branch is named on the cash line only, and holds for the card line too.
+      const mixed = await branchless(100, {
+        payments: [
+          { method: 'card', cardType: 'visa', amount: '70.00' },
+          { method: 'cash', amount: '30.00', amountReceived: '50.00', branchId: branch },
+        ],
+      });
+      const stored = await q(`SELECT DISTINCT "branchId" FROM payments WHERE "invoiceId" = $1`, [mixed]);
+      expect(stored).toEqual([{ branchId: branch }]);
+
+      const after = await look();
+      expect(methods(after)).toEqual({
+        ...methods(before),
+        card: methods(before).card + 130,
+        cash: methods(before).cash + 30,
+      });
+      expect(after.collectedTotal).toBe(before.collectedTotal + 160);
+      expect(after.cashIn).toBe(before.cashIn + 30); // the card part never enters the drawer
+
+      // A row stored before the branch was kept: placed by the cash part of the same mixed payment.
+      await q(`UPDATE payments SET "branchId" = NULL WHERE "invoiceId" = $1`, [mixed]);
+      expect(methods(await look())).toEqual(methods(after));
+      await q(`UPDATE payments SET "branchId" = $2 WHERE "invoiceId" = $1`, [mixed, branch]);
+
+      // Payments page (whole clinic) = the closes of its branches, method by method and in total.
+      const otherBox = await boxOf(clinic.tenantId, otherBranch);
+      const other = (await preview(as(), otherBox.id, day).expect(200)).body;
+      const page = (await get(as(), `/payments/collections?from=${day}&to=${day}`).expect(200)).body;
+      for (const m of ['cash', 'card', 'bank_transfer', 'online']) {
+        expect([m, methods(page)[m]]).toEqual([m, methods(after)[m] + methods(other)[m]]);
+      }
+      expect(page.collectedTotal).toBe(after.collectedTotal + other.collectedTotal);
+      expect(page.netTotal).toBe(Math.round((page.collectedTotal - page.refundedTotal) * 100) / 100);
+    });
+
+    it('a branch that is not this clinic\'s cannot be named on a card payment', async () => {
+      const inv = (await post(as(), '/invoices', { items: [{ description: 'x', quantity: 1, unitPrice: 10 }] }).expect(201)).body;
+      const id = (inv.data ?? inv).id as string;
+      await post(as(), `/invoices/${id}/finalize`, {}).expect(200);
+      await post(as(), `/invoices/${id}/payments`, { method: 'card', cardType: 'mada', amount: '10.00', branchId: branchA }, k()).expect(404);
+      expect(await q(`SELECT 1 FROM payments WHERE "invoiceId" = $1`, [id])).toEqual([]);
+    });
+
     it('the submitted close stores the same cash out the screen showed, and a zero difference closes the day', async () => {
       const p = await look();
       const res = await submit(as(), { accountId: box.id, businessDate: day, countedAmount: p.expected.toFixed(2) }).expect(200);
@@ -1018,6 +1078,11 @@ describe('Daily cash close — HTTP e2e (spec 018 T086–T090)', () => {
         expectedAmount: p.expected,
         difference: 0,
       });
+      // The closes table shows the same collections as the close itself.
+      const list = (await get(as(), '/treasury/cash-closings').expect(200)).body;
+      const row = list.data.find((c: { id: string }) => c.id === res.body.id);
+      expect(row.collections).toEqual(p.collections);
+      expect(row.collectedTotal).toBe(p.collectedTotal);
     });
   });
 });

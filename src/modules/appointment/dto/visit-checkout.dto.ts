@@ -83,7 +83,7 @@ export class CheckoutPaymentDto {
 
   @ApiPropertyOptional({
     description:
-      'Treasury (spec 018): the branch whose cash box receives CASH for an invoice that has no branch.',
+      'The branch taking the payment, for an invoice that has no branch: its cash box receives cash, and its daily close and shift count the payment whatever the method. Ignored when the invoice has a branch.',
   })
   @IsOptional()
   @IsUUID()
@@ -146,7 +146,7 @@ export class SplitPaymentLineDto {
 
   @ApiPropertyOptional({
     description:
-      'Treasury: the branch whose cash box receives a cash line for an invoice that has no branch.',
+      'The branch taking the payment, for an invoice that has no branch. Named on one line, it applies to every line.',
   })
   @IsOptional()
   @IsUUID()

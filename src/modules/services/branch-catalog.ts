@@ -127,6 +127,40 @@ export const UNCATEGORIZED_SERVICE_SQL = `c.id IS NULL`;
 export const LIVE_CATEGORY_SQL = `(c.id IS NULL OR c.deleted_at IS NULL)
           AND (p.id IS NULL OR p.deleted_at IS NULL)`;
 
+/**
+ * The main category and subcategory of `s` as columns (joins of
+ * {@link serviceCategoryJoinsSql}): the parent when the service sits in a
+ * subcategory, the category itself when it sits in a main one. Read back with
+ * {@link mainCategoryOf}.
+ */
+export const MAIN_CATEGORY_COLUMNS = `COALESCE(p.id, c.id) AS main_category_id,
+              COALESCE(p.name, c.name) AS main_category_name,
+              COALESCE(p.sort_order, c.sort_order) AS main_category_sort,
+              CASE WHEN p.id IS NOT NULL THEN c.id END AS subcategory_id,
+              CASE WHEN p.id IS NOT NULL THEN c.name END AS subcategory_name`;
+
+/** The clinic's category order over {@link MAIN_CATEGORY_COLUMNS}, uncategorised last. */
+export const MAIN_CATEGORY_ORDER =
+  'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, subcategory_name NULLS FIRST';
+
+/** A row of {@link MAIN_CATEGORY_COLUMNS} as the public API returns it. */
+export function mainCategoryOf(r: Record<string, unknown>): {
+  mainCategory: { id: string; name: string } | null;
+  subcategory: { id: string; name: string } | null;
+} {
+  return {
+    mainCategory: r.main_category_id
+      ? {
+          id: r.main_category_id as string,
+          name: r.main_category_name as string,
+        }
+      : null,
+    subcategory: r.subcategory_id
+      ? { id: r.subcategory_id as string, name: r.subcategory_name as string }
+      : null,
+  };
+}
+
 // ── Bookability (D4) ────────────────────────────────────────────────────────
 
 /**

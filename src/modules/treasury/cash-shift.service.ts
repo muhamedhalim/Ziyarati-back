@@ -3,6 +3,7 @@ import { DataSource, QueryFailedError, type EntityManager } from 'typeorm';
 
 import { AppError, ErrorCode, isUniqueViolation } from '../../common/errors';
 import { fromCents, toCents } from '../../common/utils/money.util';
+import type { Collections } from '../payments/collection-methods';
 import {
   BranchScopeService,
   type BranchScope,
@@ -21,6 +22,7 @@ import type {
   RecordCashShiftVarianceDto,
 } from './dto/cash-shift.dto';
 import type { DecideAdjustmentDto } from './dto/treasury.dto';
+import { queryShiftCollections } from './cash-close-breakdown';
 import {
   cashPositionOf,
   queryCashFlowItems,
@@ -142,7 +144,7 @@ const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const num = (v: string | null): number | null =>
   v === null ? null : Number(v);
 
-function shiftView(r: ShiftListRow, now: Date) {
+function shiftView(r: ShiftListRow, now: Date, collected: Collections) {
   const open = r.status === 'OPEN';
   const openingCents = toCents(r.opening_amount);
   const inCents = open ? toCents(r.live_in ?? 0) : toCents(r.cash_in ?? 0);
@@ -168,6 +170,12 @@ function shiftView(r: ShiftListRow, now: Date) {
     openingNote: r.opening_note,
     cashIn: fromCents(inCents),
     cashOut: fromCents(outCents),
+    /**
+     * Collected at the counter during the shift per payment method, and in total
+     * (before refunds). Only its cash line is part of the expected cash.
+     */
+    collections: collected.collections,
+    collectedTotal: collected.collectedTotal,
     /** Live for an OPEN shift, frozen at close for a CLOSED one. Always computed by the server. */
     expectedAmount: open
       ? fromCents(cashPositionOf(openingCents, inCents, outCents).expectedCents)
@@ -195,6 +203,21 @@ function shiftView(r: ShiftListRow, now: Date) {
 }
 
 export type CashShiftView = ReturnType<typeof shiftView>;
+
+/** The views of these shifts, with what each one collected (one statement for all). */
+async function shiftViews(
+  m: Pick<EntityManager, 'query'>,
+  tenantId: string,
+  rows: ShiftListRow[],
+): Promise<CashShiftView[]> {
+  const collected = await queryShiftCollections(
+    m,
+    tenantId,
+    rows.map((r) => r.id),
+  );
+  const now = new Date();
+  return rows.map((r) => shiftView(r, now, collected.get(r.id)!));
+}
 
 /**
  * Cash register shifts: a staff member's session on a branch cash box. Opening
@@ -277,7 +300,11 @@ export class CashShiftService {
       `${LIST_SELECT} WHERE s."tenantId" = $1 AND s."opened_by_user_id" = $2 AND s."status" = 'OPEN'`,
       [tenantId, user.id],
     )) as ShiftListRow[];
-    const now = new Date();
+    const [shift = null] = await shiftViews(
+      this.dataSource,
+      tenantId,
+      own ? [own] : [],
+    );
 
     let accounts: Array<{
       id: string;
@@ -328,7 +355,7 @@ export class CashShiftService {
     }
     return {
       trackingStarted,
-      shift: own ? shiftView(own, now) : null,
+      shift,
       canOpen:
         trackingStarted &&
         CashShiftService.canOperate(user) &&
@@ -371,9 +398,8 @@ export class CashShiftService {
         params,
       ) as Promise<Array<{ total: number }>>,
     ]);
-    const now = new Date();
     return {
-      data: rows.map((r) => shiftView(r, now)),
+      data: await shiftViews(this.dataSource, tenantId, rows),
       total: count.total,
       page,
       limit,
@@ -447,8 +473,9 @@ export class CashShiftService {
       reason: string | null;
       created_at: Date;
     }>;
+    const [view] = await shiftViews(m, tenantId, [row]);
     return {
-      ...shiftView(row, new Date()),
+      ...view,
       /** What moved by reason; each list adds up to `cashIn` / `cashOut`. */
       cashInItems: flow.cashInItems,
       cashOutItems: flow.cashOutItems,
@@ -950,7 +977,8 @@ export class CashShiftService {
       `${LIST_SELECT} WHERE s."id" = $1 AND s."tenantId" = $2`,
       [id, tenantId],
     )) as ShiftListRow[];
-    return shiftView(row, new Date());
+    const [view] = await shiftViews(this.dataSource, tenantId, [row]);
+    return view;
   }
 
   /** A cash box in the caller's scope (404 for any other account, kind or clinic). */

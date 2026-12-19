@@ -25,6 +25,7 @@ import {
 import { PaymentService } from './payment.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
+import { QueryCollectionsDto } from './dto/query-collections.dto';
 import { QueryPaymentsDto } from './dto/query-payments.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -180,6 +181,31 @@ export class PaymentController {
   async list(@Query() query: QueryPaymentsDto) {
     const tenantId = this.ctx.requireTenantId();
     return this.payments.list(
+      tenantId,
+      query,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Collected by payment method',
+    description:
+      '**Protected — `payments.read`. Clinic active.** What the clinic collected over clinic-local days (default: today) per payment method (cash, card with each scheme, bank transfer, online), the total, the refunds completed in those days and the net. Limited to the caller’s branches.',
+  })
+  @ApiOkResponse({ description: 'Collections per payment method, with totals.' })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `payments.read`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @Get('collections')
+  @RequirePermissions(PERMISSION.PAYMENTS_READ)
+  async collections(@Query() query: QueryCollectionsDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.payments.collections(
       tenantId,
       query,
       await this.branchScope.resolveCurrent(tenantId),

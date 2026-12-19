@@ -34,7 +34,20 @@ import type { GatewayPayer } from './providers/payment-gateway.provider.interfac
 import { MerchantAccountService } from './merchant-account.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
+import { QueryCollectionsDto } from './dto/query-collections.dto';
 import { QueryPaymentsDto } from './dto/query-payments.dto';
+import {
+  dayRangeInZone,
+  inclusiveDayCount,
+  todayInZone,
+} from '../analytics/analytics.constants';
+import { queryReportingTimezone } from '../analytics/reporting-timezone.sql';
+import { readClinicCurrency } from '../tenant/tenant-locale.defaults';
+import {
+  queryCollectedRevenueTotals,
+  queryCollectionsByMethod,
+  queryOtherCurrencyCollected,
+} from './collected-revenue.sql';
 import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
 import { scopePaymentWhere } from './payment-branch-scope';
 import {
@@ -50,6 +63,9 @@ import {
 } from './payments.constants';
 import { PAYMENT_OUTCOME, enqueuePaymentOutcome } from './payment-outcome.outbox';
 import { parsePlatformInstant } from '../scheduling/timezone.util';
+
+/** The longest period the collections summary totals at once. */
+const MAX_COLLECTIONS_DAYS = 367;
 
 /** Statuses where money was captured, so a provider fee exists to be reconciled. */
 const CAPTURED_PAYMENT_STATUSES: readonly PaymentStatus[] = [
@@ -1028,6 +1044,56 @@ export class PaymentService {
       page: query.page,
       limit: query.limit,
     };
+  }
+
+  /**
+   * What the clinic collected per payment method over clinic-local days (default:
+   * today), with the total, the refunds completed in those days and the net. Read
+   * from the clinic's money events, so it equals the Financial tab, and scoped to
+   * the caller's branches like the list.
+   */
+  async collections(
+    tenantId: string,
+    query: QueryCollectionsDto,
+    scope?: BranchScope,
+  ) {
+    const [timezone, currency] = await Promise.all([
+      queryReportingTimezone(this.dataSource, tenantId),
+      readClinicCurrency(this.dataSource, tenantId),
+    ]);
+    const to = query.to ?? query.from ?? todayInZone(timezone);
+    const from = query.from ?? to;
+    if (inclusiveDayCount(from, to) > MAX_COLLECTIONS_DAYS) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'The period is too long: choose at most one year',
+      });
+    }
+    const args = {
+      tenantId,
+      currency,
+      window: {
+        start: dayRangeInZone(from, timezone).start,
+        end: dayRangeInZone(to, timezone).end,
+      },
+      branchIds: scope?.branchIds ?? null,
+    };
+    // One snapshot: a payment arriving meanwhile is in every figure or in none.
+    return this.dataSource.transaction('REPEATABLE READ', async (m) => {
+      const byMethod = await queryCollectionsByMethod(m, args);
+      const totals = await queryCollectedRevenueTotals(m, args);
+      const other = await queryOtherCurrencyCollected(m, args);
+      return {
+        from,
+        to,
+        timezone,
+        currency,
+        ...byMethod,
+        refundedTotal: totals.refunds.total,
+        netTotal: totals.collectedRevenue,
+        /** Payments in another currency: disclosed, never converted or added. */
+        otherCurrencyCount: other.count,
+      };
+    });
   }
 
   /**

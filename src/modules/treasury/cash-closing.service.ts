@@ -16,7 +16,10 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { assertFinancialDateOpen } from '../finance-periods/period-lock';
 import { readFinanceSettings } from '../finance-periods/finance-settings';
 import { recordTransition } from '../finance-periods/finance-transitions';
-import { queryCashDayBreakdown } from './cash-close-breakdown';
+import {
+  queryCashDayBreakdown,
+  queryDayCollections,
+} from './cash-close-breakdown';
 import { resolveCashCloseScope } from './cash-close-scope';
 import { queryCashPosition } from './cash-position';
 import type {
@@ -196,8 +199,18 @@ export class CashClosingService {
       params,
     )) as Array<Record<string, any>>;
 
-    const data = rows.map((r) =>
-      closingView(
+    const collected = await queryDayCollections(
+      this.dataSource,
+      tenantId,
+      rows.map((r) => ({
+        accountId: r.accountId,
+        branchId: r.branchId,
+        currency: String(r.currency).trim(),
+        date: ymd(r.business_date),
+      })),
+    );
+    const data = rows.map((r, i) => ({
+      ...closingView(
         r as unknown as ClosingRow,
         r.s_id
           ? ({
@@ -222,7 +235,9 @@ export class CashClosingService {
           currency: String(r.currency).trim(),
         },
       ),
-    );
+      /** Collected that day per payment method and in total (before refunds). */
+      ...collected[i],
+    }));
 
     return {
       timezone: tz,
@@ -362,6 +377,8 @@ export class CashClosingService {
       expected: fromCents(position.expectedCents),
       /** Collected per payment method (invoice order); only `cash` is part of the cash position. */
       collections: breakdown.collections,
+      /** Every method together, before refunds. */
+      collectedTotal: breakdown.collectedTotal,
       /** The cash box's OUT rows by category; they add up to `cashOut`. */
       cashOutItems: breakdown.cashOutItems,
       status,

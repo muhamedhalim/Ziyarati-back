@@ -240,6 +240,29 @@ describe('Payment lists and by-id reads are branch-scoped (R15) — real Postgre
         expect(txs).not.toContain(hidden);
     });
 
+    it('the collected totals cover B1 only, with refunds and net; the owner’s cover the clinic', async () => {
+      const of = async (token: string) =>
+        (await get(token, '/payments/collections').expect(200)).body;
+      const mine = await of(bm1.token);
+      expect(mine).toMatchObject({ refundedTotal: 20, collectedTotal: 200, netTotal: 180 }); // P1 + P3
+      expect(await of(bmNone.token)).toMatchObject({ collectedTotal: 0, refundedTotal: 0 });
+      const all = await of(a.owner.token);
+      expect(all.collectedTotal).toBeGreaterThanOrEqual(600);
+      const lines = all.collections.reduce((s: number, c: { amount: number }) => s + c.amount, 0);
+      expect(lines).toBe(all.collectedTotal);
+    });
+
+    it.each(['from=2026-13-45', 'from=2026-02-30', 'from=01/02/2026', 'from=2026-03-02&to=2026-03-01', 'from=2020-01-01&to=2026-01-01'])(
+      'the collected totals refuse a bad period (%s)',
+      async (qs) => {
+        await get(a.owner.token, `/payments/collections?${qs}`).expect(400);
+      },
+    );
+
+    it('the collected totals need a session (401)', async () => {
+      await http().get(`${API}/payments/collections`).expect(401);
+    });
+
     it('reads in-scope records by id (200)', async () => {
       await get(bm1.token, `/payments/${pay.P1}`).expect(200);
       await get(bm1.token, `/payments/${pay.P3}/status`).expect(200);

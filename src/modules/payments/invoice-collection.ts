@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  assertLiveBranch,
   recordCounterPaymentMovement,
   resolveChosenAccount,
 } from '../treasury/treasury-hooks';
@@ -769,7 +770,11 @@ export async function recordCounterPayment(
     amountReceived?: number;
     /** Treasury (spec 018, T060): where a CARD payment lands (default: the clinic's default bank). */
     treasuryAccountId?: string;
-    /** Treasury: the branch whose cash box takes cash for an invoice with no branch. */
+    /**
+     * The branch taking this payment for an invoice with no branch (its cash box takes
+     * the cash). Stored on the payment, whatever the method, so the branch's daily close
+     * and shift count it.
+     */
     branchId?: string;
     /** Set by `recordSplitPayment` only: the split this line belongs to. */
     splitGroupId?: string;
@@ -875,6 +880,12 @@ export async function recordCounterPayment(
     });
   }
 
+  // The invoice's branch always wins; only a branchless invoice takes the caller's.
+  const branchId = inv.branchId ?? args.branchId ?? null;
+  if (!inv.branchId && branchId) {
+    await assertLiveBranch(manager, tenantId, branchId);
+  }
+
   // 3. A still-open ONLINE attempt for this visit must not stay payable after
   //    the clinic took money for it.
   if (inv.appointmentId) {
@@ -902,7 +913,7 @@ export async function recordCounterPayment(
      RETURNING "id", "paid_at"`,
     [
       tenantId,
-      inv.branchId,
+      branchId,
       inv.appointmentId,
       inv.customerId,
       invoiceId,
@@ -1259,7 +1270,9 @@ export async function recordSplitPayment(
     }
   }
 
-  // 3. One ordinary payment per line, all in the caller's transaction.
+  // 3. One ordinary payment per line, all in the caller's transaction. A mixed payment
+  //    is taken in one place: the branch named on any line is the branch of them all.
+  const branchId = lines.find((l) => l.branchId)?.branchId;
   const payments: CounterPaymentResult[] = [];
   for (const [i, line] of lines.entries()) {
     payments.push(
@@ -1271,7 +1284,7 @@ export async function recordSplitPayment(
         cardType: line.cardType,
         amountReceived: line.amountReceived,
         treasuryAccountId: line.treasuryAccountId,
-        branchId: line.branchId,
+        branchId: line.branchId ?? branchId,
         idempotencyKey: lineKey(i),
         splitGroupId,
         actorUserId,

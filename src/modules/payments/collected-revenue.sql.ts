@@ -1,4 +1,11 @@
 import { toCents, fromCents } from '../../common/utils/money.util';
+import {
+  COLLECTION_CARD_TYPE_SQL,
+  COLLECTION_METHOD_SQL,
+  toCollections,
+  type CollectionRow,
+  type Collections,
+} from './collection-methods';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
 import { CLINIC_REVENUE_PURPOSES } from './payments.constants';
 
@@ -267,6 +274,28 @@ export async function queryCollectedRevenueTotals(
     },
     collectedRevenue: fromCents(gross - refunds),
   };
+}
+
+/**
+ * Gross collections per payment method. The same events and filter as
+ * {@link queryCollectedRevenueTotals}, so the lines add up to its `grossCollections`.
+ */
+export async function queryCollectionsByMethod(
+  db: MoneyDb,
+  args: CollectedRevenueArgs,
+): Promise<Collections> {
+  const rows: CollectionRow[] = await db.query(
+    `SELECT ${COLLECTION_METHOD_SQL} AS method,
+            ${COLLECTION_CARD_TYPE_SQL} AS card_type,
+            SUM(e.gross) AS amount,
+            COUNT(*)::int AS n
+       FROM ${clinicMoneyEventsSql()}
+       JOIN "payments" p ON p."id" = e.payment_id
+      WHERE e.kind = 'COLLECTION' AND ${EVENT_BRANCH_FILTER_SQL}
+      GROUP BY 1, 2`,
+    params(args),
+  );
+  return toCollections(rows);
 }
 
 /** Collected revenue (collections − refunds) in the window — the one number most consumers need. */

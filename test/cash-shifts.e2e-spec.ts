@@ -640,6 +640,55 @@ describe('Cash register shifts + receptionist payment access — HTTP e2e', () =
       );
     });
 
+    it('a shift shows what it collected per method with its total; mixed and partial payments count once, in one shift only', async () => {
+      const amounts = (s: { collections: Array<{ method: string; amount: number }> }) =>
+        s.collections.map((c) => [c.method, c.amount]);
+      const payOn = (invoiceId: string, b: object) =>
+        post(owner.token, `/invoices/${invoiceId}/payments`, b, k()).expect(200);
+
+      const first = body(await openShift(recep.token, boxA, '0').expect(201));
+      expect(amounts(first)).toEqual([['cash', 0], ['card', 0], ['bank_transfer', 0]]);
+      expect(first.collectedTotal).toBe(0);
+
+      // Mixed payment; then a partial card payment whose remainder is paid in cash.
+      await payOn(await issuedInvoice(500), {
+        payments: [
+          { method: 'cash', amount: '200.00', amountReceived: '200.00', branchId: branchA },
+          { method: 'card', cardType: 'visa', amount: '250.25' },
+          { method: 'bank_transfer', amount: '49.75' },
+        ],
+      });
+      const partial = await issuedInvoice(100);
+      await payOn(partial, { method: 'card', cardType: 'mada', amount: '40.00', branchId: branchA });
+      await payOn(partial, { method: 'cash', amount: '60.00', amountReceived: '60.00', branchId: branchA });
+      // Another branch's card money is not this register's.
+      await payOn(await issuedInvoice(77), { method: 'card', cardType: 'mada', amount: '77.00', branchId: branchB });
+
+      const d = await detailOf(first.id);
+      expect(amounts(d)).toEqual([['cash', 260], ['card', 290.25], ['bank_transfer', 49.75]]);
+      expect(d.collectedTotal).toBe(600);
+      // Cash is the only part of the expected balance.
+      expect([d.cashIn, d.expectedAmount]).toEqual([260, 260]);
+      assertReconciled(d);
+
+      const closed = body(await closeShift(recep.token, first.id, { countedAmount: '260.00' }).expect(200));
+      expect(closed.collectedTotal).toBe(600);
+
+      // The next shift of the same drawer starts from nothing, and the closed one no longer moves.
+      const second = body(await openShift(recep2.token, boxA, '260.00').expect(201));
+      await payOn(await issuedInvoice(15), { method: 'card', cardType: 'mada', amount: '15.00', branchId: branchA });
+      const list = body(await get(owner.token, '/treasury/cash-shifts?limit=100').expect(200)).data;
+      const of = (id: string) => list.find((s: { id: string }) => s.id === id);
+      expect([of(first.id).collectedTotal, of(second.id).collectedTotal]).toEqual([600, 15]);
+      expect(amounts(of(second.id))).toEqual([['cash', 0], ['card', 15], ['bank_transfer', 0]]);
+
+      // A refund is cash out, not a smaller collection.
+      const [cardPay] = await q(`SELECT id FROM payments WHERE "invoiceId" = $1 AND payment_method = 'card'`, [partial]);
+      await post(owner.token, '/refunds', { paymentId: cardPay.id, amount: 10, treasuryAccountId: bank, idempotencyKey: k() }).expect(201);
+      const mine = body(await get(recep2.token, '/treasury/cash-shifts/current').expect(200)).shift;
+      expect([mine.collectedTotal, mine.cashOut]).toEqual([15, 0]);
+    });
+
     it('an expense or a deposit dated before the shift opened is not its cash out (it left the drawer before the opening count); it stays on its own day', async () => {
       const shift = body(
         await openShift(recep.token, boxA, '500.00').expect(201),

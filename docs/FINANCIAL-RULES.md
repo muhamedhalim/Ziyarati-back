@@ -46,6 +46,14 @@ The complete figure set is proved against hand-derived constants and independent
 - **Allocation** (shared expenses, visit lines): `allocateLargestRemainder` — the parts always
   sum to the total exactly; the remainder goes to the largest share, ties to the first by
   input order (FR-085).
+- **Collected by payment method** (`payments/collection-methods.ts`): Gross Collections split into
+  cash, card (with each scheme), bank transfer and online, plus the total. A mixed payment is one
+  payment row per method, so each part counts once under its own method. The payments page
+  (`GET /payments/collections`), the Daily cash close and the cash shifts share this one rule. The
+  close lists the money its branch took that day; a shift lists the counter money (not online) its
+  branch took while the shift was open. Only cash enters the cash box and its expected balance.
+- **Branch of a payment**: the invoice's branch; an invoice with no branch takes the branch named
+  on the payment, whatever the method, and the payment row keeps it.
 - **Proration** (monthly fixed compensation and minimum guarantees, OD-15):
   `prorateMonthly(amountCents, coveredDays, daysInMonth)`; covering the whole month returns the
   full amount.

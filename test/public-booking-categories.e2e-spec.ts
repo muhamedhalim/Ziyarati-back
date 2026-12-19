@@ -11,6 +11,8 @@
  *  - The category is a backend link: the services list is filtered in SQL by main
  *    category (subcategories included), `select/service` refuses a service of
  *    another category, and the booking write enforces the recorded one.
+ *  - Every branch answers for itself (its own links, doctors and prices), and the
+ *    clinic page lists the same main categories, each service under its branches.
  */
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -38,7 +40,11 @@ describe('Public booking — categories first, bookable services only (real Post
   let discovery: PublicDiscoveryService;
   let tenantId: string;
   let cityId: string;
-  const branch: Record<'a' | 'b', string> = { a: '', b: '' };
+  const branch: Record<'a' | 'b' | 'closed', string> = {
+    a: '',
+    b: '',
+    closed: '',
+  };
   const cat: Record<string, string> = {};
   const svc: Record<string, string> = {};
   const doc: Record<string, string> = {};
@@ -394,5 +400,120 @@ describe('Public booking — categories first, bookable services only (real Post
       );
       expect(row).toEqual({ branchId: branch.a, staffId: doc.dentist });
     }, 60_000);
+  });
+
+  // Last: it adds services and a doctor to the fixture above.
+  describe('each branch has its own categories and services', () => {
+    beforeAll(async () => {
+      const link = (serviceId: string, at: string, price: number | null) =>
+        insert(
+          `INSERT INTO service_prices ("tenantId", "serviceId", "branchId", price, is_active)
+           VALUES ($1, $2, $3, $4, true)`,
+          [tenantId, serviceId, at, price],
+        );
+      branch.closed = await insert(
+        `INSERT INTO branches ("tenantId", name, address, city_id, is_active, timezone)
+         VALUES ($1, $2, '1 Street', $3, false, 'Asia/Riyadh')`,
+        [tenantId, `Closed ${SUITE}`, cityId],
+      );
+      cat.empty = await category('Nutrition');
+      cat.off = await category('Deselected');
+      await q(`UPDATE service_categories SET is_active = false WHERE id = $1`, [
+        cat.off,
+      ]);
+      // The dentistry of branch B: Dental there too, with one service only B offers.
+      await doctor('DentistB', cat.dental, branch.b);
+      svc.whitening = await service('Whitening', cat.dental);
+      await link(svc.whitening, branch.b, 250);
+      // Cleaning is now offered at branch A only.
+      await link(svc.clean, branch.a, null);
+      svc.hidden = await service('Hidden', cat.off);
+      svc.gone = await service('Gone', cat.dental);
+      await link(svc.gone, branch.closed, null);
+      svc.loose = await service('Loose', null);
+    });
+
+    it('the booking step answers per branch, from that branch only', async () => {
+      const a = await visitor(branch.a);
+      const b = await visitor(branch.b);
+      const dental = `services?scope=branch&categoryId=${cat.dental}`;
+
+      expect((await a.get('categories?scope=branch')).categories).toEqual([
+        { id: cat.dental, name: `Dental ${SUITE}`, serviceCount: 2 },
+      ]);
+      expect((await b.get('categories?scope=branch')).categories).toEqual([
+        { id: cat.dental, name: `Dental ${SUITE}`, serviceCount: 2 },
+        { id: cat.skin, name: `Skin ${SUITE}`, serviceCount: 1 },
+      ]);
+      expect(ids((await a.get(dental)).services)).toEqual(
+        [svc.clean, svc.braces].sort(),
+      );
+      expect(ids((await b.get(dental)).services)).toEqual(
+        [svc.whitening, svc.braces].sort(),
+      );
+      // A service of the other branch is refused, not only unlisted.
+      await b
+        .post('select/service', {
+          serviceIds: [svc.clean],
+          categoryId: cat.dental,
+        })
+        .expect(422);
+    });
+
+    it('a category without services is empty, never replaced by others', async () => {
+      const v = await visitor(branch.b);
+      expect(
+        (await v.get(`services?scope=branch&categoryId=${cat.empty}`)).services,
+      ).toEqual([]);
+    });
+
+    it('the clinic page lists main categories in order, each service under its own branches', async () => {
+      type Item = {
+        id: string;
+        name: string;
+        mainCategory: { id: string } | null;
+        subcategory: { id: string } | null;
+        prices: { branchId: string; price: number }[];
+      };
+      const read = async (query = '') =>
+        data(
+          await request(e2e.app.getHttpServer())
+            .get(
+              `${API}/public/discovery/marketplace/clinics/e2e-${SUITE}${query}`,
+            )
+            .expect(200),
+        ).services as { items: Item[]; total: number };
+      const { items, total } = await read('?servicesPageSize=50');
+
+      // By category, then subcategory; uncategorised last. Not listed: the
+      // deselected category's service, and the one only a closed branch offers.
+      expect(items.map((s) => s.name)).toEqual([
+        'Cleaning',
+        'Whitening',
+        'Braces',
+        'Implant',
+        'Laser',
+        'Loose',
+      ]);
+      expect(total).toBe(6);
+      expect(items.map((s) => s.mainCategory?.id ?? null)).toEqual([
+        cat.dental,
+        cat.dental,
+        cat.dental,
+        cat.surgery,
+        cat.skin,
+        null,
+      ]);
+      expect(items[2].subcategory?.id).toBe(cat.ortho);
+      expect(items[0].prices).toEqual([{ branchId: branch.a, price: 100 }]);
+      expect(items[1].prices).toEqual([{ branchId: branch.b, price: 250 }]);
+
+      // Paging neither repeats nor drops a service.
+      const paged = [
+        ...(await read('?servicesPage=1&servicesPageSize=4')).items,
+        ...(await read('?servicesPage=2&servicesPageSize=4')).items,
+      ];
+      expect(paged.map((s) => s.id)).toEqual(items.map((s) => s.id));
+    });
   });
 });

@@ -328,7 +328,7 @@
     },
     "modules/payments/collected-revenue.sql.ts": {
       "bucketSql": 1,
-      "clinicMoneyEventsSql()": 5,
+      "clinicMoneyEventsSql()": 6,
       "clinicMoneyEventsSql({ currency: '<>' })": 1,
       "currencySql": 2,
       "keySql": 1,

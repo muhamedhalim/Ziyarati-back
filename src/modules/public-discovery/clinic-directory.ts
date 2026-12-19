@@ -1,6 +1,13 @@
 import { effectivePriceSql } from '../services/service-pricing';
 import { categorySelectedSql } from '../services/offerable-service.filter';
-import { branchPriceJoinSql } from '../services/branch-catalog';
+import {
+  branchPriceJoinSql,
+  LIVE_CATEGORY_SQL,
+  MAIN_CATEGORY_COLUMNS,
+  MAIN_CATEGORY_ORDER,
+  mainCategoryOf,
+  offeredAtBranchSql,
+} from '../services/branch-catalog';
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
@@ -32,6 +39,7 @@ import {
   PROVIDER_BRANCH_OFFERS_SERVICE,
   CATEGORY_OR_ACTIVE_SUBS,
   SERVICE_CATEGORY_JOINS,
+  TENANT_SERVICES_FROM,
   CLINIC_CURRENCY_SQL,
   MARKETPLACE_PROFILE_JOIN,
   MARKETPLACE_PROFILE_COLUMNS,
@@ -45,6 +53,17 @@ import {
   SAMPLE_CATEGORY_IDS_PER_GROUP,
 } from './public-discovery.shared';
 import { ClinicFactsService } from './clinic-facts';
+
+/**
+ * The services the clinic page of `$1` lists: the clinic's offered services
+ * (selected, live categories) that at least one open branch offers.
+ */
+const CLINIC_PAGE_SERVICES_FROM = `${TENANT_SERVICES_FROM}
+          AND ${LIVE_CATEGORY_SQL}
+          AND EXISTS (
+            SELECT 1 FROM branches ob
+             WHERE ob."tenantId" = s."tenantId" AND ob.is_active = true AND ob.deleted_at IS NULL
+               AND ${offeredAtBranchSql('ob.id')})`;
 
 /** A branch's week for the clinic page, by the rule booking applies (`branchWeek`). */
 const publishedHours = (rows: BranchHoursRow[]): BranchHours[] =>
@@ -401,6 +420,12 @@ export class ClinicDirectoryService {
    *
    * Withheld per decision A1: `tenants.contact_email`.
    *
+   * `services[]` are ordered by main category, then subcategory, then name, and
+   * carry `mainCategory` / `subcategory` (null when the clinic never categorised
+   * the service), so the clinic page can list its categories first. Only services
+   * offered at an open branch, in a category the clinic has selected, are listed
+   * ({@link CLINIC_PAGE_SERVICES_FROM}) - the rule booking and search apply.
+   *
    * `services[].slug` and `doctors[].slug` are the persisted `public_slug`
    * columns (unique per clinic), so the marketplace can link each row to its
    * detail route. A row that predates the slug backfill has none and returns
@@ -489,15 +514,15 @@ export class ClinicDirectoryService {
         [clinicId],
       ),
       this.dataSource.query(
-        `SELECT id, public_slug, name, description, duration_minutes,
-                ${effectivePriceSql('services')} AS base_price FROM services
-            WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL
-            ORDER BY name LIMIT $2 OFFSET $3`,
+        `SELECT s.id, s.public_slug, s.name, s.description, s.duration_minutes,
+                ${effectivePriceSql('s')} AS base_price,
+                ${MAIN_CATEGORY_COLUMNS}
+             ${CLINIC_PAGE_SERVICES_FROM}
+            ORDER BY ${MAIN_CATEGORY_ORDER}, s.name, s.id LIMIT $2 OFFSET $3`,
         [clinicId, sSize, (sPage - 1) * sSize],
       ),
       this.dataSource.query(
-        `SELECT COUNT(*)::int AS total FROM services
-            WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL`,
+        `SELECT COUNT(*)::int AS total ${CLINIC_PAGE_SERVICES_FROM}`,
         [clinicId],
       ),
       this.dataSource.query(
@@ -664,6 +689,7 @@ export class ClinicDirectoryService {
             description: (s.description as string) ?? null,
             durationMinutes: n(s.duration_minutes),
             prices,
+            ...mainCategoryOf(s),
           };
         }),
         total: n(serviceCount[0]?.total),

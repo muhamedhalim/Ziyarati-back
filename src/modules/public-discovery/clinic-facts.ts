@@ -5,6 +5,9 @@ import {
   inMainCategorySql,
   limitedToBranchesSql,
   LIVE_CATEGORY_SQL,
+  MAIN_CATEGORY_COLUMNS,
+  MAIN_CATEGORY_ORDER,
+  mainCategoryOf,
   UNCATEGORIZED_CATEGORY_ID,
   UNCATEGORIZED_SERVICE_SQL,
   UnbookableReason,
@@ -177,11 +180,7 @@ export class ClinicFactsService {
               COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
               s.pricing_type,
               ${unbookableReasonSql('$1', '$2::uuid')} AS unbookable_reason,
-              COALESCE(p.id, c.id) AS main_category_id,
-              COALESCE(p.name, c.name) AS main_category_name,
-              COALESCE(p.sort_order, c.sort_order) AS main_category_sort,
-              CASE WHEN p.id IS NOT NULL THEN c.id END AS subcategory_id,
-              CASE WHEN p.id IS NOT NULL THEN c.name END AS subcategory_name
+              ${MAIN_CATEGORY_COLUMNS}
          FROM services s
          ${branchPriceJoinSql('$2')}
          ${SERVICE_CATEGORY_JOINS}
@@ -192,9 +191,7 @@ export class ClinicFactsService {
           AND ${LIVE_CATEGORY_SQL}
           AND ${BRANCH_OFFERS_SERVICE}${doctorScope}${idScope}${categoryScope}${bookableScope}
         ORDER BY ${
-          opts.byCategory
-            ? 'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, subcategory_name NULLS FIRST, '
-            : ''
+          opts.byCategory ? `${MAIN_CATEGORY_ORDER}, ` : ''
         }s.name LIMIT ${listLimit}`,
       params,
     );
@@ -207,22 +204,7 @@ export class ClinicFactsService {
       pricingType: r.pricing_type as string,
       bookable: r.unbookable_reason == null,
       unbookableReason: (r.unbookable_reason as UnbookableReason) ?? null,
-      ...(opts.byCategory
-        ? {
-            mainCategory: r.main_category_id
-              ? {
-                  id: r.main_category_id as string,
-                  name: r.main_category_name as string,
-                }
-              : null,
-            subcategory: r.subcategory_id
-              ? {
-                  id: r.subcategory_id as string,
-                  name: r.subcategory_name as string,
-                }
-              : null,
-          }
-        : {}),
+      ...(opts.byCategory ? mainCategoryOf(r) : {}),
     }));
   }
 

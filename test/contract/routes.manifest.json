@@ -282,6 +282,7 @@
     "GET /payments",
     "GET /payments/:param",
     "GET /payments/:param/status",
+    "GET /payments/collections",
     "GET /payments/merchant-account",
     "GET /permissions",
     "GET /permissions/:param",

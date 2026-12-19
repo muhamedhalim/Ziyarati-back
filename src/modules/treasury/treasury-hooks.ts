@@ -74,7 +74,7 @@ export interface CounterPaymentMovementInput {
   actorUserId: string | null;
 }
 
-async function assertLiveBranch(
+export async function assertLiveBranch(
   m: EntityManager,
   tenantId: string,
   branchId: string,
