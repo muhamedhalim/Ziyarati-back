@@ -290,7 +290,7 @@ export async function queryCollectionsByMethod(
             SUM(e.gross) AS amount,
             COUNT(*)::int AS n
        FROM ${clinicMoneyEventsSql()}
-       JOIN "payments" p ON p."id" = e.payment_id
+       JOIN "payments" p ON p."id" = e.payment_id AND p."tenantId" = $1
       WHERE e.kind = 'COLLECTION' AND ${EVENT_BRANCH_FILTER_SQL}
       GROUP BY 1, 2`,
     params(args),

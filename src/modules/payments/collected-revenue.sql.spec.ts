@@ -6,6 +6,7 @@ import {
   clinicMoneyEventsSql,
   queryCollectedRevenueNet,
   queryCollectedRevenueTotals,
+  queryCollectionsByMethod,
 } from './collected-revenue.sql';
 
 /**
@@ -135,5 +136,15 @@ describe('statement builders (one statement per call)', () => {
       currency: 'SAR',
     });
     expect(t.collectedRevenue).toBe(-20);
+  });
+
+  it('collections by method: the payments join carries its own tenant predicate ($1), not only the events subquery', async () => {
+    const db = { query: jest.fn().mockResolvedValue([]) };
+    await queryCollectionsByMethod(db, { tenantId: 't1', currency: 'SAR' });
+    const [sql, params] = db.query.mock.calls[0];
+    expect(params[0]).toBe('t1');
+    expect(sql).toMatch(
+      /JOIN "payments" p ON p\."id" = e\.payment_id AND p\."tenantId" = \$1/,
+    );
   });
 });

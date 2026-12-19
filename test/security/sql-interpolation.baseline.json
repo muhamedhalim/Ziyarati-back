@@ -203,7 +203,10 @@
     },
     "modules/crm/customer.service.ts": {
       "alias": 1,
-      "property": 1,
+      "col('customer')": 1,
+      "customerIdExpr": 1,
+      "meta.tableName": 1,
+      "property": 2,
       "repo.metadata.name": 1,
       "tenantFk": 1
     },
@@ -542,17 +545,17 @@
       "branchPriceJoinSql('b.id')": 4,
       "categorySelectedSql()": 3,
       "configuredServicesSql('sp', 'ARRAY[s.id]')": 2,
-      "effectivePriceSql('s')": 4,
-      "effectivePriceSql('services')": 1,
+      "effectivePriceSql('s')": 5,
       "eligibleClinic()": 22,
       "eligibleProviderSql('sf')": 2,
       "eligibleProviderSql('sp')": 7,
+      "offeredAtBranchSql('ob.id')": 1,
       "professionalTitleLabelSql('sp')": 1,
       "providerIdentityColumns('sf')": 1,
       "providerIdentityColumns('sp')": 4
     },
     "modules/public-discovery/clinic-facts.ts": {
-      "opts.byCategory ? 'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, subcategory_name NULLS FIRST, ' : ''": 1,
+      "opts.byCategory ? `${MAIN_CATEGORY_ORDER}, ` : ''": 1,
       "bookableScope": 1,
       "categoryScope": 1,
       "blankSql('s.description')": 1,
