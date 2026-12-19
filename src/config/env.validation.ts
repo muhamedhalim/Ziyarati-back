@@ -679,6 +679,14 @@ export const validate = (config: Record<string, unknown>) => {
     // Keep it above WHATSAPP_AI_TURN_DEADLINE_MS plus one provider timeout.
     AI_REQUEST_STALE_MS: Joi.number().integer().min(1000).default(180000),
     // After this, a WhatsApp AI turn starts no further tool round and wraps up.
+    // After this, a website/dashboard AI turn starts no further tool round and
+    // wraps up (the widget watchdog is 60 s). Read in ai-realtime.gateway.ts.
+    AI_INTERACTIVE_TURN_DEADLINE_MS: Joi.number()
+      .integer()
+      .min(1000)
+      .default(35000),
+    // TTL of the per-conversation AI turn lock. Read in ai-turn-lock.service.ts.
+    AI_TURN_LOCK_TTL_MS: Joi.number().integer().min(1000).default(180000),
     WHATSAPP_AI_TURN_DEADLINE_MS: Joi.number()
       .integer()
       .min(1000)

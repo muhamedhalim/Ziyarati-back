@@ -196,12 +196,15 @@ async function meter(
   );
 }
 
+// The AI plan meter counts the usage LEDGER (`ai_cost_entries`, clinic-owned rows),
+// which is what TrialUsageService sums, not the reply-only `ai_messages.tokens_used`.
 async function aiMessage(tenantId: string, tokens: number, createdAt: Date) {
-  await insert('ai_messages', {
-    tenantId,
-    tokens_used: tokens,
-    created_at: createdAt,
-  });
+  await ds.query(
+    `INSERT INTO ai_cost_entries (tenant_id, idempotency_key, request_kind, provider, model, feature, route, channel,
+       input_tokens, output_tokens, embedding_tokens, success, pricing_status, cost_owner, created_at)
+     VALUES ($1,$2,'CHAT','openai','gpt-5.6-luna','whatsapp_chat','r','WHATSAPP',$3,0,0,true,'PRICED','CLINIC',$4)`,
+    [tenantId, randomUUID(), tokens, createdAt],
+  );
 }
 
 async function customers(tenantId: string, n: number, createdAt: Date) {

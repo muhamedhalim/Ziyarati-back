@@ -168,7 +168,10 @@ describe('booking chatbot: turn lifecycle and platform cost', () => {
         daysAhead: AVAILABILITY_HORIZON_DAYS,
       })
     ).result;
-    const slot = firstFullDay(avail.days, avail).slots[0].startAt as string;
+    const slot = firstFullDay(
+      avail.days as Array<{ date: string; slots: Array<{ startAt: string }> }>,
+      avail,
+    ).slots[0].startAt as string;
     await step(g, 'select_slot', { startAt: slot });
     const { turn, result } = await step(g, 'book_public_appointment', {
       fullName: 'Lifecycle Guest',

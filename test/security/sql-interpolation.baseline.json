@@ -552,6 +552,9 @@
       "providerIdentityColumns('sp')": 4
     },
     "modules/public-discovery/clinic-facts.ts": {
+      "opts.byCategory ? 'main_category_sort NULLS LAST, main_category_name NULLS LAST, main_category_id, subcategory_name NULLS FIRST, ' : ''": 1,
+      "bookableScope": 1,
+      "categoryScope": 1,
       "blankSql('s.description')": 1,
       "blankSql('sp.bio')": 1,
       "branchPriceJoinSql('$2')": 3,
