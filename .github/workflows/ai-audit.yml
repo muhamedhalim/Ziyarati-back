@@ -102,9 +102,9 @@ jobs:
       # must ever be visible to this job.
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.1
           cache: npm
@@ -184,10 +184,10 @@ jobs:
           echo "::notice::OPENAI_API_KEY is not set as a repo/org secret — skipping the live AI-audit suite."
           exit 0
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ env.OPENAI_KEY_PRESENT == 'true' }}
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ env.OPENAI_KEY_PRESENT == 'true' }}
         with:
           node-version: 24.22.1
@@ -226,7 +226,7 @@ jobs:
       # get recorded for a nightly run, without checking real output into git.
       - name: Upload live-run transcripts (model id + transcripts)
         if: ${{ env.OPENAI_KEY_PRESENT == 'true' && always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ai-audit-live-results-${{ github.run_id }}
           path: test/ai-audit/results/
