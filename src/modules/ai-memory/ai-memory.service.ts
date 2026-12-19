@@ -81,7 +81,13 @@ export class AiMemoryService {
   async recall(
     tenantId: string,
     dto: RecallDto,
-    attribution: { channel?: string; aiConversationId?: string; idempotencyKey?: string } = {},
+    attribution: {
+      channel?: string;
+      aiConversationId?: string;
+      idempotencyKey?: string;
+      /** Who pays for the query embedding. Absent: the clinic (the embedder's default). */
+      costOwner?: AiCostOwner;
+    } = {},
   ): Promise<RecalledMemory[]> {
     const topK = dto.limit ?? 5;
 
@@ -92,6 +98,7 @@ export class AiMemoryService {
           channel: attribution.channel ?? 'INTERNAL',
           aiConversationId: attribution.aiConversationId,
           idempotencyKey: attribution.idempotencyKey,
+          ...(attribution.costOwner ? { costOwner: attribution.costOwner } : {}),
         });
         const queryVec = vectors[0];
         if (queryVec) {

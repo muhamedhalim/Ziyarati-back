@@ -231,7 +231,7 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'ai_tokens_used',
     label: 'AI tokens used (all time)',
     definition:
-      'Sum of `tokens_used` across every AI message for the tenant, with no date bound.',
+      'Every AI token the clinic paid for (prompt + completion + embedding, as the AI provider reported them), from the usage ledger, with no date bound. The public booking assistant is paid by ZiyaraTech and is not included.',
     source: 'AnalyticsAggregationService.sumAiTokens',
   },
   total_no_shows: {

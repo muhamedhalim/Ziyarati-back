@@ -55,8 +55,8 @@ only, never the database; (d) `ecs-deploy.sh` / `wait-ecs-rollout.sh` report it 
    deployment is `IN_PROGRESS` (an alarm already in ALARM at the start is ignored by ECS), force the alarm:
    `aws cloudwatch set-alarm-state --alarm-name zt-staging-critical-api-5xx-rate --state-value ALARM --state-reason "R1 rehearsal"`.
    Expect: ECS marks the deployment `FAILED` and rolls back to the previous task definition; `wait-ecs-rollout.sh`
-   exits 10 ("FAILED and the service was rolled back"); `ecs-deploy.sh` runs its own `rollback_services` (same
-   previous revision, idempotent) and the deploy is reported FAILED; the last-good SHA is unchanged; the
+   exits 10 ("FAILED and the service was rolled back"); `ecs-deploy.sh` leaves the rollback to ECS (no second
+   `rollback_services` on exit 10, specs/024 F09) and the deploy is reported FAILED; the last-good SHA is unchanged; the
    `ecs-deployment-failed` EventBridge mail arrives (staging mailbox cannot receive: check the SNS
    `NumberOfMessagesPublished` metric instead). Repeat with `zt-staging-warning-alb-unhealthy-targets`.
 5. **Database untouched**: `migrate.js show` is identical to step 3, except migrations that the new image itself
@@ -71,6 +71,10 @@ only, never the database; (d) `ecs-deploy.sh` / `wait-ecs-rollout.sh` report it 
      then deploy. Record what ECS does: refuses the update, fails the deployment, or ignores the alarm. If ECS
      ignores it (fail-open), the plan-time guard is the only protection: record that in REPORT §22 and keep the rule
      "deployment alarms are only ever set through Terraform". Restore with a plain Terraform apply.
+6b. **Timeout rollback (specs/024 F09)**: deploy a harmless new image with the repository variable
+   `ECS_ROLLOUT_TIMEOUT_SECONDS=60` (shorter than one healthy rollout). Expect `wait-ecs-rollout.sh` exit 12, then
+   `ROLLOUT NOT CONFIRMED (wait exit 12) - ROLLING BACK to …` and `ROLLBACK COMPLETE`; both services end on the
+   previous task definition and the last-good SHA is unchanged. Delete the variable afterwards.
 7. **Timing**: note how much longer a successful deploy takes with alarms on (ECS bake time) and check that
    `ROLLOUT_TIMEOUT_SECONDS` (`ecs-deploy.sh` → `wait-ecs-rollout.sh`) still covers it.
 

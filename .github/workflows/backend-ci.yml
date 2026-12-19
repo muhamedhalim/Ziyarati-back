@@ -45,6 +45,13 @@ on:
 permissions:
   contents: read
 
+# specs/024 F23: a new push to a PR cancels that PR's run that is still going. Every other run (push to
+# master, and the workflow_call from deploy-aws.yml that gates a production deploy) gets its own group by
+# run id, so it is never cancelled or queued behind another run.
+concurrency:
+  group: backend-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NODE_VERSION: "24.22.1" # exact: a bare "24" can resolve to an older cached 24.x; matches the Dockerfile base (2026-10-21 security release)
 # The Postgres service image is pgvector/pgvector:pg17 in every job below except the ai-security job's
@@ -64,6 +71,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0 # the secret scan below needs the commit range
+          # The workspace is mounted into the gitleaks container below; nothing in this job pushes or fetches
+          # (specs/024 F11), so the token must not sit in .git/config where that container can read it.
+          persist-credentials: false
 
       # First on purpose: merge 7192b72 reached master with conflict markers in 449 files (incl. package.json),
       # and a broken tree should fail here in seconds, not as a confusing `npm ci` / compile error below.
@@ -76,13 +86,18 @@ jobs:
       # "// contract-phase: <reason>" opt-in, and a new migration must sort after everything already on the base.
       # Pull requests only (a push to master has no base to compare against). The checkout above is full-depth.
       - name: Migration safety (new/changed migrations are additive and correctly ordered)
+        # specs/024 F24: event values reach the script through env, not by template expansion inside `run:`.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           node scripts/ci/check-migration-safety.cjs --self-test
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            node scripts/ci/check-migration-safety.cjs --base "origin/${{ github.base_ref }}"
-          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && ! echo "${{ github.event.before }}" | grep -qE '^0+$'; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node scripts/ci/check-migration-safety.cjs --base "origin/${BASE_REF}"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && ! echo "$BEFORE_SHA" | grep -qE '^0+$'; then
             # P1-8 / CICD-04: a direct push to master used to skip this check. Compare with where master pointed before the push.
-            node scripts/ci/check-migration-safety.cjs --base "${{ github.event.before }}"
+            node scripts/ci/check-migration-safety.cjs --base "$BEFORE_SHA"
           fi
 
       - name: No credential-bearing files are tracked (state files, saved plans, keys, .env)
@@ -135,7 +150,8 @@ jobs:
             range="${BASE_SHA}..HEAD"
           fi
           echo "scanning ${range}"
-          image="ghcr.io/gitleaks/gitleaks:v8.21.2"
+          # Digest-pinned (specs/024 F11): a re-pointed tag of a scanner image ran attacker code in March 2026.
+          image="ghcr.io/gitleaks/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46"
           # Only the pull is retried (run 46940088308 lost this step to a transient ghcr.io EOF before
           # gitleaks started); the scan itself runs once, and a pull that never succeeds fails the step.
           bash scripts/ci/pull-image.sh "$image"

@@ -22,6 +22,29 @@ import {
 } from '../routing/ai-model-registry';
 
 /**
+ * Thrown when a streamed completion stops sending data for longer than
+ * `OPENAI_STREAM_IDLE_TIMEOUT_MS`.
+ *
+ * WHY IT EXISTS. The SDK's `timeout` covers only the wait for the response
+ * HEADERS: `fetchWithTimeout` clears its timer as soon as `fetch` resolves, and
+ * a stream's body is read afterwards with no timer at all. A stream that opened
+ * and then went silent (a half-open connection, a stalled upstream) used to
+ * hang the turn for as long as the socket stayed open: the patient's widget
+ * gave up after 60 s while the server kept waiting, the request claim stayed
+ * PROVIDER_IN_PROGRESS and the quota reservation waited for the recovery sweep.
+ */
+export class AiProviderStreamIdleError extends Error {
+  readonly code = 'AI_PROVIDER_STREAM_IDLE';
+  constructor(readonly idleMs: number) {
+    super(`The AI provider stream sent no data for ${idleMs} ms`);
+    this.name = 'AiProviderStreamIdleError';
+  }
+}
+
+/** Default for `OPENAI_STREAM_IDLE_TIMEOUT_MS`: the longest silence tolerated inside one streamed round. */
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 20_000;
+
+/**
  * OpenAI Chat Completions provider (the GPT-5.6 family).
  *
  * Real token accounting comes from the API `usage` object. Supports streaming
@@ -52,6 +75,8 @@ export class OpenAiChatProvider implements AiCompletionProvider {
    * exists as a kill-switch for a regression, not as a way to run unprotected.
    */
   private readonly minimizerEnabled: boolean;
+  /** See {@link AiProviderStreamIdleError}. */
+  private readonly streamIdleMs: number;
 
   constructor(
     private readonly config: ConfigService,
@@ -69,6 +94,8 @@ export class OpenAiChatProvider implements AiCompletionProvider {
     this.fallbackModel = this.allowedDefault(config.get<string>('AI_FALLBACK_MODEL'));
     this.minimizerEnabled = String(config.get('AI_MINIMIZER_ENABLED', 'true')) !== 'false';
     const timeout = Number(config.get('OPENAI_REQUEST_TIMEOUT_MS', 30_000));
+    const idle = Number(config.get('OPENAI_STREAM_IDLE_TIMEOUT_MS', DEFAULT_STREAM_IDLE_TIMEOUT_MS));
+    this.streamIdleMs = Number.isFinite(idle) && idle >= 1000 ? idle : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     this.policy = new OpenAiRequestPolicy(
       Number(config.get('OPENAI_PROVIDER_MAX_RETRIES', 2)),
       Number(config.get('OPENAI_RETRY_BASE_MS', 500)),
@@ -353,6 +380,22 @@ export class OpenAiChatProvider implements AiCompletionProvider {
     const session = this.minimize(request);
     const outbound = { ...request, messages: session.messages };
     const rehydrator = session.streamRehydrator();
+    // The stream's own abort: fired by the idle watchdog below or by the
+    // caller's signal, and handed to the SDK so an abort really closes the body.
+    const abort = new AbortController();
+    const onCallerAbort = () => abort.abort(request.signal?.reason);
+    if (request.signal?.aborted) abort.abort(request.signal.reason);
+    else request.signal?.addEventListener('abort', onCallerAbort, { once: true });
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let idledOut = false;
+    const armIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idledOut = true;
+        abort.abort();
+      }, this.streamIdleMs);
+    };
+    const detachCaller = () => request.signal?.removeEventListener('abort', onCallerAbort);
     // Retry only stream creation. Once any stream data is observed, replaying it
     // could duplicate output/cost, so iteration failures propagate immediately.
     // The breaker likewise only sees the creation outcome, for the same reason.
@@ -360,11 +403,14 @@ export class OpenAiChatProvider implements AiCompletionProvider {
       this.policy.execute(
         () => client.chat.completions.create(
           { ...this.requestBody(outbound, model), stream: true, stream_options: { include_usage: true } },
-          this.requestOptions(request),
+          this.requestOptions({ ...request, signal: abort.signal }),
         ),
         'chat.completions.stream',
       ),
-    );
+    ).catch((err: unknown) => {
+      detachCaller();
+      throw err;
+    });
 
     // Reassemble streamed tool_call fragments by index (OpenAI splits each call's
     // id/name/arguments across multiple chunks).
@@ -372,7 +418,12 @@ export class OpenAiChatProvider implements AiCompletionProvider {
     let resolvedModel = model;
     let usage: { promptTokens: number; completionTokens: number; cachedPromptTokens?: number; cacheWriteTokens?: number; providerAttempts?: number } | undefined;
 
+    // Re-armed on every chunk: only a genuinely silent stream trips it, never a
+    // long answer that is still arriving.
+    armIdle();
+    try {
     for await (const part of stream) {
+      armIdle();
       resolvedModel = part.model ?? resolvedModel;
       if (part.usage) {
         usage = {
@@ -397,6 +448,13 @@ export class OpenAiChatProvider implements AiCompletionProvider {
         if (tc.function?.arguments) entry.arguments += tc.function.arguments;
         pending.set(tc.index, entry);
       }
+    }
+    } catch (err) {
+      if (idledOut) throw new AiProviderStreamIdleError(this.streamIdleMs);
+      throw err;
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      detachCaller();
     }
 
     const toolCalls = Array.from(pending.values())

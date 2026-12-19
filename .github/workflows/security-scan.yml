@@ -18,9 +18,13 @@ on:
 permissions:
   contents: read
 
+# Pull requests: one group per PR, a newer push cancels the older run. Everything else (push to master, schedule,
+# dispatch): one group per COMMIT, never cancelled. deploy-aws.yml's require-security-scan.sh needs a green scan of
+# the exact SHA it deploys and counts a cancelled run as failed, so cancelling an older master scan used to make that
+# commit undeployable (specs/024 F12).
 concurrency:
-  group: security-scan-${{ github.ref }}
-  cancel-in-progress: true
+  group: security-scan-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_VERSION: "24.22.1" # exact, same as backend-ci.yml / Dockerfile / .nvmrc: a bare "24" can resolve to an older cached 24.x
@@ -50,6 +54,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The workspace is mounted into the trivy container and this job's token can write code-scanning alerts;
+          # keep it out of .git/config (specs/024 F11). The SARIF upload below uses its own token input.
+          persist-credentials: false
       # HIGH/CRITICAL misconfigurations in Terraform and the Dockerfile fail the job. A reviewed exception goes
       # in infra/terraform/.trivyignore.yaml with a statement saying why (never a blanket skip).
       # Same trivy as terraform.yml (0.57.1): the ignore file's AVD-* ids and path globs are written for it. It is run
@@ -57,7 +65,8 @@ jobs:
       # Releases, and the v0.57.1 release assets are gone (404), so the install step failed before any scan ran.
       - name: IaC misconfiguration scan (HIGH/CRITICAL fail the job)
         run: |
-          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.57.1 config . \
+          # Digest-pinned (specs/024 F11): image built 2024-11-18, before the March 2026 Trivy compromise.
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.57.1@sha256:5c59e08f980b5d4d503329773480fcea2c9bdad7e381d846fbf9f2ecb8050f6b config . \
             --ignorefile infra/terraform/.trivyignore.yaml \
             --severity HIGH,CRITICAL --exit-code 1 \
             --format sarif --output trivy-config.sarif
@@ -75,6 +84,8 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # nothing here pushes; the token stays out of the build context (specs/024 F11)
       - name: Build the production image (not pushed)
         run: docker build -t zt-backend:scan .
       # Fixable HIGH/CRITICAL OS or library vulnerabilities in the runtime image fail the job.
@@ -102,15 +113,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0 # the whole history, not just the commits under review
+          # The workspace is mounted into the gitleaks container, which reads local history only (specs/024 F11).
+          persist-credentials: false
       - name: Scan the full git history
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2 \
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 \
             git --config /repo/.gitleaks.toml --redact --no-banner --verbose /repo
       # Spec 020, T092. Git mode cannot see a BINARY file's content or path rule, so a PKCS#12/PFX keystore is
       # refused by two path checks that print file names only, never content (R-26 S2, RD-04).
       - name: Refuse PKCS#12/PFX keystores in the working tree
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2 \
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 \
             dir --config /repo/.gitleaks.toml --enable-rule nphies-pkcs12-keystore-file --redact --no-banner --verbose /repo
       - name: Refuse PKCS#12/PFX keystores anywhere in the history
         run: |

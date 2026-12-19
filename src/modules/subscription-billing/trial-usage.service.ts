@@ -23,6 +23,10 @@ import {
   USAGE_METRIC_MAP,
   type UsageMetric,
 } from '../entitlements/usage-metric';
+import {
+  LEDGER_CLINIC_SQL,
+  LEDGER_TOKENS_SQL,
+} from '../ai/cost/ai-usage-ledger';
 
 export interface ActivationQuote {
   plan: { id: string; name: string; priceMinor: number };
@@ -251,8 +255,10 @@ export class TrialUsageService {
         );
       case 'AI_TOKENS':
         return one(
-          `SELECT COALESCE(SUM(tokens_used), 0) AS n FROM "ai_messages"
-            WHERE "tenantId" = $1 AND created_at >= $2 AND created_at < $3`,
+          // The ledger, as the plan meter counts it (not reply-only `tokens_used`).
+          `SELECT COALESCE(SUM(${LEDGER_TOKENS_SQL}), 0) AS n FROM ai_cost_entries
+            WHERE tenant_id = $1 AND ${LEDGER_CLINIC_SQL}
+              AND created_at >= $2 AND created_at < $3`,
         );
       case 'WHATSAPP_MESSAGES': {
         const [sessions, notifications] = await Promise.all([

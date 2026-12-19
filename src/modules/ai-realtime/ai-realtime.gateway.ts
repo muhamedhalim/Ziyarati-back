@@ -5,7 +5,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   ConnectedSocket,
   MessageBody,
@@ -47,6 +47,7 @@ import {
 } from '../public-booking/verified-booking-handoff';
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
 import { AiMessageService } from '../ai/ai-message.service';
+import { AiTurnLockService } from './ai-turn-lock.service';
 import type { TenantAccessDecision } from '../entitlements/tenant-access-decision';
 
 /**
@@ -61,6 +62,50 @@ import type { TenantAccessDecision } from '../entitlements/tenant-access-decisio
 export const AI_ENTITLEMENT_ATTEMPTS = 2;
 /** Upper bound on ONE entitlement read, so a hung query cannot stall the turn until the widget's 60s watchdog fires. */
 export const AI_ENTITLEMENT_TIMEOUT_MS = 5_000;
+
+/**
+ * Longest an event handler waits for its socket's handshake to finish
+ * authenticating (see `awaitHandshake`).
+ */
+export const AI_HANDSHAKE_WAIT_MS = 5_000;
+
+/**
+ * After this long, a website/dashboard turn starts no further tool round: the
+ * next provider round is the tool-less wrap-up (`AiToolLoop.isWrapUp`), the same
+ * bound WhatsApp turns already had. Kept below the widget's 60 s watchdog so a
+ * slow multi-tool turn ends with an answer instead of a client-side timeout.
+ * `AI_INTERACTIVE_TURN_DEADLINE_MS` overrides it.
+ */
+export const AI_INTERACTIVE_TURN_DEADLINE_MS_DEFAULT = 35_000;
+
+function interactiveTurnDeadlineMs(): number {
+  const n = Number(process.env.AI_INTERACTIVE_TURN_DEADLINE_MS);
+  return Number.isFinite(n) && n >= 1000
+    ? n
+    : AI_INTERACTIVE_TURN_DEADLINE_MS_DEFAULT;
+}
+
+/**
+ * The request key a socket turn is claimed under.
+ *
+ * A client key is scoped to the principal that sent it: every anonymous visitor
+ * lives in the ONE guest-discovery tenant, and claims are unique per
+ * (tenant, key), so an unscoped key let one visitor's key collide with
+ * another's. Hashed to a fixed length, because the ledger appends suffixes such
+ * as `:chat:4:retry-uncertainty` to it inside a varchar(180).
+ */
+export function socketRequestKey(
+  tenantId: string,
+  principal: string,
+  clientKey: string | undefined,
+): string | undefined {
+  if (!clientKey) return undefined;
+  const digest = createHash('sha256')
+    .update(`${tenantId}:${principal}:${clientKey}`)
+    .digest('hex')
+    .slice(0, 40);
+  return `ws:${digest}`;
+}
 /** Pause between attempts — long enough for a pool slot to free up, short enough to be invisible to the visitor. */
 const AI_ENTITLEMENT_RETRY_DELAY_MS = 150;
 
@@ -397,6 +442,8 @@ export class AiRealtimeGateway
     @Optional() config?: ConfigService,
     /** Reads the latest reply for a client re-joining after a dropped socket (`ai:join`). */
     @Optional() private readonly messages?: AiMessageService,
+    /** One turn at a time per conversation (see `AiTurnLockService`). Absent: no lock. */
+    @Optional() private readonly turnLocks?: AiTurnLockService,
   ) {
     // RL-04: the guest per-source bound must key on the same client address
     // the HTTP throttler trusts, not the TCP peer (the ALB). Read once — both
@@ -916,7 +963,45 @@ export class AiRealtimeGateway
     if (this.revalidationTimer) clearInterval(this.revalidationTimer);
   }
 
+  /**
+   * Waits for this socket's own handshake to finish authenticating.
+   *
+   * Nest calls `handleConnection` without awaiting it and binds the event
+   * handlers straight away, while the client treats Socket.IO's `connect` as
+   * "ready" and flushes everything it buffered while dialling (a message typed
+   * during connect, a homepage starter chip). An event that arrived before the
+   * credential was checked found no tenant on the socket and was refused as
+   * "Empty message or unauthenticated socket": the first message after opening
+   * the assistant failed for no visible reason. Bounded, so a handshake that
+   * never settles cannot hold an event forever.
+   */
+  private async awaitHandshake(client: Socket): Promise<void> {
+    const ready = client.data.handshakeReady as Promise<void> | undefined;
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      ready,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, AI_HANDSHAKE_WAIT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   async handleConnection(client: Socket): Promise<void> {
+    // Set synchronously, before the first await, so an event handler bound in
+    // the same tick already finds it (see `awaitHandshake`).
+    let settle: () => void = () => undefined;
+    client.data.handshakeReady = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    try {
+      await this.authenticateConnection(client);
+    } finally {
+      settle();
+    }
+  }
+
+  private async authenticateConnection(client: Socket): Promise<void> {
     try {
       const { user, expiresAt } =
         await this.wsAuth.authenticateHandshake(client);
@@ -998,6 +1083,7 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { aiConversationId: string },
   ) {
+    await this.awaitHandshake(client);
     if (!this.assertLive(client)) return { joined: null };
     if (!this.withinEventBudget(client)) return { joined: null };
     // F-6: a conversation room delivers a human agent's replies and lifecycle
@@ -1325,6 +1411,7 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: MessagePayload,
   ) {
+    await this.awaitHandshake(client);
     if (!this.assertLive(client)) return;
     const tenantId = client.data.tenantId as string;
     if (
@@ -1488,6 +1575,37 @@ export class AiRealtimeGateway
     body: MessagePayload,
     tenantId: string,
   ): Promise<void> {
+    const principal =
+      (client.data.user as AuthenticatedUser | undefined)?.id ?? client.id;
+    // One turn at a time per conversation; a first message (no conversation
+    // yet) is serialized per principal instead. See `AiTurnLockService`.
+    const lock = this.turnLocks
+      ? await this.turnLocks.acquire(
+          body.aiConversationId
+            ? `${tenantId}:conversation:${body.aiConversationId}`
+            : `${tenantId}:new:${principal}`,
+        )
+      : undefined;
+    if (lock === null) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.AI_TURN_IN_PROGRESS,
+        message: 'The assistant is still answering the previous message.',
+      });
+      return;
+    }
+    try {
+      await this.runLockedMessage(client, body, tenantId, principal);
+    } finally {
+      await this.turnLocks?.release(lock ?? null);
+    }
+  }
+
+  private async runLockedMessage(
+    client: Socket,
+    body: MessagePayload,
+    tenantId: string,
+    principal: string,
+  ): Promise<void> {
     client.emit(AI_EVENT.DELIVERED, { at: new Date().toISOString() });
     client.emit(AI_EVENT.THINKING, {
       aiConversationId: body.aiConversationId ?? null,
@@ -1499,7 +1617,14 @@ export class AiRealtimeGateway
         {
           channel: body.channel ?? 'WEBSITE',
           content: body.content,
-          idempotencyKey: body.idempotencyKey,
+          idempotencyKey: socketRequestKey(
+            tenantId,
+            principal,
+            body.idempotencyKey,
+          ),
+          // Server-set, never client-supplied: past this point no further tool
+          // round starts and the turn wraps up with an answer.
+          origin: { deadlineAt: Date.now() + interactiveTurnDeadlineMs() },
           aiConversationId: body.aiConversationId,
           agentId: body.agentId,
           language: body.language,
@@ -1522,6 +1647,17 @@ export class AiRealtimeGateway
             name: event.name,
             phase: event.phase,
           }),
+        // The conversation this turn runs on, as soon as it is known — before
+        // the model is called. A FIRST message used to learn its conversation
+        // id only from `ai:done`, so a socket that dropped mid-turn could not
+        // re-join to recover the answer, and a retry started a second
+        // conversation without the booking context of the first.
+        (aiConversationId) => {
+          client.join(room.conversation(aiConversationId));
+          if (aiConversationId !== body.aiConversationId) {
+            client.emit(AI_EVENT.THINKING, { aiConversationId });
+          }
+        },
       );
 
       // Ensure the sender is in the (possibly new) conversation room for future turns.

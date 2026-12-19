@@ -22,6 +22,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { ConfigService } from '@nestjs/config';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { AI_COST_OWNER } from '../ai/cost/ai-usage-ledger';
 import { HandoverRequestService } from '../ai/handover-request.service';
 import { promisesHumanContact } from './human-contact-promise.util';
 
@@ -287,11 +288,17 @@ export class AiOrchestratorService {
      * engine. Trailing and optional so no existing caller changes.
      */
     onToolEvent?: AiToolProgressListener,
+    /**
+     * Told the conversation id as soon as it is resolved (or created), before
+     * the model runs. Trailing and optional, like `onToolEvent`.
+     */
+    onConversation?: (aiConversationId: string) => void,
   ) {
     this.assertChannelAllowed(input);
     const transport = input.channel === AI_CHANNEL.WHATSAPP ? 'WHATSAPP' : 'WEBSOCKET';
     const { conversationId, session, routedRole, handedOver, memoryLoader } =
       await this.prepare(tenantId, input, transport);
+    onConversation?.(conversationId);
     if (handedOver) {
       await this.execution.recordInboundWhileHandedOver(
         tenantId,
@@ -582,6 +589,12 @@ export class AiOrchestratorService {
                 idempotencyKey: input.idempotencyKey
                   ? `${input.idempotencyKey}:memory`
                   : undefined,
+                // An anonymous visitor's recall is part of the public booking
+                // assistant, which the platform pays for (same rule as the turn
+                // itself, `AiTurnAccounting.costOwnerForTurn`).
+                ...(this.tenantContext.getUser()?.guest
+                  ? { costOwner: AI_COST_OWNER.PLATFORM }
+                  : {}),
               },
             )
             .catch(() => []);

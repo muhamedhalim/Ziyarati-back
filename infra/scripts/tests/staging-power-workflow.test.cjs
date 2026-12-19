@@ -81,3 +81,26 @@ test('backend.hcl is only ever built from the staging state variables', () => {
     assert.match(j, /working-directory: infra\/terraform\/environments\/staging\n/, `${name}: directory`);
   }
 });
+
+// specs/024 F05: without `terraform_version`, setup-terraform installs the newest release (1.17.x on 2026-12-18), which
+// every root refuses (`required_version = "~> 1.16.4"`), so start/stop/guard failed at `terraform init`. Both jobs
+// must pin the SAME version as terraform.yml's TF_VERSION, and that version must satisfy the staging root.
+test('every setup-terraform step pins the version terraform.yml uses, and it satisfies the staging root', () => {
+  const tfWorkflow = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/terraform.yml'), 'utf8');
+  const expected = /\n  TF_VERSION: "(\d+\.\d+\.\d+)"/.exec(tfWorkflow);
+  assert.ok(expected, 'TF_VERSION not found in terraform.yml');
+  const steps = LINES.map((l, i) => [l, i]).filter(([l]) => /uses: hashicorp\/setup-terraform@/.test(l));
+  assert.equal(steps.length, 2, 'expected one setup-terraform step in each job');
+  for (const [, i] of steps) {
+    const block = [];
+    for (let j = i + 1; j < LINES.length && indent(LINES[j]) > indent(LINES[i]); j++) block.push(LINES[j]);
+    const pinned = /terraform_version: "([^"]+)"/.exec(block.join('\n'));
+    assert.ok(pinned, `line ${i + 1}: setup-terraform has no terraform_version`);
+    assert.equal(pinned[1], expected[1], `line ${i + 1}: must equal terraform.yml TF_VERSION`);
+  }
+  const root = fs.readFileSync(path.resolve(__dirname, '../../terraform/environments/staging/main.tf'), 'utf8');
+  const req = /required_version\s*=\s*"~>\s*(\d+)\.(\d+)\.(\d+)"/.exec(root);
+  assert.ok(req, 'staging root required_version (~> x.y.z) not found');
+  const [maj, min, pat] = expected[1].split('.').map(Number);
+  assert.ok(maj === Number(req[1]) && min === Number(req[2]) && pat >= Number(req[3]), `${expected[1]} does not satisfy ~> ${req[1]}.${req[2]}.${req[3]}`);
+});

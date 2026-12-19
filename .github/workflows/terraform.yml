@@ -50,6 +50,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # offline job; infra/terraform is mounted into the trivy container (specs/024 F11)
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
@@ -77,7 +79,7 @@ jobs:
           done
       - name: IaC security scan (HIGH/CRITICAL fail the build)
         run: |
-          docker run --rm -v "$PWD/infra/terraform:/src:ro" aquasec/trivy:0.57.1 config /src --ignorefile /src/.trivyignore.yaml \
+          docker run --rm -v "$PWD/infra/terraform:/src:ro" aquasec/trivy:0.57.1@sha256:5c59e08f980b5d4d503329773480fcea2c9bdad7e381d846fbf9f2ecb8050f6b config /src --ignorefile /src/.trivyignore.yaml \
             --severity HIGH,CRITICAL --exit-code 1 --skip-dirs "**/.terraform" --skip-files "**/*.tftest.hcl"
       - name: terraform test (mocked AWS — no account needed)
         run: |
@@ -272,7 +274,9 @@ jobs:
   # change set differs from what was reviewed.
   preview:
     needs: static
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    # Master only (specs/024 F13): the plan role already trusts refs/heads/master alone, so a dispatch from another
+    # branch would fail at the OIDC step; this stops it before anything runs and before an approval is requested.
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     permissions: { contents: read, pull-requests: read, id-token: write, actions: read }
     timeout-minutes: 30
@@ -344,7 +348,7 @@ jobs:
 
   apply:
     needs: [static, preview]
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' }} # specs/024 F13
     runs-on: ubuntu-latest
     permissions: { contents: read, pull-requests: read, id-token: write, actions: read }
     timeout-minutes: 150 # first apply waits for ACM DNS validation

@@ -12,6 +12,12 @@ export enum ErrorCode {
   BAD_REQUEST = 'BAD_REQUEST',
   NOT_FOUND = 'NOT_FOUND',
   CONFLICT = 'CONFLICT',
+  /**
+   * An AI turn for this conversation (or this exact request) is still running.
+   * Not a failure: the client keeps waiting for that turn's `ai:done` instead of
+   * starting a second one.
+   */
+  AI_TURN_IN_PROGRESS = 'AI_TURN_IN_PROGRESS',
   UNPROCESSABLE_ENTITY = 'UNPROCESSABLE_ENTITY',
   UNAUTHORIZED = 'UNAUTHORIZED',
   FORBIDDEN = 'FORBIDDEN',
@@ -296,6 +302,10 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   [ErrorCode.CONFLICT]: {
     status: HttpStatus.CONFLICT,
     message: 'Resource conflict',
+  },
+  [ErrorCode.AI_TURN_IN_PROGRESS]: {
+    status: HttpStatus.CONFLICT,
+    message: 'The assistant is still answering the previous message.',
   },
   [ErrorCode.UNPROCESSABLE_ENTITY]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,

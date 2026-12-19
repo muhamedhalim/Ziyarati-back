@@ -29,7 +29,13 @@ interface Options {
   channel: 'WEBSITE' | 'WHATSAPP' | 'DASHBOARD';
   /** Stream rounds: each yields this usage (undefined = no usage chunk). */
   rounds?: Array<
-    { promptTokens: number; completionTokens: number } | undefined
+    | {
+        promptTokens: number;
+        completionTokens: number;
+        cachedPromptTokens?: number;
+        providerAttempts?: number;
+      }
+    | undefined
   >;
   /** Make the turn fail after the provider rounds ran. */
   failAfterProvider?: boolean;
@@ -205,6 +211,8 @@ function build(opts: Options) {
 
   return {
     run,
+    requests,
+    provider,
     usage,
     costRecord,
     rag,
@@ -404,5 +412,72 @@ describe('AiExecutionService: who pays for an AI turn', () => {
       h.dataSource.query.mock.calls as unknown as Array<[string, unknown[]]>
     ).find((c) => c[0].includes('SET ledger_tenant_id'));
     expect(update?.[1]).toEqual([expect.any(String), CLINIC]);
+  });
+
+  /*
+   * 2026-12-18 audit: the recorded figure must be exactly what the provider
+   * reported, never more. These pin the three ways a ledger could overstate a
+   * clinic's usage: counting cached prompt tokens twice, turning a provider retry
+   * into extra tokens, and recording a replayed request again.
+   */
+  it('records exactly the provider-reported usage: cached prompt tokens are a subset, never added again', async () => {
+    const h = build({
+      guest: false,
+      channel: 'WHATSAPP',
+      rounds: [
+        { promptTokens: 9000, completionTokens: 40, cachedPromptTokens: 8000 },
+        { promptTokens: 9300, completionTokens: 120, cachedPromptTokens: 9000 },
+      ],
+    });
+    await h.run();
+
+    const chat = h.ledgerRows().filter((r) => r.requestKind === 'CHAT' && r.success);
+    expect(chat.map((r) => [r.inputTokens, r.cachedInputTokens, r.outputTokens])).toEqual([
+      [9000, 8000, 40],
+      [9300, 9000, 120],
+    ]);
+    // prompt + completion as reported (18,460), not prompt + cached + completion.
+    expect(h.ledgerTokens()).toBe(18_460);
+    expect(h.meterCharged(CLINIC)).toBe(18_460);
+  });
+
+  it('a provider retry adds an unpriced zero-token marker, never extra tokens', async () => {
+    const h = build({
+      guest: false,
+      channel: 'WHATSAPP',
+      rounds: [{ promptTokens: 500, completionTokens: 50, providerAttempts: 2 }],
+    });
+    await h.run();
+
+    const marker = h
+      .ledgerRows()
+      .find((r) => r.errorCode === 'RETRY_USAGE_UNKNOWN');
+    expect(marker).toMatchObject({ success: false });
+    expect(Number(marker?.inputTokens ?? 0) + Number(marker?.outputTokens ?? 0)).toBe(0);
+    expect(h.ledgerTokens()).toBe(550);
+  });
+
+  it('a replay of a request that already completed records nothing and charges nothing', async () => {
+    const h = build({ guest: false, channel: 'WHATSAPP' });
+    h.requests.claim.mockResolvedValue('COMPLETED');
+    h.requests.completedResponse.mockResolvedValue({
+      message: { ai_conversation_id: CONVERSATION_ID, content: ANSWER },
+      usage: { promptTokens: 120, completionTokens: 30, totalTokens: 150 },
+    });
+    await h.run();
+
+    expect(h.provider.stream).not.toHaveBeenCalled();
+    expect(h.ledgerRows()).toEqual([]);
+    expect(h.meterCharged(CLINIC)).toBe(0);
+  });
+
+  it('a request that is still running is refused as AI_TURN_IN_PROGRESS, without a provider call or a charge', async () => {
+    const h = build({ guest: true, channel: 'WEBSITE' });
+    h.requests.claim.mockResolvedValue('IN_FLIGHT');
+    await expect(h.run()).rejects.toMatchObject({ code: 'AI_TURN_IN_PROGRESS' });
+    expect(h.provider.stream).not.toHaveBeenCalled();
+    expect(h.ledgerRows()).toEqual([]);
+    expect(h.meterCharged(CLINIC)).toBe(0);
+    expect(h.meterCharged(DISCOVERY_TENANT)).toBe(0);
   });
 });

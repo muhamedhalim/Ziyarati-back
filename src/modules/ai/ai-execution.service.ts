@@ -362,6 +362,15 @@ export class AiExecutionService {
         return { kind: 'replay', replay };
       }
     }
+    // The same request is still running (a client re-sent it after its own
+    // watchdog fired, or after a reconnect). Not a failure: that turn's answer
+    // is still coming, so the caller is told to wait rather than to retry.
+    if (claim === 'IN_FLIGHT') {
+      throw new AppError(ErrorCode.AI_TURN_IN_PROGRESS, {
+        internalContext: { claimState: claim },
+        message: 'The same AI request is already in progress.',
+      });
+    }
     if (claim !== 'CLAIMED') {
       throw new AppError(ErrorCode.CONFLICT, {
         internalContext: { claimState: claim },

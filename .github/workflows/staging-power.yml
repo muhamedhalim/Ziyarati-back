@@ -49,6 +49,10 @@ jobs:
       - name: Region must be the platform region
         run: test "$AWS_REGION" = "$PLATFORM_REGION"
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          # Same version as terraform.yml TF_VERSION. Unpinned, the action installs the latest release (1.17.x), which
+          # the roots refuse (required_version ~> 1.16.4), so init failed before any start/stop/guard (specs/024 F05).
+          terraform_version: "1.16.5"
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.STAGING_TF_ROLE_ARN }}
@@ -86,6 +90,10 @@ jobs:
       - name: Region must be the platform region
         run: test "$AWS_REGION" = "$PLATFORM_REGION"
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          # Same version as terraform.yml TF_VERSION. Unpinned, the action installs the latest release (1.17.x), which
+          # the roots refuse (required_version ~> 1.16.4), so init failed before any start/stop/guard (specs/024 F05).
+          terraform_version: "1.16.5"
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.STAGING_TF_ROLE_ARN }}

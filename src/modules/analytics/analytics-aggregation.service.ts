@@ -53,6 +53,10 @@ import {
   COLLECTED_PAYMENT_STATUSES,
   NET_COLLECTED_SQL,
 } from '../payments/payment-status-sql';
+import {
+  LEDGER_CLINIC_SQL,
+  LEDGER_TOKENS_SQL,
+} from '../ai/cost/ai-usage-ledger';
 
 /** One clinic-local calendar day's appointment-volume bucket (T145, FR-A004). */
 export interface AppointmentTrendDay {
@@ -726,13 +730,21 @@ export class AnalyticsAggregationService {
     });
   }
 
+  /**
+   * All-time AI tokens the clinic paid for, from the usage ledger: the same rows
+   * and the same formula as the Clinic AI page and the plan meter.
+   *
+   * This used to sum `ai_messages.tokens_used`, which holds only each reply's
+   * COMPLETION tokens. The prompt (the bulk of every round) and every tool round
+   * and embedding were missing, so this KPI disagreed with every other AI figure
+   * by an order of magnitude.
+   */
   private async sumAiTokens(tenantId: string): Promise<number> {
-    const row = await this.aiMessages
-      .createQueryBuilder('m')
-      .select('COALESCE(SUM(m.tokens_used), 0)', 'sum')
-      .innerJoin('m.tenant', 't')
-      .where('t.id = :tenantId', { tenantId })
-      .getRawOne<{ sum: string }>();
+    const [row] = (await this.aiMessages.manager.query(
+      `SELECT COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS sum
+         FROM ai_cost_entries WHERE tenant_id = $1 AND ${LEDGER_CLINIC_SQL}`,
+      [tenantId],
+    )) as Array<{ sum: string }>;
     return Number(row?.sum ?? 0);
   }
 

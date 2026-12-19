@@ -20,6 +20,7 @@ import { StaffWhatsappReplyController } from './staff-whatsapp-reply.controller'
 import { StaffWhatsappReplyService } from './staff-whatsapp-reply.service';
 import { AgentWhatsappDispatcher } from './agent-whatsapp-dispatcher.service';
 import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
+import { AiTurnLockService } from './ai-turn-lock.service';
 
 /**
  * Realtime AI gateway module (Feature 1 + 2, extended for Live Agent Handover).
@@ -78,6 +79,7 @@ import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
     StaffWhatsappReplyService,
     HandoverRealtimeListener,
     AiWsRateLimitService,
+    AiTurnLockService,
   ],
   exports: [AgentPresenceService],
 })

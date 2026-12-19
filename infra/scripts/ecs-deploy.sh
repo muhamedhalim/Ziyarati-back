@@ -14,7 +14,8 @@
 #    deployment, all tasks up, ECR digest == the digest CI pushed).
 # 5. Smoke-test liveness + readiness through the public ALB.
 #    If step 4 or 5 fails, both services are put back on the revisions that were running before
-#    (rollback_services; ROLLBACK_ON_FAILURE=off disables it).
+#    (rollback_services; ROLLBACK_ON_FAILURE=off disables it). So does a rollout that step 3 could not
+#    confirm (timeout or AWS errors); a rollout ECS itself failed or rolled back is left to ECS.
 #
 # Needs: aws cli v2, jq, curl. Credentials: the zt-<env>-github-deploy role.
 set -euo pipefail
@@ -185,6 +186,22 @@ rollback_services() {
   return 0
 }
 
+# on_rollout_failure <wait-ecs-rollout.sh exit code>   (specs/024 F09)
+#   10 FAILED / rolled back by the circuit breaker -> ECS already restores the old revision; no second rollback
+#   11 superseded by another deployment            -> someone else owns the service now; never touch it
+#   12 timeout, 13 AWS errors                       -> nothing proves the new revision works, and ECS may still
+#      finish rolling it out after this job has failed, without the verify or smoke checks: put the previous
+#      revisions back (rollback_services, so ROLLBACK_ON_FAILURE=off still disables it).
+on_rollout_failure() {
+  local rc="$1"
+  case "$rc" in
+    12 | 13) rollback_services "ROLLOUT NOT CONFIRMED (wait exit ${rc})" || true ;;
+    10) log "ECS reported the new deployment FAILED or rolled it back (exit 10); its circuit breaker restores the previous revision - no second rollback." ;;
+    11) log "another deployment replaced this one (exit 11); the services are left as they are." ;;
+    *) log "rollout wait ended with exit ${rc}; no automatic rollback - check: aws ecs describe-services --cluster ${CLUSTER} --services ${CLUSTER}-api ${CLUSTER}-worker" ;;
+  esac
+}
+
 # deep_smoke_probe NAME PATH EXPECTED_STATUS [JQ_FILTER]
 # 0 when ${API_URL}PATH answers EXPECTED_STATUS (and, when given, the JSON body satisfies the jq filter).
 # Three attempts, so a task that is still warming a cache does not roll back a good release.
@@ -219,8 +236,11 @@ log "waiting for the rollout of ${API_TD##*/} / ${WORKER_TD##*/} (circuit breake
 # can return while the new deployment is still IN_PROGRESS or after a rollback. wait-ecs-rollout.sh
 # polls (bounded by ROLLOUT_TIMEOUT_SECONDS) until THESE task definitions are PRIMARY + COMPLETED and
 # exits 10/11/12/13 for failed-or-rolled-back / superseded / timeout / AWS errors.
-if ! bash "$(dirname "$0")/wait-ecs-rollout.sh" "$CLUSTER" "${CLUSTER}-api=${API_TD}" "${CLUSTER}-worker=${WORKER_TD}"; then
-  log "ROLLOUT NOT COMPLETE - see the [rollout] lines above (events, deployment states)."
+ROLLOUT_RC=0
+bash "$(dirname "$0")/wait-ecs-rollout.sh" "$CLUSTER" "${CLUSTER}-api=${API_TD}" "${CLUSTER}-worker=${WORKER_TD}" || ROLLOUT_RC=$?
+if [[ "$ROLLOUT_RC" != "0" ]]; then
+  log "ROLLOUT NOT COMPLETE (wait exit ${ROLLOUT_RC}) - see the [rollout] lines above (events, deployment states)."
+  on_rollout_failure "$ROLLOUT_RC"
   exit 1
 fi
 

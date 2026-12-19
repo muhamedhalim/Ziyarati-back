@@ -4,6 +4,7 @@ import {
   AiRealtimeGateway,
   invalidMessageField,
   WS_REVALIDATE_INTERVAL_MS,
+  socketRequestKey,
 } from './ai-realtime.gateway';
 import { AiOrchestratorService } from '../ai-orchestrator/ai-orchestrator.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -1333,7 +1334,7 @@ describe('AiRealtimeGateway — ai:message frame validation', () => {
     expect(handleStream.mock.calls[0][1]).not.toHaveProperty('attachmentIds');
   });
 
-  it('forwards a well-formed frame unchanged', async () => {
+  it('forwards a well-formed frame, with its key scoped to the sender', async () => {
     const { gateway, handleStream } = build();
     await gateway.onMessage(guest(), {
       content: 'hello',
@@ -1348,7 +1349,8 @@ describe('AiRealtimeGateway — ai:message frame validation', () => {
       aiConversationId: VALID_A,
       agentId: VALID_A,
       language: 'ar-SA',
-      idempotencyKey: 'turn-0001:abc',
+      // Scoped to the principal (every guest shares one tenant), never forwarded raw.
+      idempotencyKey: socketRequestKey(TENANT_ID, 'guest-1', 'turn-0001:abc'),
     });
   });
 
